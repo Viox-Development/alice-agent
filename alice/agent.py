@@ -1371,9 +1371,8 @@ class Agent:
         nudges = 0
         verified = False
         checking = False  # after the evidence-check note: nothing the model writes is streamed or shown
-        check_from = 0
         answered = ""  # the answer given before the evidence-check reminder
-        kasa_from = 0  # where the memory vault's reminder went: its round is hidden and leaves the history (#1074)
+        kasa_round = False  # the memory vault's reminder is being answered: its round is hidden (#1074)
         self._turn_start = len(self.messages) - 1
         self.stats["turns"] += 1
         self._trace_begin_turn(user_text)
@@ -1392,15 +1391,15 @@ class Agent:
                     break
                 if self.cancel.is_set():
                     raise Cancelled
-                if (self._take_answers() | self._drain_inbox()) and (checking or kasa_from):
+                if (self._take_answers() | self._drain_inbox()) and (checking or kasa_round):
                     # The user wrote while a hidden follow-up ran: the reply to them is a normal answer.
-                    checking, kasa_from = False, 0
+                    checking, kasa_round, answered = False, False, ""
                 self._early_clear()
                 self._maybe_compact()
                 self._prune_images()
                 self._shrink_old_outputs()
                 sink.parts.clear()
-                hidden = checking or bool(kasa_from)
+                hidden = checking or kasa_round
                 if not hidden and not held:
                     self.ui.stream_start()
                 sent = len(self.messages)
@@ -1464,12 +1463,12 @@ class Agent:
                 pt = int((res.usage or {}).get("prompt_tokens") or 0)
                 self._last_prompt = (pt, sent, self.messages[sent - 1]) if pt else None
                 confirmed = False
-                if kasa_from and not msg.get("tool_calls"):
+                if kasa_round and not msg.get("tool_calls"):
                     # The reply to the vault's receipt or knowledge reminder ("no separate knowledge note is needed",
                     # "I wrote the receipt") is bookkeeping (#1074): it, the note and its steps leave the history, and
                     # the turn ends on the answer the user saw. The vault itself keeps what was written.
-                    del self.messages[kasa_from:]
-                    kasa_from = 0
+                    self._drop_hidden()
+                    kasa_round = False
                     sink.parts.clear()
                     msg = {"role": "assistant", "content": final}
                     confirmed = True
@@ -1483,7 +1482,7 @@ class Agent:
                     said = str(msg.get("content") or "").strip()
                     if said and said.strip(" .`*\"'").upper() != CHECK_OK:
                         log.info("claim check reply (not shown): %s", said[:300])
-                    del self.messages[check_from:]
+                    self._drop_hidden()
                     sink.parts.clear()
                     final = answered
                     answered = ""
@@ -1523,8 +1522,9 @@ class Agent:
                         back = self._kasa_stop(kasa_stops < KASA_STOPS)
                         if back:
                             kasa_stops -= 1
-                            kasa_from = len(self.messages)
-                            self.messages.append({"role": "user", "content": NUDGE_PREFIX + back, "_nudge": True})
+                            kasa_round = True
+                            self.messages.append({"role": "user", "content": NUDGE_PREFIX + back, "_nudge": True,
+                                                  "_hidden": True})
                             continue
                     if stop_hooks and self.hooks.has("Stop") and not self.is_child:
                         from alice.hooks import feedback
@@ -1542,7 +1542,6 @@ class Agent:
                         if nudge:
                             answered = final  # the answer the user saw: the turn ends on it
                             checking = True
-                            check_from = len(self.messages)  # the note goes here: removed again when the check ends
                     if not nudge:
                         # When the correction written after the evidence check was logged on its own, the original answer was lost,
                         # leaving broken turns in memory like "Merhaba" -> "Haklısın, doğrulama başarısız oldu" (you're right, verification failed).
@@ -1550,7 +1549,8 @@ class Agent:
                             final = answered + "\n\n" + final
                         return final
                     nudges += 1
-                    self.messages.append({"role": "user", "content": nudge, "_nudge": True})
+                    self.messages.append({"role": "user", "content": nudge, "_nudge": True,
+                                          **({"_hidden": True} if checking else {})})  # removed when the check ends
                     continue
                 self._turn_tools.update(c["function"]["name"] for c in msg["tool_calls"])
                 self._idle = 0
@@ -1598,8 +1598,11 @@ class Agent:
             if partial and not (self.messages[-1]["role"] == "assistant" and self.messages[-1].get("content") == partial):
                 self.messages.append({"role": "assistant", "content": partial + " [" + _("stopped") + "]"})
                 self.ui.stream_end(partial, "")
-            self._repair_after_interrupt()
-            self._close_request(STOPPED_NOTE)
+            if checking or kasa_round:
+                self._drop_hidden()  # the answer is out: stopping the follow-up leaves nothing undone
+            else:
+                self._repair_after_interrupt()
+                self._close_request(STOPPED_NOTE)
             self.ui.info(_("stopped"), "warn")
             return final
         except AllProvidersFailed as e:
@@ -1656,6 +1659,17 @@ class Agent:
                 self._steering = self._expected = False
             self.busy = False
             self._release_desktop()
+
+    def _drop_hidden(self) -> None:
+        """Take a hidden follow-up (its note and what came after it) out of the history. The note is looked up, not
+        remembered by its number: summarizing during the follow-up renumbers the messages."""
+        at = next((i for i in range(len(self.messages) - 1, 0, -1) if self.messages[i].get("_hidden")), 0)
+        if at:
+            del self.messages[at:]
+            return
+        # Summarizing folded the note in: what was kept after the summary is all the follow-up's.
+        del self.messages[2:]
+        self.messages.append({"role": "assistant", "content": ACK_SUMMARY})
 
     def _first_step(self, first: dict[str, Any]) -> str | None:
         """Take the step that was known before the turn began. The final answer, or None: the model goes on from here
@@ -2346,7 +2360,23 @@ class Agent:
     def _run_tools(self, calls: list[dict[str, Any]]) -> None:
         # A tool from an unsent group was called (the model knows it from the system prompt): keep the group open.
         self._enable_groups_for(tool_names=tuple(c["function"]["name"] for c in calls))
-        results = self._execute_calls(calls)
+        done = self._finished = {}  # results by call id, as they come in
+        try:
+            results = self._execute_calls(calls)
+            self._add_results(calls, results)
+        except BaseException:
+            # A call that ran is not marked as stopped: a sent message would be sent again.
+            have = {m.get("tool_call_id") for m in self.messages[-len(calls):] if m["role"] == "tool"}
+            for c in calls:
+                if c["id"] in done and c["id"] not in have:
+                    text = done[c["id"]].text[:self.output_limit]
+                    if done[c["id"]].is_error:
+                        text = f"{ERROR_PREFIX} {text}"
+                    self.messages.append({"role": "tool", "tool_call_id": c["id"], "name": c["function"]["name"],
+                                          "content": text})
+            raise
+
+    def _add_results(self, calls: list[dict[str, Any]], results: list[ToolResult]) -> None:
         pending_images: list[tuple[str, list[str]]] = []
         for call, result in zip(calls, results, strict=True):
             name = call["function"]["name"]
@@ -2415,8 +2445,8 @@ class Agent:
                 self.ui.tool_start(calls[i]["id"], tool.name, summary)
                 res = self._await(fut)
                 self._note_read(tool, args, res)
+                results[i] = self._keep(calls[i], self._fence(tool, res))
                 self.ui.tool_end(calls[i]["id"], tool.name, res)
-                results[i] = self._fence(tool, res)
                 i += 1
                 continue
             prep = self._prepare(calls[i])
@@ -2443,7 +2473,7 @@ class Agent:
                     batch.append((j, nxt))
                     j += 1
             if len(batch) == 1:
-                results[i] = self._execute(calls[i], *prep)
+                results[i] = self._keep(calls[i], self._execute(calls[i], *prep))
             else:
                 for idx, (tool, _args, summary) in batch:
                     self.ui.tool_start(calls[idx]["id"], tool.name, summary)
@@ -2451,10 +2481,10 @@ class Agent:
                 try:
                     futures = {idx: pool.submit(self._run_tool, tool, args) for idx, (tool, args, _summary) in batch}
                     for idx, (tool, args, _summary) in batch:
-                        results[idx] = self._await(futures[idx])
-                        self._note_read(tool, args, results[idx])
-                        self.ui.tool_end(calls[idx]["id"], tool.name, results[idx])
-                        results[idx] = self._fence(tool, results[idx])
+                        res = self._await(futures[idx])
+                        self._note_read(tool, args, res)
+                        results[idx] = self._keep(calls[idx], self._fence(tool, res))
+                        self.ui.tool_end(calls[idx]["id"], tool.name, res)
                 finally:
                     # If stopped, read-only tools still running in the background are not waited for (the old
                     # with block used shutdown(wait=True) and waited for all of them to finish).
@@ -2721,8 +2751,13 @@ class Agent:
                 and not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
                 and not result.is_error:
             actionlog.log_screen(tool.name, screen)  # a send button or Enter: the call's words didn't say it sends
+        fenced = self._keep(call, self._fence(tool, result))
         self.ui.tool_end(call["id"], tool.name, result)
-        return self._fence(tool, result)
+        return fenced
+
+    def _keep(self, call: dict[str, Any], result: ToolResult) -> ToolResult:
+        self.__dict__.setdefault("_finished", {})[call["id"]] = result
+        return result
 
     def _mode_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
         """Guide mode (#1366): a call that would change the computer, its files or the outside world is refused
@@ -3305,6 +3340,8 @@ class Agent:
         if self.messages[cut]["role"] == "user":  # keep the roles alternating
             head.append({"role": "assistant", "content": ACK_SUMMARY})
         self.messages = head + self.messages[cut:]
+        start = getattr(self, "_turn_start", 0)
+        self._turn_start = start - cut + len(head) if start >= cut else 1  # 1: folded into the summary
         self._post_compact = -1
         self._compact_wait = 0
         self.__dict__["_flush_tools"] = True  # the conversation will be rewritten to the cache anyway: let the waiting tools in now
