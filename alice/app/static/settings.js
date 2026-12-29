@@ -469,12 +469,14 @@ function sxHotkey(v, section, key, label, single) {
    turned on goes to its end. */
 function sxSubset(v, section, key, label, choices, into) {
   let cur = [...(v[section + "." + key] || [])];
+  let busy = Promise.resolve();  // one save at a time: each list is built on what the one before it saved
   for (const [name, title, help] of choices) {
-    into.appendChild(sxLine(title, help || "", sxSwitch(cur.includes(name), async (on) => {
+    const save = async (on) => {
       const next = on ? [...cur.filter((x) => x !== name), name] : cur.filter((x) => x !== name);
       if (!(await sxSet(section, key, next, label))) return false;
       cur = next;
-    })));
+    };
+    into.appendChild(sxLine(title, help || "", sxSwitch(cur.includes(name), (on) => (busy = busy.then(() => save(on))))));
   }
 }
 const sxWhen = (ts) => new Date(ts * 1000).toLocaleString(ALICE_LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });
