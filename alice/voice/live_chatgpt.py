@@ -610,7 +610,8 @@ class RealtimeSession(CutIn):
         def over(why: str) -> bool:
             """The connection is gone. True: something was answered or done on it, so the first request must not be done
             again, as it was: "Alarmı 7'ye kur" twice, or a message sent twice."""
-            if not (state["answered"] or state["said_parts"] or state["tools"]):
+            if not (state["answered"] or state["said_parts"] or tool_thread is not None):
+                state["tools"].clear()  # asked for, not run yet: nothing was done
                 return False
             self.log(f"{why}; not starting over")
             if state["open"] and callable(self.announce):
@@ -661,8 +662,13 @@ class RealtimeSession(CutIn):
                         or (tool_thread is not None and tool_thread.is_alive()))
                 if not (busy or self._news.empty()):
                     state["asked"] = True
-                    say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
-                             f"their language.)\n{self._news.get_nowait()}")
+                    news = self._news.get_nowait()
+                    try:
+                        say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
+                                 f"their language.)\n{news}")
+                    except LiveError:
+                        self._news.put(news)  # for the next talk
+                        raise
                 if state["leaving"] is not None and time.monotonic() > state["leaving"][1]:
                     leave(state["leaving"][0])
                     break
@@ -902,6 +908,13 @@ class RealtimeSession(CutIn):
                         self.log(f"realtime answer ended early: {status}")
                     calls = [c for c in state["calls"].values() if c["function"]["name"]]
                     state["calls"] = {}
+                    if calls and status == "cancelled":  # "dur", or they spoke into it: not wanted any more
+                        for c in calls:
+                            send({"type": "conversation.item.create", "item": {
+                                "type": "function_call_output", "call_id": c["id"],
+                                "output": "NOT DONE: the user cut in before this ran. Don't call it again unless they ask."}})
+                        del state["tools"][-len(calls):]
+                        calls = []
                     if calls:
                         if tool_thread is not None and tool_thread.is_alive():
                             tool_thread.join(5)

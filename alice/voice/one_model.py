@@ -930,6 +930,8 @@ class OneModelSession(ScreenSession):
         self._shoot = False
         self._saying = ""  # her answer so far
         self._wiped = False  # what the user said is done already
+        self._wiped_calls: set[str] = set()  # ...so these, the answer to it, are not made
+        self._interrupted = False  # the next end of an answer is that of the one they spoke into
         self.lasting = ""  # "ben dur diyene kadar devam et", while it holds (deeds.py)
         self._lasts_since = 0.0
         self._idle = 0  # answers without a step since the last step
@@ -1222,7 +1224,9 @@ class OneModelSession(ScreenSession):
         if (sc.get("inputTranscription") or {}).get("text"):
             self._said_something()
             self._now += sc["inputTranscription"]["text"]
-            self._wiped = self._wipes(self._now)
+            # A wipe stays one while the rest of its words come: the marks are gone, so `_wipes` says no to those
+            self._wiped = self._wipes(self._now) or self._wiped and (
+                not re.search(r"\w", self._now) or self._now != sc["inputTranscription"]["text"] and wipe_words(self._now))
             self._saying = ""
             self._pointer("quiet" if self._wiped else "heard")
             if self.running:
@@ -1241,13 +1245,19 @@ class OneModelSession(ScreenSession):
         calls = (msg.get("toolCall") or {}).get("functionCalls") or []
         if calls:
             self._waiting += len(calls)
+            if self._wiped:  # noted here: the hands may come to them after the answer has ended
+                self._wiped_calls |= {str(c.get("id")) for c in calls}
             if self.running and self._now:  # the user spoke, and this is what they want now
                 self.redirect = True
         if calls or sc.get("turnComplete"):
             self._keep_on(self._now)
             self._request, self._now = self._now or self._request, ""
             self.hold(0)
+        self._interrupted = self._interrupted or bool(sc.get("interrupted"))
         if sc.get("turnComplete"):
+            if not self._interrupted:
+                self._wiped = False
+            self._interrupted = False
             self._taken_up()
             self.over = True
             if not calls and self._waiting <= 0:
@@ -1328,8 +1338,8 @@ class OneModelSession(ScreenSession):
         fc = {**fc, "args": seen_args(str(fc.get("name") or ""), fc.get("args") or {})}
         self._idle = 0
         why = self._not_meant(str(fc.get("name")), fc.get("args") or {}, self._request) if self.moment.kept else ""
-        if self._wiped:
-            why, self._wiped = WIPED, False
+        if str(fc.get("id")) in self._wiped_calls:
+            why = WIPED
         if self._put_off > 0:
             from alice.agent import Agent
 
@@ -1338,19 +1348,26 @@ class OneModelSession(ScreenSession):
         if why:
             self._send_result(ws, fc.get("id"), fc.get("name"), why)
             return
-        if not self._is_read(fc):
-            self._taken_up()
-            self.acted = True
+        over = self.over
         self.running, self.redirect, self._quiet = True, False, False
-        self._steps += 1
+        ran = None
         try:
-            super()._run_call(ws, fc)
+            ran = super()._run_call(ws, fc)
         finally:
             self.running = self.redirect = False
-            self.over = self._quiet  # else the model has something to say about the result
+            # else the model has something to say about the result; nothing comes of a call that was dropped
+            self.over = over if ran is False else self._quiet
             if self._quiet and self.wire is not None:
                 self.log("live one model: done, no words needed")
                 self.wire.settle(lambda: self.over and not self.asked)
+        return ran
+
+    def _taken(self, fc: dict[str, Any]) -> None:
+        """A call passed every check and is made now: only then is it a step."""
+        if not self._is_read(fc):
+            self._taken_up()
+            self.acted = True
+        self._steps += 1
 
     def _execute(self, call: dict[str, Any]) -> ToolResult | None:
         fn = call["function"]
