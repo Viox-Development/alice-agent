@@ -471,3 +471,13 @@ def test_a_word_inside_another_is_not_the_window_in_front(tmp_path: Path):
     fake = Fake(front="Homework - Notepad")
     res = run_instant(InstantPlan("focus", "work", "focus work"), actions=fake.actions(), trace_dir=tmp_path)
     assert res.status == "acted"
+
+
+@pytest.mark.parametrize("goal", ["volume up", "game"])
+def test_stop_ends_repeated_presses(monkeypatch, tmp_path: Path, goal):
+    monkeypatch.setattr(instant.time, "sleep", lambda s: None)
+    done: list[str] = []
+    plan = (match_instant_command(goal) if goal != "game" else InstantPlan("key", "up up left", "arrows", game=True))
+    res = run_instant(plan, actions={"key": done.append, "game_key": done.append}, stopped=lambda: bool(done),
+                      trace_dir=tmp_path)
+    assert len(done) == 1 and res.status == "refused" and "stopped" in res.detail

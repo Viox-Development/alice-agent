@@ -787,8 +787,9 @@ def _show(ctx: Any, name: str, thing: str) -> str:
 
 def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: bool = False, title: str | None = None,
                 actions: dict[str, Callable[..., Any]] | None = None, trace_dir: Any = None,
-                goal: str = "") -> InstantResult:
-    """Execute an instant plan with zero model calls. `actions` replaces the OS calls (tests, other backends)."""
+                goal: str = "", stopped: Callable[[], bool] | None = None) -> InstantResult:
+    """Execute an instant plan with zero model calls. `actions` replaces the OS calls (tests, other backends).
+    `stopped`: asked between repeated presses, so that Stop ends them."""
     from alice.telemetry.clocks import SixClocksTracker, exception_status
 
     acts = {**_default_actions(), **(actions or {})}
@@ -809,6 +810,10 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
                                 "needs_confirmation": "needs_confirmation", "refused": "stopped"}.get(res.status, "failed"),
                         error=res.detail if res.status == "error" else "", meta={"instant": plan.describe()})
         return res
+
+    def halted(sent: int, of: int) -> InstantResult:
+        forget()
+        return finish(InstantResult("refused", f"the user stopped ALICE after {sent} of {of} presses", plan))
 
     try:
         mode = (mode or "drive").strip().lower()
@@ -839,13 +844,19 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
         if plan.kind == "key" and plan.game:
             from alice.reflex.play import GAP
 
-            for i, way in enumerate(plan.arg.split()):
+            ways = plan.arg.split()
+            for i, way in enumerate(ways):
                 if i:
                     time.sleep(GAP)
+                    if stopped is not None and stopped():
+                        return halted(i, len(ways))
                 acts["game_key"](way)
             return finish(InstantResult("acted", f"pressed {plan.arg}", plan, first_action_ms=first_ms))
         if plan.kind == "key":
-            for _press in range(VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1):
+            times = VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1
+            for i in range(times):
+                if i and stopped is not None and stopped():
+                    return halted(i, times)
                 acts["key"](plan.arg)
             follow.note(plan)
             return finish(InstantResult("acted", f"pressed {plan.arg} ({plan.label})", plan, first_action_ms=first_ms))
