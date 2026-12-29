@@ -186,7 +186,8 @@ def test_stop_in_the_middle_of_a_drag_lets_go_at_once(desk, monkeypatch, how):
     desk.pg.on_call = stop
     with pytest.raises(ToolError, match="stopped ALICE") as e:
         desk.do({"do": "click", "points": [[1, 1]]}, {"do": "drag", "points": [[100, 100], [900, 900]], "seconds": 5}, {"do": "key", "keys": "a"})
-    assert "1 of 3 steps" in str(e.value) and not desk.pg.down and desk.keys == []
+    assert "1 of 3 steps" in str(e.value) and not desk.pg.down
+    assert [k[0] for k in desk.keys] == (["escape"] if how == "stop" else [])
     assert len([c for c in desk.pg.calls if c[0] == "drag"]) == 5
 
 
@@ -511,3 +512,18 @@ def test_what_has_gone_out_is_logged_even_when_a_later_step_fails(desk, monkeypa
     with pytest.raises(ToolError, match="no such key"):
         desk.do({"do": "key", "keys": "enter"}, {"do": "key", "keys": "a"})
     assert len(logged) == 1 and "enter" in logged[0]
+
+
+def test_stop_in_the_middle_of_a_drag_takes_the_drag_back_before_the_button_comes_up(desk, monkeypatch):
+    order = []
+    monkeypatch.setattr(hands, "_key", lambda ctx, keys, seconds: order.append(keys))
+
+    def stop(name):
+        order.append(name)
+        if name == "drag":
+            desk.agent.cancel.set()
+
+    desk.pg.on_call = stop
+    with pytest.raises(ToolError, match="stopped ALICE"):
+        desk.do({"do": "drag", "points": [[100, 100], [900, 900]], "seconds": 5})
+    assert order[-2:] == ["escape", "up"] and not desk.pg.down

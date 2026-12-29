@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 import sys
 import time
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, nullcontext, suppress
 from dataclasses import dataclass, field, replace
 from functools import partial
 from typing import Any, Iterator
@@ -811,7 +811,7 @@ def _visit(ctx: ToolContext, pg: Any, step: Step, pace: Pace) -> None:
 
 
 def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
-    from alice.safety.killswitch import lift, mouse_button_held
+    from alice.safety.killswitch import held_tracker, lift, mouse_button_held
 
     seconds, carried = DRAG if step.seconds is None else step.seconds, False
     pg.moveTo(*step.points[0], _pause=False)
@@ -831,6 +831,11 @@ def _drag(ctx: ToolContext, pg: Any, step: Step) -> None:
                     x - px, y, button=step.button, mouseDownUp=False, _pause=False), was, (x, y))
             else:
                 _rest(ctx, time.monotonic() + step.grip)
+        except (_Stopped, _TakenOver):  # let go here it would drop wherever the pointer is: Esc takes the drag back first
+            if step.button in held_tracker.held_mouse_buttons:  # double Esc has lifted it already
+                with suppress(Exception):  # the button comes up whatever Esc does
+                    _key(ctx, "escape", None)
+            raise
         finally:
             lift(pg, step.button, _pause=False)
     if carried and step.carry is not None:
