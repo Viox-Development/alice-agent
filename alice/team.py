@@ -1222,7 +1222,7 @@ class Team:
             guard.mark(ctx, self.outside)
         from alice.modes.policy import PARENT_KEY
 
-        chat = getattr(self.parent_ctx, "state", None)
+        chat = getattr(getattr(self, "parent_ctx", None), "state", None)
         if isinstance(chat, dict) and ctx is not None:
             ctx.state[PARENT_KEY] = chat.get(PARENT_KEY) or chat  # and works in the mode the chat is in now
 
