@@ -417,12 +417,19 @@ class UsageTracker:
             except OSError:
                 pass  # usage is kept in memory and saved on the next call
 
+    def _refresh(self) -> None:
+        """Before showing counts: the other process may have added to them since this one last wrote."""
+        with self._lock:
+            self._reread()
+
     def today(self) -> dict[str, Any]:
+        self._refresh()
         return self.data.get(date.today().isoformat(), {})
 
     def _rows(self, n: int) -> list[tuple[str, dict[str, Any]]]:
         """(day, {model: row}) for the last n days, today last. A day or a row that isn't an object (a file edited by
         hand) is skipped, a field that isn't a number counts as 0: Settings → Usage must still open."""
+        self._refresh()
         out = []
         for i in range(n - 1, -1, -1):
             key = (date.today() - timedelta(days=i)).isoformat()
@@ -1193,6 +1200,7 @@ class Router:
             self.cooldown_until.pop(ref, None)
             self.cooldown_kind.pop(ref, None)
             self.strikes.pop(ref, None)
+        self._save_cooldowns()  # or a restart read the old wait back and closed the model again
         self._told = {s for s in self._told if s != provider and not s.startswith(mine)}
 
     def close(self) -> None:
@@ -1730,11 +1738,14 @@ class Router:
     def _answered(self, ref: str) -> None:
         """It works: whatever it rested for is over, also for a model picked by hand that was tried all the same."""
         self.strikes.pop(ref, None)
+        saved = False
         for key in (ref, service_key(ref)):
             self.cooldown_until.pop(key, None)
-            self.cooldown_kind.pop(key, None)
+            saved = self.cooldown_kind.pop(key, None) in ("quota", "gone") or saved
             self._told.discard(key)
         self.dead_providers.discard(ref.partition(":")[0])
+        if saved:
+            self._save_cooldowns()
 
     def _tell_signed_out(self, ref: str) -> None:
         """Say once, until it works again, that a service needs a new sign-in: its models are skipped from here on."""
