@@ -135,3 +135,16 @@ def test_stop_does_not_wait_for_parallel_tools(workdir):
     res = agent._execute_calls([call("c1", "slow", "a"), call("c2", "slow", "b")])
     assert time.monotonic() - t < 3
     assert all(r.is_error and "stopped" in r.text for r in res)
+
+
+def test_nothing_starts_early_after_a_write_in_the_same_reply(workdir):
+    calls = [call("c1", "touch", "a"), call("c2", "look", "b")]
+    agent, prov = run_agent(workdir, calls, calls)
+    assert STARTED["b"] >= STARTED["a"] >= prov.ended  # the read sees what the write left
+    tools = [m["content"] for m in agent.messages if m["role"] == "tool"]
+    assert tools == ["baktım a", "baktım b"]
+
+    agent._early_start(call("c3", "touch", "a"))
+    agent._early_clear()  # the next reply starts clean
+    agent._early_start(call("c4", "look", "z"))
+    assert agent._take_early(call("c4", "look", "z")) is not None
