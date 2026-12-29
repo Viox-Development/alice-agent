@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -228,3 +229,28 @@ def test_the_hud_opens_without_the_command_line(tmp_path):
     p = subprocess.run([sys.executable, "-c", code], cwd=root, capture_output=True, text=True, encoding="utf-8",
                        env={**os.environ, "ALICE_HOME": str(tmp_path), "PYTHONUTF8": "1"}, timeout=120)
     assert p.stdout.split("\n")[:3] == ["run 41999 True True", "exit 3", "[]"], p.stderr[-2000:]
+
+
+def test_a_hud_started_while_the_idle_one_closes_is_closed_when_idle_too(world, monkeypatch):
+    monkeypatch.setattr(ondemand, "WATCH_EVERY", 0.01)
+    h = OnDemandHud(listen=lambda p: p in world.bound, make=world.make, unsupported=lambda: None,
+                    clock=lambda: world.now, sleep=world.sleep, wanted=lambda: world.live)
+    assert h.ensure(cfg()) == ""
+    first = world.started[0]
+
+    def stop():  # closing takes a moment: its port is free and something is drawn again meanwhile
+        first.stopped = True
+        world.bound.clear()
+        assert h.ensure(cfg()) == ""
+
+    first.stop = stop
+    world.now += IDLE_STOP + 1
+    until = time.monotonic() + 3
+    while len(world.started) < 2 and time.monotonic() < until:
+        time.sleep(0.01)
+    assert len(world.started) == 2
+    time.sleep(0.05)
+    world.now += IDLE_STOP + 1
+    while not world.started[1].stopped and time.monotonic() < until:
+        time.sleep(0.01)
+    assert world.started[1].stopped
