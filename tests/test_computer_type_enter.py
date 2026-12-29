@@ -1,6 +1,7 @@
 """computer's `type` with a new line, where ALICE's own hand presses it as Enter."""
 from __future__ import annotations
 
+import sys
 import tomllib
 from types import SimpleNamespace
 
@@ -42,3 +43,22 @@ def test_the_tool_hands_its_text_to_the_question(ctx, monkeypatch):
     monkeypatch.setattr(computer, "type_text", lambda *_a, **_k: pytest.fail("typed without a yes"))
     res = computer.Computer().run(ctx, "type", text="selam\n")
     assert res.is_error
+
+
+def test_a_bare_carriage_return_is_enter_too(ctx, monkeypatch):
+    _own_hand(monkeypatch)
+    with pytest.raises(ToolError):
+        computer.ask_first(ctx, "type", text="selam\r")
+
+
+def test_a_carriage_return_is_pasted_like_a_new_line_never_typed(monkeypatch):
+    pasted = []
+    clip = SimpleNamespace(paste=lambda: "", copy=pasted.append)
+    monkeypatch.setitem(sys.modules, "pyperclip", clip)
+    monkeypatch.setattr(own, "typed", lambda *_a: False)
+    monkeypatch.setattr(computer, "_pyautogui", lambda: SimpleNamespace(
+        hotkey=lambda *_k: None, write=lambda *_a, **_k: pytest.fail("typed: Enter")))
+    monkeypatch.setattr(computer, "send_unicode", lambda _t: pytest.fail("typed: Enter"))
+    monkeypatch.setattr(computer.time, "sleep", lambda _s: None)
+    computer.type_text("selam\r")
+    assert pasted == ["selam\n"]
