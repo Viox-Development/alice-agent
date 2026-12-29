@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import pytest
 
 from alice.extras import media
+from alice.extras.media import _run as real_run  # conftest.py fakes it for every test
 
 
 @pytest.fixture
@@ -32,9 +33,9 @@ def env(monkeypatch):
 # --------------------------------------------------------------------- _run
 def test_run_true_only_on_zero_exit(monkeypatch):
     monkeypatch.setattr(media.subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=0))
-    assert media._run(["x"]) is True
+    assert real_run(["x"]) is True
     monkeypatch.setattr(media.subprocess, "run", lambda cmd, **kw: SimpleNamespace(returncode=3))
-    assert media._run(["x"]) is False
+    assert real_run(["x"]) is False
 
 
 @pytest.mark.parametrize("exc", [FileNotFoundError("x"), subprocess.TimeoutExpired("x", 10)])
@@ -43,7 +44,7 @@ def test_run_false_on_errors(monkeypatch, exc):
         raise exc
 
     monkeypatch.setattr(media.subprocess, "run", boom)
-    assert media._run(["x"]) is False
+    assert real_run(["x"]) is False
 
 
 # ---------------------------------------------------------------------- key

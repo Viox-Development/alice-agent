@@ -7,6 +7,7 @@ import subprocess
 import pytest
 
 from alice.extras import nowplaying
+from alice.extras.nowplaying import _osascript, _playerctl  # the real ones: conftest.py fakes them
 from alice.tools.base import ToolContext
 from tests.conftest import make_config
 
@@ -61,6 +62,7 @@ def test_media_tool_controls_the_playing_app_and_reports_result(monkeypatch, tmp
 @pytest.fixture
 def playerctl(monkeypatch):
     """Fake playerctl on Linux: replies maps the first argument to (returncode, stdout)."""
+    monkeypatch.setattr(nowplaying, "_playerctl", _playerctl)
     monkeypatch.setattr(nowplaying.sys, "platform", "linux")
     monkeypatch.setattr(nowplaying.shutil, "which", lambda n: "/usr/bin/playerctl" if n == "playerctl" else None)
     calls = []
@@ -140,9 +142,9 @@ def test_playerctl_that_cannot_start_or_times_out_is_none(monkeypatch):
         raise subprocess.TimeoutExpired(cmd, kw.get("timeout", 5))
 
     monkeypatch.setattr(nowplaying.subprocess, "run", boom)
-    assert nowplaying._playerctl("status") is None
+    assert _playerctl("status") is None
     monkeypatch.setattr(nowplaying.subprocess, "run", lambda cmd, **kw: (_ for _ in ()).throw(OSError("denied")))
-    assert nowplaying._playerctl("status") is None
+    assert _playerctl("status") is None
 
 
 # ---------- macOS: Spotify and Music through AppleScript ----------
@@ -228,14 +230,14 @@ def test_osascript_runs_the_script_and_returns_stdout(monkeypatch):
         return subprocess.CompletedProcess(cmd, code, "out\n" if code == 0 else "", "" if code == 0 else "error")
 
     monkeypatch.setattr(nowplaying.subprocess, "run", run)
-    assert nowplaying._osascript('return "ok"') == "out\n"
+    assert _osascript('return "ok"') == "out\n"
     assert calls == [(["/usr/bin/osascript", "-e", 'return "ok"'], 5)]
-    assert nowplaying._osascript("bad") is None
+    assert _osascript("bad") is None
     monkeypatch.setattr(nowplaying.subprocess, "run",
                         lambda cmd, **kw: (_ for _ in ()).throw(subprocess.TimeoutExpired(cmd, 5)))
-    assert nowplaying._osascript('return "ok"') is None
+    assert _osascript('return "ok"') is None
     monkeypatch.setattr(nowplaying.shutil, "which", lambda n: None)  # not a Mac
-    assert nowplaying._osascript('return "ok"') is None
+    assert _osascript('return "ok"') is None
 
 
 # ---------- Windows: the media session (winrt), faked so the package is never imported ----------
