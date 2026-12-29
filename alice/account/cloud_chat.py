@@ -866,8 +866,16 @@ class Chats:
         self.wake.set()
 
     def _write_report(self, n: int, sid: str, text: str, quiet: int) -> None:
+        with self.lock:
+            if not self._known(sid):  # deleted since the worker took it: its rows went with it
+                return
         try:
             chat = self._chat(sid)
+            with self.lock:
+                gone = not self._known(sid)
+            if gone:  # deleted while it was being opened
+                self.delete(sid)
+                return
             # Shown, never sent to a model (_display_only): the job may have read web pages, and this chat didn't.
             chat.agent.messages.append({"role": "assistant", "content": text, "_notice": True, "_display_only": True})
             chat.save()
@@ -876,6 +884,8 @@ class Chats:
             self._skip = n
             return
         with self.lock, self.db:
+            if not self._known(sid):
+                return
             self.db.execute("DELETE FROM reports WHERE id = ?", (n,))
             self.db.execute("UPDATE chats SET updated = ? WHERE id = ?", (time.time(), sid))
         if not quiet:  # the events of a reply: an open chat shows it, and the phone app notifies when it isn't in front

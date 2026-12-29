@@ -1164,3 +1164,28 @@ def test_stop_frees_the_files_of_a_message_that_was_waiting(app, files):
                          (sid, json.dumps([a])))
     assert phone.call("stop", {"sid": sid}) == {"ok": True}
     assert attachments.find(a["id"]) is None
+
+
+@pytest.mark.parametrize("while_opening", [False, True])
+def test_a_report_for_a_chat_that_was_deleted_does_not_bring_it_back(monkeypatch, tmp_path, while_opening):
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+    chats = cloud_chat.Chats("acc", tmp_path, Config({"providers": {}, "roles": {"brain": ["auto"]}}))
+    try:
+        sid = "20261219-220000-ab12"
+        with chats.lock, chats.db:
+            chats.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, 1, 1)", (sid,))
+        if while_opening:
+            opened = chats._chat
+
+            def open_then_delete(chat_id):
+                chats.delete(chat_id)
+                return opened(chat_id)
+
+            monkeypatch.setattr(chats, "_chat", open_then_delete)
+        else:
+            chats.delete(sid)
+        chats._write_report(1, sid, "the job's result", 0)  # the worker had taken it before the delete
+        assert not (alice_home() / "sessions" / f"{sid}.json").exists()
+        assert sid not in chats.live
+    finally:
+        chats.close()
