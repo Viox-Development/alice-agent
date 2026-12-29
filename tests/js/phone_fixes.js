@@ -53,7 +53,7 @@ const cases = {
     queue(p, [{ id: "q", text: "still waiting", sid: "A" }]);
     await p.eval("loadHistory()");
     p.eval('echoSend("m1", "A", "just sent", [], [])');
-    p.eval('addNode(el("div", "a", "came by the stream"))');
+    p.eval('addNode(el("div", "a")).textContent = "came by the stream"');
     await p.tap("Load earlier messages");
     const shown = p.$("#msgs").textContent;
     for (const words of ["old 0", "old 99", "just sent", "still waiting", "came by the stream"]) assert.ok(shown.includes(words), words);

@@ -867,6 +867,7 @@ function finishSteps() { showTyping(false); closeSteps(); }
 
 let allHistoryItems = [];
 let historyRenderCount = 80;
+let historyEnd = null;  // the last node drawn from the history: what stands after it came since
 
 // Everything's day cards (morning brief, tool of the day) and suggestion cards: dm.js draws them
 // eslint-disable-next-line no-unused-vars
@@ -885,7 +886,11 @@ function renderHistoryBatch(items) {
     moreBtn.addEventListener("click", () => {
       const prevScrollHeight = $("#chatScroll") ? $("#chatScroll").scrollHeight : 0;
       historyRenderCount += 80;
+      // queued and just-sent bubbles, and what the stream brought, are not in items: they are kept
+      const all = [...msgs.children], since = historyEnd ? all.slice(all.indexOf(historyEnd) + 1) : [], steps = S.steps;
       renderHistoryBatch(items);
+      msgs.append(...since);
+      if (since.includes(steps)) S.steps = steps;
       if ($("#chatScroll")) {
         $("#chatScroll").scrollTop = $("#chatScroll").scrollHeight - prevScrollHeight;
       }
@@ -906,6 +911,7 @@ function renderHistoryBatch(items) {
   }
   if (S.steps) { S.steps._t1 = 0; updateSteps(S.steps); S.steps = null; }
   $$(".steps", msgs).forEach((b) => { b._t1 = 0; updateSteps(b); });
+  historyEnd = msgs.lastElementChild;
   if (S.busy) showTyping(true);
 }
 
