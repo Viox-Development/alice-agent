@@ -867,7 +867,7 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
         if plan.kind == "focus":
             got = str(acts["focus"](plan.arg) or "")
             front = str(acts["active"]() or "")
-            if front and plan.arg.lower() in front.lower():
+            if front and _window_named(plan.arg, [front]):
                 clocks.mark_verified_done()  # the window asked for is in front: read back, not assumed
                 return finish(InstantResult("done", f"'{front}' is in front", plan, first_action_ms=first_ms))
             return finish(InstantResult("acted", f"asked to bring '{got or plan.arg}' to the front; the front window "

@@ -465,3 +465,9 @@ def test_the_wheel_goes_to_the_window_that_was_named(monkeypatch, tmp_path, titl
                                                       _win("Inbox - Google Chrome", False, (200, 200, 900, 900))])
     run_instant(match_instant_command("scroll down"), title=title, trace_dir=tmp_path, actions={"focus": lambda t: t})
     assert moves == moved
+
+
+def test_a_word_inside_another_is_not_the_window_in_front(tmp_path: Path):
+    fake = Fake(front="Homework - Notepad")
+    res = run_instant(InstantPlan("focus", "work", "focus work"), actions=fake.actions(), trace_dir=tmp_path)
+    assert res.status == "acted"
