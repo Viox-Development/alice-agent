@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pytest
 
+from alice.config import ProviderConfig
 from alice.providers.router import Router, UsageTracker
 from tests.conftest import make_config
 
@@ -28,3 +29,30 @@ def test_usage_shows_what_another_process_counted(tmp_path):
     core.record("a:m", {"prompt_tokens": 5}, ok=True)
     assert app.period(7)["a:m"]["requests"] == 2
     assert app.days(1)[0]["requests"] == 2
+
+
+def test_two_processes_keep_each_others_waits_and_lifts(tmp_path):
+    first = _router(tmp_path / "usage.json")
+    first._rest("a:old", 7200, "quota")
+    app, core = _router(tmp_path / "usage.json"), _router(tmp_path / "usage.json")
+    app._rest("a:app", 7200, "quota")
+    core._answered("a:old")
+    core._rest("a:core", 7200, "quota")
+    app._rest("a:more", 7200, "quota")  # the app still holds a:old: it must not write it back
+    later = _router(tmp_path / "usage.json")
+    assert later.available("a:old")[0]
+    assert not any(later.available(r)[0] for r in ("a:app", "a:core", "a:more"))
+
+
+def test_two_key_pools_keep_each_others_waits(tmp_path, monkeypatch):
+    from alice.providers.keypool import KeyPool
+    from alice.providers.openai_compat import ProviderError
+
+    monkeypatch.setenv("REST_TEST_KEY", "k1")
+    monkeypatch.setenv("REST_TEST_KEY_2", "k2")
+    pc = ProviderConfig(name="a", base_url="https://x", api_key_env="REST_TEST_KEY")
+    app, core = (KeyPool(pc, lambda p: None, path=tmp_path / "keys.json") for _ in range(2))
+    spent = ProviderError("quota", "used up", retry_after=7200)
+    app._penalize(app.keys[0], "m", spent)
+    core._penalize(core.keys[1], "m", spent)
+    assert KeyPool(pc, lambda p: None, path=tmp_path / "keys.json").order("m") == []

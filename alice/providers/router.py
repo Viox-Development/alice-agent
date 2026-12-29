@@ -510,6 +510,8 @@ class Router:
         self.lists: dict[str, Any] = order.load_lists(self.lists_path) if lists is None else lists
         self.no_vision: set[str] = set()  # models assumed to support vision that rejected an image
         self.cooldown_path: Path = (usage_path.parent if usage_path else alice_home()) / "cooldowns.json"
+        # what this process last shared with the file: only what it changed since then is written over another's
+        self._synced: dict[str, tuple[float, str]] = {}
         self._load_cooldowns()
 
     def _load_cooldowns(self) -> None:
@@ -534,10 +536,14 @@ class Router:
             if left > 0:
                 self.cooldown_until[ref] = mono + left
                 self.cooldown_kind[ref] = kind
+                self._synced[ref] = (mono + left, kind)
                 if kind == "gone":
                     self.dead_models.add(ref)
 
-    def _save_cooldowns(self) -> None:
+    def _save_cooldowns(self, lifted: tuple[str, ...] = ()) -> None:
+        """The core and the app share the file: merge under a lock. `lifted`: prefixes whose quota waits are over."""
+        from alice.filelock import file_lock
+
         wall, mono = time.time(), time.monotonic()
         data: dict[str, Any] = {ref: round(wall + (until - mono)) for ref, until in self.cooldown_until.items()
                                 if self.cooldown_kind.get(ref) == "quota" and until - mono > 600}
@@ -548,7 +554,24 @@ class Router:
                      if self.cooldown_kind.get(ref) == "gone" and until > mono})
         try:
             self.cooldown_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cooldown_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            with file_lock(self.cooldown_path.with_suffix(".lock")):
+                try:
+                    disk = json.loads(self.cooldown_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    disk = {}
+                if not isinstance(disk, dict):
+                    disk = {}
+                now = {ref: (u, self.cooldown_kind.get(ref, "")) for ref, u in list(self.cooldown_until.items())}
+                for ref in set(now) | set(self._synced):
+                    if now.get(ref) != self._synced.get(ref):
+                        disk.pop(ref, None)
+                        if ref in data:
+                            disk[ref] = data[ref]
+                for ref in [r for r, v in disk.items() if r.startswith(lifted) and not isinstance(v, dict)]:
+                    del disk[ref]
+                self.cooldown_path.write_text(json.dumps(disk, indent=1), encoding="utf-8")
+                self._synced.clear()
+                self._synced.update(now)
         except OSError:
             pass  # cooldowns are kept in memory for this process
 
@@ -1200,7 +1223,7 @@ class Router:
             self.cooldown_until.pop(ref, None)
             self.cooldown_kind.pop(ref, None)
             self.strikes.pop(ref, None)
-        self._save_cooldowns()  # or a restart read the old wait back and closed the model again
+        self._save_cooldowns(mine)  # or a restart read the old wait back and closed the model again
         self._told = {s for s in self._told if s != provider and not s.startswith(mine)}
 
     def close(self) -> None:
