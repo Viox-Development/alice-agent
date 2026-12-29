@@ -198,6 +198,9 @@ def _add_usage(row: dict[str, float], usage: dict[str, Any]) -> None:
         row["cost"] = round(row.get("cost", 0.0) + float(cost), 6)
 
 
+HALF_DONE = " The step limit ran out; the work may be half done."
+
+
 class _Stopped(Exception):
     """The project was stopped while the agent was starting."""
 
@@ -753,7 +756,7 @@ class Team:
         elif final == "review":
             self.event(self._review_note(m))
         elif final == "done":
-            self.event(f"{m.name} finished (no review). Report:\n{m.result[:3000]}")
+            self.event(f"{m.name} finished (no review).{HALF_DONE if m.limit_hit else ''} Report:\n{m.result[:3000]}")
             self._after_done(m)
         elif final == "failed":
             self.event(f"{m.name} failed: {m.result[:600]}. If needed, retry with message or give the job to another "
@@ -779,7 +782,7 @@ class Team:
             if slop:
                 files += (f"\n\n{SLOP_HEAD} (the site still has AI-made patterns; if they are in the agent's area, "
                           "send the work back with revise):\n" + slop)
-        extra = " The step limit ran out; the work may be half done." if m.limit_hit else ""
+        extra = HALF_DONE if m.limit_hit else ""
         return (f"{m.name} finished, waiting for review.{extra}\nReport:\n{m.result[:3000]}\n\nChanged files: {files}"
                 + (f"\nBranch: {m.branch} (merged on approval)" if m.branch else "") +
                 "\n\nReview: look at the changes with diff, run the tests if needed; then approve with review or "

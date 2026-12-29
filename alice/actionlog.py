@@ -81,7 +81,7 @@ def sends(tool: str, args: dict[str, Any], risk: str) -> bool:
     GitHub count too: "nothing was sent to anyone" was said of them."""
     if risk == "send":
         return True
-    if tool == "run_command":  # one still running in the background has not sent anything yet
+    if tool == "run_command":  # a background one is recorded when it ends (alice/tools/shell.py)
         return not args.get("background") and bool(command_sends(str(args.get("command", ""))))
     if tool == "github":
         return str(args.get("action")) in GITHUB_OUT

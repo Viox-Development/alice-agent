@@ -101,7 +101,8 @@ _MESSAGE_FIELD = re.compile(
 _LOOKS_FOR = re.compile(r"(?<![\w])(?:ara(?:ma|yın|t)?\b|bul\b|search|find\b|filter|filtre)", re.I)
 _ASKS_SOMEONE = re.compile(r"(?<![\w])(?:ask\b|sor\b)", re.I)  # "Ask or search anything"
 _NO_MESSAGE = re.compile(r"(?<![\w])(?:adres|address|url|konu\b|subject|kime\b|to\b|rename|dosya adı|file name)", re.I)
-_CHAT_WINDOW = re.compile(r"(?<![\w])(?:whatsapp|telegram|discord|slack|messenger|signal|claude|chatgpt|gemini|copilot|microsoft teams)(?![\w])", re.I)
+_CHAT_WINDOW = re.compile(r"(?<![\w])(?:whatsapp|telegram|discord|slack|messenger|signal|claude|chatgpt|gemini|copilot|microsoft teams)(?![\w])"
+                          r"(?!\.(?:py|pyw|js|ts|tsx|jsx|md|txt|json|toml|ya?ml|ini|cfg|log|csv|html?|css|rs|go|java|kt|cs|cpp|c|h|rb|php|sh|ps1|sql)\b)", re.I)  # "signal.py" is a file
 _ENTER = (frozenset({"enter"}), frozenset({"numpadenter"}), frozenset({"ctrl", "enter"}), frozenset({"command", "enter"}))
 # "Accept all cookies", "Remove filter", "Order by date": words of the list above on buttons that commit nothing. A pill in
 # front of each taught people to press Now without reading. Only for these kinds, and only with the word on the button itself:
