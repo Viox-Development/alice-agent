@@ -410,6 +410,9 @@ class AccountStore:
                 self._insert_device(db, account, device, device_name, kind, "approved", None, now)
                 tokens = self._issue(db, account, who, secrets.token_hex(16), now)
             self._log(db, now, account, who, "sign-up", True, address)
+            # For signups_from: the sign-in log goes with the account, this doesn't. Hashed, and gone with old tries.
+            db.execute("INSERT INTO attempts (scope, key, at) VALUES ('new-account', ?, ?)",
+                       (self._subject("new-account", address[:64]), now))
         return account, tokens
 
     def create_account(
@@ -653,7 +656,7 @@ class AccountStore:
 
     def _attempt(self, db, scope: str, key: str, most: int, window: float, count: bool = True) -> bool:
         now = self._clock()
-        digest = hmac.new(self._subject_key, f"attempt\0{scope}\0{key}".encode(), hashlib.sha256).digest()
+        digest = self._subject(scope, key)
         seen = db.execute("SELECT COUNT(*) FROM attempts WHERE scope = ? AND key = ? AND at > ?",
                           (scope, digest, now - window)).fetchone()[0]
         if seen >= most:
@@ -662,8 +665,11 @@ class AccountStore:
             db.execute("INSERT INTO attempts (scope, key, at) VALUES (?, ?, ?)", (scope, digest, now))
         return True
 
+    def _subject(self, scope: str, key: str) -> bytes:
+        return hmac.new(self._subject_key, f"attempt\0{scope}\0{key}".encode(), hashlib.sha256).digest()
+
     def forget_attempts(self, scope: str, key: str) -> None:
-        digest = hmac.new(self._subject_key, f"attempt\0{scope}\0{key}".encode(), hashlib.sha256).digest()
+        digest = self._subject(scope, key)
         with self._tx() as db:
             db.execute("DELETE FROM attempts WHERE scope = ? AND key = ?", (scope, digest))
 
@@ -700,10 +706,10 @@ class AccountStore:
         return int(self._row("SELECT COUNT(*) FROM accounts")[0])
 
     def signups_from(self, address: str, since: float) -> int:
-        """Accounts made from this address since then. Read from the sign-in log, so the limit on new accounts
-        holds across restarts of the account server (#1271)."""
-        row = self._row("SELECT COUNT(*) FROM signins WHERE method = 'sign-up' AND ok = 1 AND address = ? AND at > ?",
-                        (address[:64], since))
+        """Accounts made from this address since then, the deleted ones too. Kept in the database, so the limit on new
+        accounts holds across restarts of the account server (#1271)."""
+        row = self._row("SELECT COUNT(*) FROM attempts WHERE scope = 'new-account' AND key = ? AND at > ?",
+                        (self._subject("new-account", address[:64]), since))
         return int(row[0])
 
     def unused_accounts(self) -> list[str]:

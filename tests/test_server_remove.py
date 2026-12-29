@@ -101,6 +101,20 @@ def test_the_sign_up_limit_still_holds_after_a_restart(tmp_path):
     server.store.close()
 
 
+def test_deleting_accounts_does_not_reset_the_sign_up_limit(tmp_path):
+    server = _api_at(tmp_path)
+    for i in range(ap.SIGNUPS_PER_HOUR):
+        account, _ = signup(server, Client(server), name=f"user{i}")
+        assert server.store.remove_account(account)
+    late = Client(server)
+    status, body = late.call("POST", "/v1/signup", {"name": "late", **late.device_fields()}, auth=False)
+    assert status == 429, body
+    server.clock.now += 24 * 3600 + 1
+    server.store.tidy()
+    assert server.store._row("SELECT COUNT(*) FROM attempts WHERE scope = 'new-account'")[0] == 0
+    server.store.close()
+
+
 def test_remove_ends_the_core_and_deletes_the_folder_rows_and_workspace(tmp_path):
     server = _api_at(tmp_path)
     account, _ = signup(server, Client(server))
