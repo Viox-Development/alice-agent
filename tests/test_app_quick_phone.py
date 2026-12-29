@@ -454,8 +454,8 @@ def test_print_qr(monkeypatch):
     phone.print_qr(console, "http://x")
     assert lines == ["██  ", "  ██"]
     monkeypatch.setitem(sys.modules, "qrcode", None)
-    phone.print_qr(console, "http://x")  # silently passes
-    assert len(lines) == 2
+    phone.print_qr(console, "http://x")  # no code can be drawn: it says so, and how to get it
+    assert len(lines) == 3 and "pip install" in lines[2]
 
 
 def test_phone_cmd(monkeypatch, capsys):

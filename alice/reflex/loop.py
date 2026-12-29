@@ -171,6 +171,7 @@ class ReflexLoop:
         # (action, label, role) before each input: raises ToolError when the user doesn't want it
         self.before: Callable[[str, str, str], None] = lambda action, label, role: None
         self.visual = True  # once a visual request is refused (no permission, image not accepted) it stays off for this run
+        self._into = ("", "")  # (label, role) of the field that was typed into last
         self._no_look = ""  # why the screen couldn't be looked at (the last one said)
 
     def _look(self) -> tuple[bytes, tuple[float, float], Any] | None:

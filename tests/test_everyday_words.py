@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from types import SimpleNamespace
 
 import pytest
@@ -118,7 +119,8 @@ def test_a_site_said_with_the_ending_apart():
 
 def test_the_twins_of_known_commands():
     assert plan("ses kapat").arg == "volumemute"
-    assert plan("ctrl c ye bas").arg == "ctrl+c"
+    if sys.platform != "darwin":  # there Ctrl is another key than the one that copies, so it isn't guessed
+        assert plan("ctrl c ye bas").arg == "ctrl+c"
     assert plan("close that window please").arg == "close"
 
 
