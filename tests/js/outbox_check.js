@@ -44,6 +44,19 @@ const tests = {
     await box.list();
     assert.equal(t.q.length, 0);
   },
+  async "a box that could not be read is not taken for an empty one"() {
+    const kept = memory([{ id: "a", text: "1", seq: 1 }]), t = clock(), sent = [];
+    let broken = true;
+    const box = B.makeOutbox({ timers: t, send: async (i) => { sent.push(i.id); return { ok: true }; },
+      store: { load: () => { if (broken) throw new Error("no database"); return kept.load(); }, save: kept.save } });
+    await assert.rejects(box.add({ id: "b", text: "2" }));
+    assert.deepEqual(kept.items.map((i) => i.id), ["a"]);
+    broken = false;
+    await box.add({ id: "b", text: "2" });
+    assert.deepEqual(kept.items.map((i) => i.id), ["a", "b"]);
+    await box.kick();
+    assert.deepEqual(sent, ["a", "b"]);
+  },
   async "sends in the order written, once each"() {
     const sent = [], t = clock();
     const box = B.makeOutbox({ store: memory(), timers: t, send: async (i) => { sent.push(i.id); return { ok: true }; } });
