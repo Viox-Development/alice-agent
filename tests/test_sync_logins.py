@@ -507,3 +507,21 @@ def test_the_server_keeps_a_key_whose_vault_item_it_cannot_read(tmp_path):
     items.remove(w.cloud, lg.ENV + "GEMINI_API_KEY")  # really gone: still taken out
     w.run(w.server)
     assert "GEMINI_API_KEY" not in (w.srv_home / ".env").read_text(encoding="utf-8")
+
+
+def test_unmarking_a_key_waits_while_its_cloud_item_cannot_be_read(tmp_path):
+    w = World(tmp_path)
+    w.env["pc1"] = {"GEMINI_API_KEY": "g-123"}
+    lg.set_env(w.pc1.home, "GEMINI_API_KEY", True)
+    w.run(w.pc1)
+    w.env["pc2"] = {"GEMINI_API_KEY": "g-456"}
+    lg.set_env(w.pc2.home, "GEMINI_API_KEY", True)
+    w.run(w.pc2)  # the cloud holds pc2's key now
+    good = w.cloud.data[lg.ENV + "GEMINI_API_KEY"]
+    w.cloud.data[lg.ENV + "GEMINI_API_KEY"] = b"Xcut off"
+    lg.set_env(w.pc1.home, "GEMINI_API_KEY", False)
+    w.run(w.pc1)
+    assert w.cloud.data[lg.ENV + "GEMINI_API_KEY"] == b"Xcut off"  # whose it is can't be told: left as it is
+    w.cloud.data[lg.ENV + "GEMINI_API_KEY"] = good
+    w.run(w.pc1)
+    assert w.cloud.data[lg.ENV + "GEMINI_API_KEY"] == good  # read again: the other computer's, so it stays
