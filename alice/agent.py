@@ -2378,6 +2378,8 @@ class Agent:
             raise
 
     def _add_results(self, calls: list[dict[str, Any]], results: list[ToolResult]) -> None:
+        from alice import guard
+
         pending_images: list[tuple[str, list[str]]] = []
         for call, result in zip(calls, results, strict=True):
             name = call["function"]["name"]
@@ -2391,7 +2393,11 @@ class Agent:
                 if self._brain_sees_images():
                     pending_images.append((name, result.images))
                 else:
-                    text += "\n\n[image description - vision model]\n" + self._describe_images(result.images)
+                    seen = self._describe_images(result.images)
+                    if getattr(self.tools.get(name), "untrusted", False) and guard.enabled(self.ctx):
+                        guard.mark(self.ctx, name)  # what the picture says is outside content, as the text is
+                        seen = guard.wrap(name, seen)
+                    text += "\n\n[image description - vision model]\n" + seen
             tool_msg: dict[str, Any] = {"role": "tool", "tool_call_id": call["id"], "name": name, "content": text}
             self._trace_result(call, name, text, result)
             tu = self.usage_tools.setdefault(name, {"calls": 0, "tokens": 0, "errors": 0})
@@ -2851,7 +2857,8 @@ class Agent:
     def _fence(self, tool: Tool, result: ToolResult) -> ToolResult:
         """Mark the result of a tool that brings in outside content as "untrusted data" and count the turn as tainted
         (see guard)."""
-        if not getattr(tool, "untrusted", False) or result.is_error:
+        # An error carries the other side's words too (a server's reply, a page's text); STOPPED is ALICE's own.
+        if not getattr(tool, "untrusted", False) or result.is_error and result.text == STOPPED:
             return result
         from dataclasses import replace
 
