@@ -3183,7 +3183,7 @@
  "The recovery key can't be used now. Try again tomorrow.": "Kurtarma kodu şu an kullanılamıyor. Yarın yeniden dene.",
  "The recovery key is wrong.": "Kurtarma kodu yanlış.",
  "The reply is ready.": "Cevap hazır.",
-"The report of subagent {label} could not be delivered: {why}": "{label} alt ajanının raporu iletilemedi: {why}",
+ "The report of subagent {label} could not be delivered: {why}": "{label} alt ajanının raporu iletilemedi: {why}",
  "The report wasn't sent, and it couldn't be saved here either: {error}": "Bildirim gönderilmedi, buraya da kaydedilemedi: {error}",
  "The report wasn't sent.": "Bildirim gönderilmedi.",
  "The report wasn't sent: {error}": "Bildirim gönderilmedi: {error}",
@@ -3329,6 +3329,7 @@
  "This device's keys can't be used for this account. Update ALICE and sign in again: it makes new keys.": "Bu cihazın anahtarları bu hesapta kullanılamıyor. ALICE'i güncelleyip yeniden giriş yap, yeni anahtar oluşturur.",
  "This device's sign-in ended; sign in again.": "Bu cihazın oturumu kapandı, yeniden giriş yap.",
  "This file changed since you opened it. Open it again; your text is still in the box.": "Sen açtıktan sonra bu dosya değişti. Yeniden aç; yazdıkların hâlâ kutuda duruyor.",
+ "This file is too long to show whole: only its beginning is here. Use Open to see the rest.": "Bu dosya tamamı gösterilemeyecek kadar uzun: burada yalnızca başı var. Gerisini görmek için Aç'ı kullanın.",
  "This file isn't text, so it can't be shown here. Download it instead.": "Bu dosya metin değil, burada gösterilemiyor. Onun yerine indir.",
  "This folder": "Bu klasör",
  "This folder is empty.": "Bu klasör boş.",
@@ -6115,6 +6116,5 @@
  "→ everyone:": "→ herkes:",
  "→ you": "→ sana",
  "→ you:": "→ sana:",
- "✓ got it ({n} s)": "✓ alındı ({n} sn)",
- "This file is too long to show whole: only its beginning is here. Use Open to see the rest.": "Bu dosya tamamı gösterilemeyecek kadar uzun: burada yalnızca başı var. Gerisini görmek için Aç'ı kullanın."
+ "✓ got it ({n} s)": "✓ alındı ({n} sn)"
 }

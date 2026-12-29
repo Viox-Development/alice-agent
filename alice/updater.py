@@ -678,6 +678,14 @@ class update_lock:  # noqa: N801 - used as a context manager: with update_lock()
             pass  # already released
 
 
+def updating() -> bool:
+    """Is a process that still runs in the middle of an update?"""
+    try:
+        return time.time() - _lock_path().stat().st_mtime <= LOCK_STALE and _holder_alive(_lock_path())
+    except OSError:
+        return False
+
+
 def _app_pid_path() -> Path:
     return alice_home() / "app.pid"
 
@@ -1012,6 +1020,8 @@ def boot_check(repo: Path | None = None) -> str:
     repo = repo or packaged_root() or repo_dir()
     if not pending or repo is None or local_commit(repo) != pending:
         return ""
+    if updating():
+        return ""  # its packages are still being installed: a crash now says nothing about the version
     boots = int(_number(st.get("bad_boots"), 0.0))
     if boots >= MAX_BAD_BOOTS and st.get("update_from"):
         if is_dirty(repo):

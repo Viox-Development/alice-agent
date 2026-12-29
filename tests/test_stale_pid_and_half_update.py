@@ -6,6 +6,8 @@ import json
 import time
 
 import psutil
+from pathlib import Path
+
 import pytest
 
 from alice import updater
@@ -113,3 +115,11 @@ def test_after_a_rollback_the_process_on_the_bad_version_restarts(at_clone, offl
 
 def test_a_check_that_never_started_is_a_failed_one():
     assert "startup_failure" in updater._FAILED
+
+
+def test_a_start_during_the_update_does_not_count_against_it(monkeypatch):
+    monkeypatch.setattr(updater, "local_commit", lambda repo: "new")
+    updater.write_state(pending_health="new", update_from="old", bad_boots=0)
+    with updater.update_lock():
+        assert updater.boot_check(Path(".")) == "" and updater.read_state()["bad_boots"] == 0
+    assert updater.boot_check(Path(".")) == "" and updater.read_state()["bad_boots"] == 1
