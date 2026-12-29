@@ -121,3 +121,53 @@ def test_the_quick_bar_leaves_the_windows_chat_alone(monkeypatch):
     monkeypatch.setattr(host, "window_open", lambda: False)
     quick.QuickBar.open(bar)
     assert new == [1]
+
+
+# the chats' own functions, with a server whose status event reaches the page before its answer does
+_SWITCH = r"""
+const app = { dataset: { sec: "chat" } };
+S.proj = null;
+let NEXT = "b";
+const applyStatus = (r) => { if (r.session) S.status.session = r.session; };
+const server = async (path) => {
+  if (path === "/api/clear") return { ok: true, session: S.status.session };
+  applyStatus({ session: NEXT });  // the event: a chat in another folder
+  return { ok: true, session: NEXT, history: [] };
+};
+const renderHistory = () => calls.push(["drawn for", S.status.session]);
+const markSection = () => {}, clearChat = () => {}, loadSessions = () => {}, refreshChanges = () => {}, closeSideOnMobile = () => {};
+let LEFT = "";
+"""
+
+
+def _switching() -> str:
+    box = _box(*((("app.js", n) for n in ("leaveChat", "takeDraft", "resume", "clearChat_", "newChat", "leaveDeleted"))),
+               ("ui.js", "flushQueue"))
+    return box.replace("const api = async (path, body) => {", "const api_ = async (path, body) => {") + _SWITCH + (
+        "const api = server;\ninput.focus = () => {};\n")
+
+
+@needs_node
+def test_a_status_that_comes_first_takes_no_draft_along(tmp_path):
+    out = _run(tmp_path, _switching(), """
+input.value = "for a"; S.attachments = ["pic"];
+await resume("b");
+calls.push(["b", input.value, S.attachments.length]);
+NEXT = "a"; await resume("a");
+calls.push(["a", input.value, S.attachments.length]);
+""")
+    assert ["b", "", 0] in out and ["a", "for a", 1] in out
+    assert out[0] == ["drawn for", "b"]  # the pictures of that history are asked from that chat
+
+
+@needs_node
+def test_clear_keeps_what_was_attached_and_a_deleted_chat_hands_its_text_on(tmp_path):
+    out = _run(tmp_path, _switching(), """
+S.attachments = ["pic"];
+await clearChat_();
+calls.push(["cleared", S.attachments.length]);
+input.value = "half"; S.queue = [{ text: "next", images: ["two"] }];
+await leaveDeleted("a");
+calls.push(["new", S.status.session, input.value, S.attachments.length, S.queue.length]);
+""")
+    assert ["cleared", 1] in out and ["new", "b", "next\n\nhalf", 2, 0] in out

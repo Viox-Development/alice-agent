@@ -318,7 +318,7 @@ const S = {};
 const input = { focus: () => {} };
 let ANSWER = { ok: true, session: "same" };
 global.api = async (path) => { calls.push(["api", path]); return ANSWER; };
-for (const n of ["markSection", "leaveChat", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
 global.toast = rec("toast");
 """ + _function(_src("app.js"), "clearChat_"))
     calls = _run(tmp_path, code, "calls.push(['ok', await clearChat_()]); ANSWER = { ok: false, error: 'stop first' };"
@@ -348,7 +348,7 @@ const S = {};
 const input = { focus: () => {} };
 let ANSWER = { ok: true };
 global.api = async () => ANSWER;
-for (const n of ["markSection", "leaveChat", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
 global.toast = rec("toast");
 """ + _function(_src("app.js"), "newChat"))
     calls = _run(tmp_path, code, "calls.push(['ok', await newChat()]); ANSWER = { ok: false, error: 'full' };"
