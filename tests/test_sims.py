@@ -312,6 +312,7 @@ def test_export_lua_runs_in_luajit():
     lua.execute('''
       package.preload["socket"] = function() return { udp = function() return {
         settimeout = function() end, setpeername = function() end, close = function() end,
+        setsockname = function() return 1 end, receivefrom = function() return nil end,
         send = function(self, s) py_send(s) end } end } end
       T = 0
       function LoGetModelTime() return T end
