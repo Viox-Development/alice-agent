@@ -18,6 +18,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import com.hayatexe.alice.account.AccountClient;
+import com.hayatexe.alice.account.AccountError;
 import com.hayatexe.alice.account.Tunnel;
 
 import java.io.BufferedReader;
@@ -190,7 +191,14 @@ public class EventService extends Service {
     /* ---------------------------------------------------------------- event stream */
     /** What the stream listens to now: the cloud, or one of the ways to the computer. */
     private String place() {
-        return Prefs.cloud(this) ? "cloud" : Prefs.viaAccount(this) + " " + Prefs.base(this);
+        String who = AccountHome.pc(this);  // and whose: another account or key at the same place is another stream
+        try {
+            if (!AccountHome.server(this).isEmpty()) who += " " + AccountHome.client(this).account();
+        } catch (AccountError ignored) {
+            // no account to tell apart
+        }
+        String way = Prefs.cloud(this) ? "cloud" : Prefs.viaAccount(this) + " " + Prefs.base(this);
+        return way + " " + who + " " + Prefs.token(this).hashCode();  // the key's hash, never the key
     }
 
     private void sseLoop() {
@@ -231,9 +239,10 @@ public class EventService extends Service {
                     wait = 2000;
                     String line;
                     while (running && (line = r.readLine()) != null) {
-                        if (line.startsWith("data:")) handle(line.substring(5).trim());
-                        // The app went from the computer to the cloud or back: a line comes at least every 15 s
+                        // Another way, account or key since the stream opened: this line isn't for the phone any more
+                        // (a line comes at least every 15 s).
                         if (!at.equals(place())) break;
+                        if (line.startsWith("data:")) handle(line.substring(5).trim());
                     }
                 }
             } catch (Lan.NotProved e) {
