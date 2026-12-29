@@ -1188,6 +1188,9 @@ class RealtimeSession(CutIn):
             return ToolResult("press_key: the arguments are not valid JSON", is_error=True)
         if not keys:
             return ToolResult("press_key: keys is empty", is_error=True)
+        cut = hold is not None and hold > 10.0  # nothing but double Esc ends a hold from here
+        if cut:
+            hold = 10.0
         try:
             title = ""
             if window:
@@ -1197,7 +1200,8 @@ class RealtimeSession(CutIn):
         except Exception as e:  # noqa: BLE001 - ToolError or an OS error: the model tells the user
             return ToolResult(f"press_key failed: {e}", is_error=True)
         self.log(f"realtime keys: {keys}{' -> ' + title if title else ''}")
-        return ToolResult(f"pressed {keys}" + (f" in '{title}'" if title else ""))
+        return ToolResult(f"pressed {keys}" + (f" in '{title}'" if title else "")
+                          + (", held for 10 s only, the longest here" if cut else ""))
 
     def _think(self, raw: str) -> ToolResult:
         """The fast voice model hands the job to the strong model: the ALICE agent runs the request with its tools.
