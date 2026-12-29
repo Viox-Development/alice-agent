@@ -435,27 +435,10 @@ def test_phone_server_default_port(fake_server, monkeypatch):
 
 def test_print_qr(monkeypatch):
     lines = []
-    console = SimpleNamespace(print=lines.append)
-
-    class QR:
-        def __init__(self, border):
-            self.data = None
-
-        def add_data(self, d):
-            self.data = d
-
-        def make(self):
-            pass
-
-        def get_matrix(self):
-            return [[True, False], [False, True]]
-
-    monkeypatch.setitem(sys.modules, "qrcode", SimpleNamespace(QRCode=QR))
-    phone.print_qr(console, "http://x")
-    assert lines == ["██  ", "  ██"]
-    monkeypatch.setitem(sys.modules, "qrcode", None)
-    phone.print_qr(console, "http://x")  # no code can be drawn: it says so, and how to get it
-    assert len(lines) == 3 and "pip install" in lines[2]
+    monkeypatch.setitem(sys.modules, "qrcode", None)  # not installed with ALICE, and not needed
+    phone.print_qr(SimpleNamespace(print=lines.append), "http://x")
+    assert len(lines) > 20 and {len(line) for line in lines} == {2 * len(lines)}
+    assert lines[0].strip() == "" and "██" in lines[3]
 
 
 def test_phone_cmd(monkeypatch, capsys):

@@ -318,18 +318,10 @@ class PhoneServer:
 
 
 def print_qr(console, text: str) -> None:
-    try:
-        import qrcode
+    from alice import qr  # segno comes with ALICE
 
-        qr = qrcode.QRCode(border=1)
-        qr.add_data(text)
-        qr.make()
-        for row in qr.get_matrix():
-            console.print("".join("██" if c else "  " for c in row))
-    except ImportError:
-        from alice.deps import install_line
-
-        console.print(_("(no QR code here: the qrcode package is missing. Open the link above on the phone, or: {how})", how=install_line("app")))
+    for row in qr.modules(text):
+        console.print("".join("██" if c == "1" else "  " for c in row))
 
 
 def phone_cmd(argv: list[str]) -> int:

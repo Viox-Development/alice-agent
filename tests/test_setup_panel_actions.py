@@ -13,7 +13,7 @@ from typing import Any
 import pytest
 
 from alice.app import setup_panel
-from alice.app.setup_panel import Job, SetupPanel, qr_svg
+from alice.app.setup_panel import Job, SetupPanel
 from tests.conftest import make_config
 
 
@@ -79,36 +79,6 @@ def test_job_view_keeps_the_last_twelve_lines():
     for i in range(20):
         job.say(f"l{i}")
     assert job.view()["lines"] == [f"l{i}" for i in range(8, 20)]
-
-
-def test_qr_svg_draws_the_matrix(monkeypatch):
-    added: list[str] = []
-
-    class QRCode:
-        def __init__(self, border):
-            assert border == 2
-
-        def add_data(self, text):
-            added.append(text)
-
-        def make(self):
-            pass
-
-        def get_matrix(self):
-            return [[True, False], [False, True]]
-
-    mod = ModuleType("qrcode")
-    mod.QRCode = QRCode  # type: ignore[attr-defined]
-    monkeypatch.setitem(sys.modules, "qrcode", mod)
-    svg = qr_svg("http://192.168.1.2:8765/m?t=x")
-    assert added == ["http://192.168.1.2:8765/m?t=x"]
-    assert 'viewBox="0 0 2 2"' in svg
-    assert svg.count('width="1" height="1"') == 2 and '<rect x="1" y="1"' in svg and '<rect x="1" y="0"' not in svg
-
-
-def test_qr_svg_without_the_package(monkeypatch):
-    monkeypatch.setitem(sys.modules, "qrcode", None)
-    assert qr_svg("x") == ""
 
 
 # ---------------------------------------------------------------- action dispatch
