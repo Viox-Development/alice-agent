@@ -345,6 +345,7 @@ class Council:
                  title: str = "", rules: str = "", lessons: list[str] | None = None, check: str = "",
                  images: dict[str, str] | None = None):
         self.ctx = ctx
+        self.outside = ""  # where a member read outside content: the others read its words, and so does the chat (alice/guard.py)
         self.kind = kind
         self.subject = subject.strip()
         self.context = context
@@ -400,7 +401,9 @@ class Council:
         return "fast", "low"
 
     def _agent(self, role: str):
+        from alice import guard
         from alice.agent import Agent, NullUI
+        from alice.modes.policy import hand_on
         from alice.permissions import Permissions
         from alice.prompts import build_system_prompt
 
@@ -412,6 +415,9 @@ class Council:
         tools = [t for n, t in parent.tools.items() if n in allowed]
         cctx = ToolContext(cwd=self.cwd, config=self.ctx.config, router=router, decider=self.ctx.decider,
                            emit=lambda s: None)
+        hand_on(self.ctx, cctx)
+        if source := guard.tainted(self.ctx) or self.outside:  # what it reviews may come from a page
+            guard.mark(cctx, source)
         perms = Permissions(parent.permissions.mode if role == "verifier" else "plan")
         perms.always_allow = set(parent.permissions.always_allow)
         ui = parent.ui if role == "verifier" and hasattr(parent.ui, "ask_permission") else NullUI("n")
@@ -518,6 +524,8 @@ Always end your last message with the requested JSON block inside ```json ... ``
         return self.snapshot()
 
     def _ask(self, role: str, prompt: str) -> str:
+        from alice import guard
+
         if self._stop.is_set():
             raise CouncilStopped()
         agent = self._agent(role)
@@ -544,6 +552,8 @@ Always end your last message with the requested JSON block inside ```json ... ``
             act["state"] = "failed"
             self._tick(force=True)
             raise
+        finally:
+            self.outside = self.outside or guard.tainted(getattr(agent, "ctx", None))
         if not parse_block(text) and text.strip():
             # Weak models sometimes forget the JSON: ask once, for the format only.
             again = agent.run_turn("Your answer didn't end with the requested JSON block. Without changing your "

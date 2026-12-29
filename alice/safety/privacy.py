@@ -120,11 +120,17 @@ def retain_raw_media(cfg: Any = None) -> bool:
 
 
 # ------------------------------------------------------------------ matching
+def fold(text: str) -> str:
+    """For comparing names: lower case, with the four i's of Turkish as one. "BANKACILIK" and "İş Bankası" never matched a
+    name written in small letters."""
+    return text.replace("İ", "i").replace("I", "i").replace("ı", "i").casefold()
+
+
 def matching_app(names: Iterable[str], title: str, process: str) -> str:
     """The first excluded app name found in the window title or process name ("" = none)."""
-    t, p = (title or "").lower(), (process or "").lower()
+    t, p = fold(title or ""), fold(process or "")
     for n in names:
-        if n and (n in t or n in p):
+        if n and (fold(n) in t or fold(n) in p):
             return n
     return ""
 

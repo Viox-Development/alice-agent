@@ -26,6 +26,16 @@ from alice.config import alice_home
 
 _SAVE_LOCK = threading.Lock()
 
+RETRY_AFTER = (300, 1800, 7200)  # s: a one-time job no model could answer is tried again after each of these
+
+
+class JobFailed(Exception):
+    """An unattended job that no model answered. started: it had already done something, so it is not done over."""
+
+    def __init__(self, reason: str, started: bool = False):
+        super().__init__(reason)
+        self.started = started
+
 
 
 def project_failure(reason: str) -> str:
@@ -207,6 +217,9 @@ class ScheduledTask:
     host: str = ""                  # host that runs it, "pc:<id>" or "cloud" (#1050); empty: the one holding it
     account: str = ""               # account it belongs to; empty: the one holding it
     chat: str = ""                  # the chat it was made in: a cloud core puts the result there
+    remind: bool = False            # it is there to tell the user something at that time: no mode holds it back
+    tries: int = 0                  # one-time: how often it failed because no model answered
+    retry_at: float | None = None   # and when it is tried again
     id: str = field(default_factory=lambda: uuid.uuid4().hex[:8])
 
     def __post_init__(self) -> None:
@@ -220,6 +233,8 @@ class ScheduledTask:
             self.created = time.time()
         if self.last_run is not None and not _is_time(self.last_run):
             self.last_run = None
+        if self.retry_at is not None and not _is_time(self.retry_at):
+            self.retry_at = None
         # Fail right away if invalid. A date that never comes, like "30 Şubat" (30 February), is rejected before
         # it is saved; otherwise due() would blow up every turn and stop all the other tasks.
         Cron(self.cron).next_after(datetime.now())
@@ -230,6 +245,8 @@ class ScheduledTask:
         return cls(**{k: v for k, v in d.items() if k in known})
 
     def next_run(self, after: float | None = None) -> datetime:
+        if self.retry_at is not None:
+            return datetime.fromtimestamp(self.retry_at)
         base = after if after is not None else (self.last_run or self.created)
         return Cron(self.cron).next_after(datetime.fromtimestamp(base))
 
@@ -322,7 +339,7 @@ class TaskStore:
             return None
         old = self.tasks[i]
         task.id, task.enabled, task.host, task.account = old.id, old.enabled, old.host, old.account
-        task.chat = old.chat
+        task.chat, task.remind = old.chat, task.remind or old.remind
         task.created, task.last_run, task.last_result, task.pending = time.time(), None, "", False
         self.tasks[i] = task
         self.save()
@@ -375,7 +392,29 @@ class TaskStore:
         task.last_run = time.time() if now is None else now
         task.last_result = result[:2000]
         task.pending = False
+        task.retry_at = None
         self.save()
+
+    def failed(self, task: ScheduledTask, result: str, again: bool, now: float | None = None) -> bool:
+        """A one-time job that did not get done: it stays in the list. again: try it by itself later (True if it will
+        be); otherwise, and after the last try, it is switched off and waits there for the user's "run now"."""
+        self.mark_run(task, result, task.last_run)
+        again = again and task.tries < len(RETRY_AFTER)
+        if again:
+            task.retry_at = (time.time() if now is None else now) + RETRY_AFTER[task.tries]
+            task.tries += 1
+        else:
+            task.enabled = False
+        self.save()
+        return again
+
+    def pick_up(self) -> None:
+        """One-time jobs that were running when the core ended: their time has passed, so they would wait a year."""
+        cut_off = [t for t in self.tasks if t.once and t.last_result in (_("(running)"), "(running)")]
+        for t in cut_off:
+            t.pending = True
+        if cut_off:
+            self.save()
 
 
 # ------------------------------------------------------- natural language -> task
@@ -385,7 +424,8 @@ Reply ONLY with JSON:
 {{"cron": "<5-field cron: minute hour day-of-month month day-of-week (0=Sunday)>",
   "prompt": "<complete, self-contained instruction, in the user's language, that ALICE will execute unattended at that time; include paths/details the user gave>",
   "catch_up": <true if it should still run once after the computer was off at the scheduled time>,
-  "once": <true for a one-time request ("yarın", "5 dakika sonra", a specific date); false if it repeats ("her gün")>}}
+  "once": <true for a one-time request ("yarın", "5 dakika sonra", a specific date); false if it repeats ("her gün")>,
+  "remind": <true if the point is to tell the user something at that time (a reminder, an alarm); false for work whose result can wait>}}
 For a one-time request put the exact minute, hour, day and month in the cron.
 "Gece" without an hour means 23:00, "sabah" means 08:00, "akşam" means 19:00.
 User request: {text}"""
@@ -401,7 +441,8 @@ def parse_task(text: str, router) -> ScheduledTask:
     if not isinstance(data, dict) or "cron" not in data or "prompt" not in data:
         raise ValueError(_("the model returned no task: {text}", text=res.text[:200]))
     task = ScheduledTask(cron=str(data["cron"]), prompt=str(data["prompt"]), description=text,
-                         catch_up=bool(data.get("catch_up", True)), once=bool(data.get("once", False)))
+                         catch_up=bool(data.get("catch_up", True)), once=bool(data.get("once", False)),
+                         remind=bool(data.get("remind", False)))
     if passed := task.passed():
         raise ValueError(_("that time has passed: {when}", when=passed.strftime("%d.%m.%Y %H:%M")))
     return task

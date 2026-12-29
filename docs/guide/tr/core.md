@@ -36,6 +36,10 @@ Aynı kutu zamanı olan işleri de alır:
 Sonuç bildirim olarak gelir. Bilgisayar kapalı olduğu için kaçan görev bir sonraki açılışta bir kez yapılır. Onay verecek
 kimse olmadığından tehlikeli adım reddedilir; bunu `[core] task_permission_mode` değiştirir.
 
+Hatırlatıcı ("yarın 7'de ilacımı hatırlat") saati gelince gösterilir; gece ve oyun sırasında da, hem bilgisayarda hem
+telefon uygulamasında. O an hiçbir model cevap vermezse yazdığın sözler yine gelir. Tek seferlik başka işler üç kez daha
+denenir, yapılamazsa listede kalır.
+
 ```bash
 alice tasks                # son sonuçlarıyla liste
 alice tasks run <id>       # şimdi yap
@@ -48,10 +52,10 @@ alice tasks run <id>       # şimdi yap
 | Mod | Ne zaman | Ne yapar |
 |---|---|---|
 | **flight** | DCS ya da War Thunder açıkken | yalnız uçuş ve kritik mesajlar; ekran kartına dokunmaz |
+| **quiet** | 00:30 ile 08:00 arası | yalnız uyarılar ve hatırlatmamı istediklerin, konuşma yok |
 | **dev** | bir editör ya da Unity açıkken | |
-| **quiet** | 00:30 ile 08:00 arası | yalnız uyarılar, konuşma yok |
 
-Tuttukları sonra tek mesajda gelir. Bir modu sabitlemek için Çekirdek sayfasındaki **Odak** ya da
+Tuttukları sonra gelir. Bir modu sabitlemek için Çekirdek sayfasındaki **Odak** ya da
 `alice core mode quiet`; `alice core mode auto` geri alır. Saatler ve programlar [ayar
 listesinde](../../reference/config.md#core), `[core]` bölümünde.
 

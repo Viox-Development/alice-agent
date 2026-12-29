@@ -101,6 +101,23 @@ def set_mode(ctx: Any, mode: str) -> str:
     return mode
 
 
+def hand_on(ctx: Any, child: Any) -> None:
+    """A chat or council started from here works as this one does: a chat that only shows started one that
+    clicked, and one that asks before each step started one that didn't."""
+    from alice.modes import step_confirm
+
+    mode = current_mode(ctx)
+    if mode != DEFAULT_MODE:
+        child.state[STATE_KEY] = mode
+    if (getattr(ctx, "state", None) or {}).get(step_confirm.STATE_KEY):
+        child.state[step_confirm.STATE_KEY] = True
+
+
+def stricter(ctx: Any, other: Any) -> bool:
+    """Does this chat only show (Guide, Preview) while the other one acts? Then it gives the other no work."""
+    return current_mode(ctx) in ("guide", "dry_run") and current_mode(other) not in ("guide", "dry_run")
+
+
 @dataclass(frozen=True)
 class ModePolicy:
     mode: str = DEFAULT_MODE

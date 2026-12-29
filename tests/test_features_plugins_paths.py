@@ -67,7 +67,7 @@ def test_a_corrupt_wizard_state_reads_as_empty():
 def test_pip_command_without_a_checkout_installs_the_package(monkeypatch, tmp_path):
     monkeypatch.setattr(features, "ROOT", tmp_path)
     cmd = features.pip_command(["voice"])
-    assert cmd[-1] == "alice-harness[voice]" and "-e" not in cmd
+    assert cmd[-1].startswith("alice-harness[voice] @ git+https://github.com/") and "-e" not in cmd
 
 
 @pytest.mark.parametrize("found, expected", [(set(), False), ({"chromium"}, True)])

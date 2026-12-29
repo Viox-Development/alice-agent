@@ -628,6 +628,8 @@ def test_council_tool_reads_paths_and_review_rules(monkeypatch, tmp_path):
     seen = {}
 
     class FakeCouncil:
+        outside = ""
+
         def __init__(self, ctx, kind, subject, context, critical, depth, rules):
             seen.update(kind=kind, subject=subject, context=context, critical=critical, depth=depth, rules=rules)
 

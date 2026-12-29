@@ -14,7 +14,7 @@ import pytest
 
 from alice import review
 from alice.tools import github
-from alice.tools.base import READ, WRITE, ToolContext, ToolError
+from alice.tools.base import READ, SEND, WRITE, ToolContext, ToolError
 from alice.tools.review import CodeReview
 from alice.tools.sessions import Session
 from tests.conftest import make_config
@@ -218,7 +218,7 @@ def test_code_review_is_read_only_unless_it_posts():
     tool = CodeReview()
     assert tool.risk_for({}) == READ
     assert tool.risk_for({"target": "pr", "number": 3}) == READ
-    assert tool.risk_for({"target": "pr", "number": 3, "post": True}) == WRITE
+    assert tool.risk_for({"target": "pr", "number": 3, "post": True}) == SEND
     assert tool.parallel_safe is False
 
 

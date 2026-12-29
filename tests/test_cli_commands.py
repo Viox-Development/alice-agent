@@ -40,7 +40,7 @@ def _answer(monkeypatch, *answers):
 
 
 # ------------------------------------------------------------------- _confirm
-@pytest.mark.parametrize("ans,ok", [("", True), ("e", True), ("Evet", True), ("y", True), (" yes ", True),
+@pytest.mark.parametrize("ans,ok", [("", False), ("e", True), ("Evet", True), ("y", True), (" yes ", True),
                                     ("h", False), ("hayır", False), ("n", False)])
 def test_confirm(monkeypatch, out, ans, ok):
     _answer(monkeypatch, ans)
@@ -325,7 +325,9 @@ def test_tasks_add_run_rm(monkeypatch, out):
     _answer(monkeypatch, "hayır")
     assert core_cli.tasks_cmd(["add", "her", "pazar"]) == 1
     assert TaskStore().get("t1") is None
-    _answer(monkeypatch, "")
+    _answer(monkeypatch, "")  # Enter alone is no yes
+    assert core_cli.tasks_cmd(["add", "her", "pazar"]) == 1
+    _answer(monkeypatch, "evet")
     assert core_cli.tasks_cmd(["add", "her", "pazar"]) == 0
     text = out()
     assert "When: Sunday 23:00" in text and "If missed: skipped" in text

@@ -191,6 +191,11 @@ class Schedule(Tool):
                                                    "pass true and put the exact minute/hour/day/month in cron. It "
                                                    "deletes itself after running; false (default) for repeating jobs."},
         "notify": {"type": "boolean", "description": "Report the result when done. Default true."},
+        "remind": {"type": "boolean", "description": "true when the point is to tell the user something at that time (a "
+                                                     "reminder, an alarm, medicine every morning): it is then shown at "
+                                                     "night and during games too, also when no model answers, so write "
+                                                     "the prompt as the words to tell them. false (default) for work "
+                                                     "whose result can wait."},
         "project": {"type": "string", "description": "add: at that time, start this project template as an autonomous "
                                                      "project instead of prompt ('run the dependency update project "
                                                      "every Monday'). Templates are saved on the Projects page. If "
@@ -215,7 +220,7 @@ class Schedule(Tool):
 
     def run(self, ctx: ToolContext, action: str, id: str | None = None, cron: str | None = None,
             prompt: str | None = None, description: str = "", catch_up: bool = True, notify: bool = True,
-            once: bool = False, project: str = "", cwd: str = "") -> ToolResult:
+            once: bool = False, project: str = "", cwd: str = "", remind: bool = False) -> ToolResult:
         from alice.core.schedule import ScheduledTask, TaskStore
 
         ts = TaskStore()
@@ -233,7 +238,7 @@ class Schedule(Tool):
                                     ". A template is saved from a project's menu on the Projects page.")
             try:
                 task = ScheduledTask(cron=cron, prompt=prompt or "", description=description, catch_up=catch_up,
-                                     notify=notify, once=bool(once), created=time.time(), project=project or "",
+                                     notify=notify, once=bool(once), remind=bool(remind), created=time.time(), project=project or "",
                                      cwd=str(ctx.resolve(cwd)) if cwd else "",
                                      chat=str(ctx.state.get("session_id") or ""))
             except ValueError as e:

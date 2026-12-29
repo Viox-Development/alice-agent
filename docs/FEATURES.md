@@ -66,7 +66,7 @@ Mouse, keyboard, clipboard and windows. Works at the points it sees, many steps 
 |---|---|
 | Docs | [guide/live.md](guide/live.md), [guide/platforms.md](guide/platforms.md), [dev/computer-use.md](dev/computer-use.md) |
 | Code | [`alice/tools/computer.py`](../alice/tools/computer.py), [`alice/tools/hands.py`](../alice/tools/hands.py), [`alice/tools/play.py`](../alice/tools/play.py), [`alice/tools/stretch.py`](../alice/tools/stretch.py), [`alice/tools/going_on.py`](../alice/tools/going_on.py), [`alice/tools/by_name.py`](../alice/tools/by_name.py), [`alice/tools/heard.py`](../alice/tools/heard.py), [`alice/tools/mouse.py`](../alice/tools/mouse.py), [`alice/tools/held.py`](../alice/tools/held.py), [`alice/tools/until.py`](../alice/tools/until.py), [`alice/tools/stale.py`](../alice/tools/stale.py), [`alice/tools/screens.py`](../alice/tools/screens.py), [`alice/tools/typed.py`](../alice/tools/typed.py), [`alice/tools/why.py`](../alice/tools/why.py), [`alice/tools/sketch.py`](../alice/tools/sketch.py), [`alice/tools/penplan.py`](../alice/tools/penplan.py), [`alice/tools/lettering.py`](../alice/tools/lettering.py), [`alice/tools/svg.py`](../alice/tools/svg.py), [`alice/tools/pointed.py`](../alice/tools/pointed.py), [`alice/tools/desktop.py`](../alice/tools/desktop.py), [`alice/computer_agent.py`](../alice/computer_agent.py), [`alice/flow.py`](../alice/flow.py) |
-| Install | `pip install "alice-harness[computer]"` (or pick it in the setup wizard) |
+| Install | pick it in the setup wizard, or `pip install -e ".[computer]"` in the folder ALICE is installed in |
 
 ### Browser automation
 
@@ -77,7 +77,7 @@ A real browser with a persistent profile, and an extension for working in your o
 | Docs | [guide/apps.md](guide/apps.md) |
 | Code | [`alice/tools/browser.py`](../alice/tools/browser.py), [`alice/tools/browser_ext.py`](../alice/tools/browser_ext.py), [`alice/extension/`](../alice/extension/) |
 | Config | [`[resources]`](reference/config.md#resources) |
-| Install | `pip install "alice-harness[browser]"` (or pick it in the setup wizard) |
+| Install | pick it in the setup wizard, or `pip install -e ".[browser]"` in the folder ALICE is installed in |
 
 ### Model call traces
 
@@ -100,7 +100,7 @@ The app window: chats, Focus, Prism, Memory, sessions and the Settings window.
 | Docs | [guide/desktop-app.md](guide/desktop-app.md), [DESIGN.md](DESIGN.md) |
 | Code | [`alice/app/`](../alice/app/), [`alice/app/static/`](../alice/app/static/) |
 | Commands | `alice app`, `alice shortcut` |
-| Install | `pip install "alice-harness[app]"` (or pick it in the setup wizard) |
+| Install | pick it in the setup wizard, or `pip install -e ".[app]"` in the folder ALICE is installed in |
 
 ### First run and optional features
 
@@ -240,7 +240,7 @@ Runs in the tray: modes, alert rules, scheduled tasks, notifications and the par
 | Config | [`[core]`](reference/config.md#core), [`[notify]`](reference/config.md#notify) |
 | Commands | `alice core`, `alice rules`, `alice tasks` |
 | Settings | System → Core, Automations → Rules and tasks, Automations → Notifications |
-| Install | `pip install "alice-harness[core]"` (or pick it in the setup wizard) |
+| Install | pick it in the setup wizard, or `pip install -e ".[core]"` in the folder ALICE is installed in |
 
 ### KAIROS
 
@@ -330,7 +330,7 @@ Tests keys, models and optional parts, checks what screen control needs, and mak
 | Config | [`[voice]`](reference/config.md#voice) |
 | Commands | `alice voice` |
 | Settings | ALICE → Voice |
-| Install | `pip install "alice-harness[voice]"` (or pick it in the setup wizard) |
+| Install | pick it in the setup wizard, or `pip install -e ".[voice]"` in the folder ALICE is installed in |
 
 ## Connecting things
 
@@ -387,7 +387,7 @@ The Android app and the phone page: chat, notifications, calls and control of th
 | Config | [`[phone]`](reference/config.md#phone) |
 | Commands | `alice phone`, `alice relay` |
 | Settings | Connections → Cloud and phone |
-| Install | `pip install "alice-harness[home]"` (or pick it in the setup wizard) |
+| Install | pick it in the setup wizard, or `pip install -e ".[home]"` in the folder ALICE is installed in |
 
 ### Smartwatch
 
@@ -468,7 +468,7 @@ Keeps the text you see on screen, encrypted and only on this computer, so you ca
 | Config | [`[timeline]`](reference/config.md#timeline) |
 | Commands | `alice timeline` |
 | Settings | System → Core |
-| Install | `pip install "alice-harness[timeline]"` (or pick it in the setup wizard) |
+| Install | pick it in the setup wizard, or `pip install -e ".[timeline]"` in the folder ALICE is installed in |
 
 ### Making pictures
 

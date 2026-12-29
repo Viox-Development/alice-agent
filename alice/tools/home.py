@@ -296,9 +296,14 @@ class Android(Tool):
             if action == "battery":
                 return ToolResult(d.battery())
             if action == "notifications":
+                from alice import guard
+
                 items = d.notifications()
-                return ToolResult("\n".join(f"[{n['app']}] {n['title']}: {n['text']}".rstrip(": ") for n in items)
-                                  or "no notifications")
+                said = "\n".join(f"[{n['app']}] {n['title']}: {n['text']}".rstrip(": ") for n in items)
+                if said and guard.enabled(ctx):  # messages and mails: words of others
+                    guard.mark(ctx, "notifications")
+                    said = guard.wrap("notifications", said)
+                return ToolResult(said or "no notifications")
             if action == "send_file":
                 if not path:
                     raise ToolError("path is required")

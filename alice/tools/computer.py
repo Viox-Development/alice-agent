@@ -77,7 +77,9 @@ def _pyautogui():
     try:
         import pyautogui
     except ImportError as e:
-        raise ToolError("pyautogui is not installed: pip install 'alice-harness[computer]'") from e
+        from alice.deps import install_line
+
+        raise ToolError(f"pyautogui is not installed: {install_line('computer')}") from e
     pyautogui.FAILSAFE = True
     pyautogui.PAUSE = 0.05
     corners = _desktop_corners()
@@ -166,7 +168,9 @@ def grab_screen(ctx: ToolContext, grid: bool = False, monitor: int = 1) -> tuple
     try:
         import mss  # noqa: F401  (only checks that it is installed; screen_capture() opens it)
     except ImportError as e:
-        raise ToolError("mss is not installed: pip install 'alice-harness[computer]'") from e
+        from alice.deps import install_line
+
+        raise ToolError(f"mss is not installed: {install_line('computer')}") from e
     from PIL import Image, ImageDraw
 
     from alice.telemetry import request
@@ -602,6 +606,8 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
     from alice.safety.gate import SafetyGate
     from alice.tools import hands
 
+    if action not in ("screenshot", "wait", "cursor_position"):  # an app the user keeps from her is black in the picture
+        hands.kept_away(ctx, hands.Step(action, [] if at is None or action in ("key", "type") else [tuple(at)]))
     if action == "key":
         verdict = SafetyGate().check("key", keys=keys)
     elif action == "type":

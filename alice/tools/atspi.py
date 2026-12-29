@@ -92,6 +92,44 @@ def _text_value(acc: Any) -> str:
         return ""
 
 
+def _is_password(acc: Any) -> bool:
+    return (acc.get_role_name() or "").lower() == "password text"
+
+
+def _said(acc: Any) -> tuple[str, str]:
+    """(name, role) for the safety gate; the role is "password" for a field that hides its text."""
+    if _is_password(acc):
+        return (acc.get_name() or "")[:120], "password"
+    return (acc.get_name() or "").strip()[:120], ROLES.get((acc.get_role_name() or "").lower(), "")
+
+
+def at_point(x: int, y: int, atspi: Any = None) -> tuple[str, str]:
+    """What the active window has at this place of the screen: the innermost thing with a name."""
+    atspi = atspi or load()
+    acc, found = find_window(atspi), ("", "")
+    for _depth in range(40):
+        comp = acc.get_component_iface()
+        inner = comp.get_accessible_at_point(x, y, atspi.CoordType.SCREEN) if comp is not None else None
+        if inner is None or inner is acc or inner == acc:
+            break
+        acc = inner
+        if (said := _said(acc))[0] or said[1] == "password":
+            found = said
+    return found
+
+
+def keyboard_field(atspi: Any = None, budget: float = 0.6) -> tuple[str, str]:
+    """The field of the active window that has the keyboard."""
+    atspi = atspi or load()
+    queue, end = [find_window(atspi)], time.monotonic() + budget
+    while queue and time.monotonic() < end:
+        acc = queue.pop(0)
+        if _has_state(atspi, acc, "FOCUSED") and _has_state(atspi, acc, "EDITABLE"):
+            return _said(acc)
+        queue.extend(_children(acc))
+    return "", ""
+
+
 def collect(title: str | None = None, limit: int = 150, budget: float = 5.0,
             atspi: Any = None) -> tuple[str, list[dict[str, Any]], dict[int, "AtspiElement"]]:
     """(window title, items in collect_ui_elements format, {id: AtspiElement}). Breadth-first, stops at the budget."""
@@ -113,7 +151,7 @@ def collect(title: str | None = None, limit: int = 150, budget: float = 5.0,
             if rect is None or rect[2] - rect[0] <= 1 or rect[3] - rect[1] <= 1:
                 continue
             name = (acc.get_name() or "").strip()
-            value = _text_value(acc) if role in EDITABLE else ""
+            value = _text_value(acc) if role in EDITABLE and not _is_password(acc) else ""
             if not name and not value and role not in EDITABLE and role != "Document":
                 continue
         except Exception:  # noqa: BLE001 - elements can disappear while scanning
@@ -124,6 +162,7 @@ def collect(title: str | None = None, limit: int = 150, budget: float = 5.0,
             "id": idx, "role": role, "name": name[:80], "value": value[:80], "auto_id": "",
             "enabled": _has_state(atspi, acc, "SENSITIVE") or _has_state(atspi, acc, "ENABLED"),
             "center": ((rect[0] + rect[2]) // 2, (rect[1] + rect[3]) // 2), "rect": rect,
+            **({"password": True} if _is_password(acc) else {}),
         })
     return (win.get_name() or ""), items, wrappers
 

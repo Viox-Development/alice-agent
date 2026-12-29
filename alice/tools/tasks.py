@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from alice.i18n import _
-from alice.tools.base import COMPUTER, READ, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import COMPUTER, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
 
 class RunPlan(Tool):
@@ -174,7 +174,15 @@ class TeamTool(Tool):
         "name": {"type": "string", "description": "stop: a single agent. Empty: the project."},
         "timeout": {"type": "integer", "description": "wait: at most this many seconds. Default 600, at most 1800."},
     }, ["action"])
-    risk = READ  # each tool call the agents make goes through its own permission check
+    risk = WRITE
+
+    def risk_for(self, args: dict[str, Any]) -> str:
+        """What its agents do goes through their own permission check, but a project itself works for hours, writes, and
+        with pr=true publishes a branch: not in plan or Guide mode, and the publishing asks."""
+        a = args.get("action")
+        if a in ("start", "resume", "send"):
+            return SEND if a == "start" and args.get("pr") else WRITE
+        return READ
 
     def summary(self, args: dict[str, Any]) -> str:
         a = args.get("action")
@@ -297,7 +305,11 @@ class CouncilTool(Tool):
                     rules=rules)
         snap = c.run()
         ctx.emit(_("the council reached its decision"))
-        return ToolResult(report(snap))
+        from alice import guard
+
+        if c.outside:
+            guard.mark(ctx, c.outside)
+        return ToolResult(guard.result(c.outside, report(snap)))
 
 
 TOOLS = [RunPlan(), TaskControl(), TeamTool(), CouncilTool()]

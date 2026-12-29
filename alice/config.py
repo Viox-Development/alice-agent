@@ -201,7 +201,7 @@ task_model_fallback = true
 interval = 15
 # How many days data is kept.
 retention_days = 30
-# Quiet mode during these hours: only warnings and above, no speech. Empty = off.
+# Quiet mode during these hours: only warnings and above and due reminders, no speech. Empty = off.
 quiet_hours = "00:30-08:00"
 desktop_notifications = true
 # Permission mode of unattended ALICE in scheduled tasks and research rules.
@@ -521,7 +521,7 @@ game_update = true           # check for a Steam update before the game, open St
 morning = true               # prepare the answers to what you usually ask first in the morning
 
 # Time machine memory: the text you see on screen is written to a local, encrypted (Windows: DPAPI, Linux/macOS: the
-# operating system's keyring + Fernet, pip install "alice-harness[timeline]") and searchable timeline ("find the link
+# operating system's keyring + Fernet, the "timeline" package) and searchable timeline ("find the link
 # shared on Discord last week"). No images are kept, only text. Nothing is recorded in games, password managers and
 # private browser windows. To delete: alice timeline wipe.
 [timeline]

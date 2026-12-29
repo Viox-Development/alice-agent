@@ -24,7 +24,11 @@ console = Console(highlight=False)
 
 
 def _confirm(question: str) -> bool:
-    return console.input(_("{question} [bold][y/n][/] > ", question=question)).strip().lower() in ("e", "evet", "y", "yes", "")
+    """A yes that was typed. Enter alone is none, and neither is an input that is closed."""
+    try:
+        return console.input(f"{question} [bold]\\[y/n][/] > ").strip().lower() in ("e", "evet", "y", "yes")
+    except EOFError:
+        return False
 
 
 def core_cmd(argv: list[str]) -> int:
@@ -155,7 +159,9 @@ def core_cmd(argv: list[str]) -> int:
             import importlib.util
 
             if importlib.util.find_spec("pystray") is None:
-                console.print(_("[dim]For the tray icon: {command}[/]", command=escape('pip install "alice-harness[core]"')))
+                from alice.deps import install_line
+
+                console.print(_("[dim]For the tray icon: {command}[/]", command=escape(install_line("core"))))
         return 0
     if sub == "uninstall":
         console.print(_("[green]removed[/]") if service.uninstall_autostart() else _("[dim]not set up anyway[/]"))
@@ -234,6 +240,7 @@ def _start_app(cfg, core):
     core.busy_hook = lambda: host.busy  # do not restart for updates while a chat is in progress
     core.chat_delivery = lambda sid, text: deliver(host.state, sid, text)
     core.project_starter = lambda d: host.state.create_project(d) if host.state is not None else None
+    core.tell_phone = lambda title, text: host.state.tell_phone(title, text) if host.state is not None else None
     return host
 
 

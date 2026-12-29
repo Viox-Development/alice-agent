@@ -19,6 +19,9 @@ rules are also checked against every other path the call names ("paths", "destin
 override plan mode). A dangerous action is only allowed by a rule with a pattern: a bare "run_command" does not let
 rm -r through by itself. And when external content has been read in the current turn, a rule without a pattern does not
 pass command execution, writes outside the project or sending messages without asking either.
+An allow rule for a command covers that command alone, or a chain whose other parts are allowed too or only read:
+"run_command(git status*)" is no yes to "git status; rm x". A relative path in a project's own rules means that project.
+deny and ask rules for run_command also hold for the other tools that start a command (preview, test_run, monitor).
 """
 
 from __future__ import annotations
@@ -99,6 +102,18 @@ def _path_forms(raw: str, cwd: Path | None) -> list[str]:
     return out
 
 
+def _in_project(raw: str, cwd: Path | None) -> list[str]:
+    """The path relative to the project; [] when it is outside."""
+    if cwd is None:
+        return []
+    try:
+        base = Path(cwd).resolve()
+        full = (base / Path(raw).expanduser()).resolve()
+        return [str(full.relative_to(base))] if full != base and _inside(full, base) else []
+    except (OSError, ValueError, RuntimeError):
+        return []
+
+
 def _other_paths(args: dict[str, Any]) -> list[str]:
     """Paths a call names besides "path": the "paths" list, a move/copy "destination" and the files in a patch text.
     Only the main argument used to be checked, so a deny rule like "*(secrets/*)" did not stop apply_patch (it has no
@@ -117,6 +132,57 @@ def _other_paths(args: dict[str, Any]) -> list[str]:
     return list(dict.fromkeys(out))
 
 
+_HARMLESS_REDIRECT = re.compile(r"(?i)(?<!\S)(?:[12*]?>&[12]|[12*&]?>\s*(?:/dev/null|\$null|nul)(?=[\s;&|)]|$))")
+
+
+def command_parts(command: str) -> list[str] | None:
+    """The commands of a chain (&& || ; | & and new lines, outside quotes). None when they can't be told apart for sure:
+    a command inside a command, a redirect into a file, quotes that the shells read differently."""
+    text = _HARMLESS_REDIRECT.sub(" ", command)
+    parts, now, quote, i = [], "", "", 0
+    while i < len(text):
+        ch = text[i]
+        if ch in "\"'" and i and text[i - 1] in "\\`":
+            return None  # an escaped quote ends the text in one shell and not in the other
+        if quote:
+            if ch == quote:
+                quote = ""
+            elif quote == '"' and (ch == "`" or text.startswith("$(", i)):
+                return None
+            now += ch
+        elif ch in "\"'":
+            quote = ch
+            now += ch
+        elif ch in ";|&\n\r":
+            parts.append(now)
+            now = ""
+        elif ch in "`<>(){}":
+            return None
+        else:
+            now += ch
+        i += 1
+    if quote:
+        return None
+    return [p.strip() for p in (*parts, now) if p.strip()]
+
+
+def _command_allowed(command: str, patterns: list[str]) -> bool:
+    """Do these allow patterns cover the whole command? One that starts with "*", or names it word for word, is taken as
+    it is; else every part of the chain is covered by one of them, or only reads (and no key file), and at least one is."""
+    low = command.replace("\\", "/").lower()
+    pats = [p.replace("\\", "/").lower() for p in patterns]
+    if any(fnmatch.fnmatchcase(low, p) for p in pats if p.startswith("*") or low == p):
+        return True
+    parts = command_parts(command)
+    if not parts:
+        return False
+    from alice.tools.shell import read_only_parts
+
+    covered = [any(fnmatch.fnmatchcase(x.replace("\\", "/").lower(), p) for p in pats) for x in parts]
+    return any(covered) and all(ok or (read_only_parts(x) is not None and not _SECRET_NAMES_RX.search(x))
+                                for ok, x in zip(covered, parts))
+
+
 def rule_matches(rule: str, tool_name: str, args: dict[str, Any], cwd: Path | None = None,
                  every_path: bool = False) -> bool:
     """every_path: also match when any other path the call names fits the pattern (deny and ask rules). allow rules
@@ -128,8 +194,16 @@ def rule_matches(rule: str, tool_name: str, args: dict[str, Any], cwd: Path | No
         return True
     raw = primary_arg(args)
     is_path = args.get("command") in (None, "") and args.get("path") not in (None, "")  # is the main argument a path?
+    if args.get("command") not in (None, "") and not every_path:
+        return _command_allowed(raw, [spec])
     values = _path_forms(raw, cwd) if is_path else [raw]
+    if args.get("command") not in (None, ""):
+        values += command_parts(raw) or []  # "cd x && rm y" is stopped by "rm *" too
     pattern = spec.replace("\\", "/").lower()
+    if pattern.startswith("./"):  # inside the project, whatever way the call names the file
+        pattern = pattern[2:]
+        if is_path:
+            values = _in_project(raw, cwd)
     if any(fnmatch.fnmatchcase(v.replace("\\", "/").lower(), pattern) for v in values):
         return True
     if not every_path:
@@ -241,6 +315,10 @@ def trust_project_rules(cwd: Path) -> bool:
     return True
 
 
+_INTERPRETERS = frozenset({"python", "python3", "py", "node", "deno", "bun", "ruby", "perl", "php", "bash", "sh", "zsh", "cmd",
+                           "powershell", "pwsh", "wsl", "npx", "uvx", "env", "sudo", "xargs"})
+
+
 def suggest_rule(tool: Tool, args: dict[str, Any], cwd: Path | None = None) -> str:
     """The rule written when the user picks "bu projede hep izin ver" (always allow in this project): narrow but useful.
     For a command, the first two words ("git status*"); for file tools, the file's folder;
@@ -248,6 +326,9 @@ def suggest_rule(tool: Tool, args: dict[str, Any], cwd: Path | None = None) -> s
     name = tool.name
     if "command" in args and args.get("command"):
         words = str(args["command"]).split()
+        if re.split(r"[\\/]", words[0].strip("\"'").lower())[-1].removesuffix(".exe") in _INTERPRETERS and len(words) > 1:
+            # "python*" would be every program there is: this script, or this very line
+            return f"{name}({' '.join(words[:2])}*)" if re.search(r"\.\w+$", words[1]) else f"{name}({args['command']})"
         head = " ".join(words[:2]) if len(words) > 1 and not words[1].startswith(("-", "/", "\\", ".")) else words[0]
         return f"{name}({head}*)"
     if args.get("path"):
@@ -255,11 +336,12 @@ def suggest_rule(tool: Tool, args: dict[str, Any], cwd: Path | None = None) -> s
         try:
             base = cwd.resolve() if cwd else None
             full = (base / p).resolve() if base and not p.is_absolute() else p.resolve()
-            rel = full.parent.relative_to(base) if base else full.parent
-            folder = str(rel).replace("\\", "/")
         except (ValueError, OSError):
-            folder = str(p.parent).replace("\\", "/")
-        return f"{name}({'' if folder in ('', '.') else folder.rstrip('/') + '/'}*)"
+            return f"{name}({str(p).replace(chr(92), '/')})"
+        if base is None or not _inside(full, base):
+            return f"{name}({str(full).replace(chr(92), '/')})"  # outside the project: that file, not its folder
+        folder = str(full.parent.relative_to(base)).replace("\\", "/")
+        return f"{name}({'./' if folder in ('', '.') else folder.rstrip('/') + '/'}*)"
     return name
 
 
@@ -367,6 +449,15 @@ def remove_project_rule(cwd: Path, kind: str, rule: str) -> bool:
     return True
 
 
+def _project_scoped(rule: str) -> str:
+    """An allow rule of a project as it holds there: "write_file(*)", which "always in this project" wrote for a file in
+    the project's top folder, let the tool write anywhere on the computer."""
+    name, spec = parse_rule(rule)
+    if spec is None or spec.startswith(("./", "/", "~")) or re.match(r"[A-Za-z]:|\\\\", spec) or "://" in spec:
+        return rule
+    return f"{name}(./{spec})" if spec.startswith("*") and not fnmatch.fnmatchcase("run_command", name) else rule
+
+
 class Permissions:
     def __init__(self, mode: str = "auto", rules: dict[str, list[str]] | None = None):
         if mode not in MODES:
@@ -394,7 +485,8 @@ class Permissions:
         base = (data.get("permissions") if isinstance(data, dict) else None) or {}
         from alice import workspace
 
-        proj = {} if workspace.active() else project_rules(getattr(ctx, "cwd", None))
+        proj = {} if workspace.active() else dict(project_rules(getattr(ctx, "cwd", None)))
+        proj["allow"] = [_project_scoped(r) for r in proj.get("allow", [])]
         return {k: [str(r) for r in base.get(k, []) or []] + proj.get(k, []) for k in ("allow", "ask", "deny")}
 
     @staticmethod
@@ -405,8 +497,11 @@ class Permissions:
         if shell is not None:
             from alice import sandbox
 
-            # sandboxed: cannot write outside the project; read-only (git status, Get-Content a file): nothing to stop
-            return not sandbox.usable(ctx, shell) and not _read_only_run(shell, ctx)
+            # sandboxed: cannot write outside the project, but its network is open; read-only (git status, Get-Content a
+            # file): nothing to stop
+            if sandbox.usable(ctx, shell):
+                return _sends_from_sandbox(f"{shell.get('command') or ''}\n{shell.get('python') or ''}", ctx)
+            return not _read_only_run(shell, ctx)
         if _on_far_server(args):
             return True
         if risk == SEND or tool.name == "process_kill" or "command" in args:
@@ -448,12 +543,24 @@ class Permissions:
         return False
 
     def matching_rule(self, tool: Tool, args: dict[str, Any], ctx: ToolContext, kind: str) -> str | None:
-        for rule in self.rules_for(ctx).get(kind, []):
+        rules, cwd = self.rules_for(ctx).get(kind, []), getattr(ctx, "cwd", None)
+        calls = [(tool.name, args)]
+        if kind != "allow" and tool.name in _SHELL_ARG:
+            shell = _shell_call(tool.name, args, EXEC)
+            if shell and shell["command"]:
+                calls.append(("run_command", shell))
+        for rule in rules:
             try:
-                if rule_matches(rule, tool.name, args, getattr(ctx, "cwd", None), every_path=kind != "allow"):
+                if any(rule_matches(rule, name, a, cwd, every_path=kind != "allow") for name, a in calls):
                     return rule
             except Exception:  # noqa: BLE001 - a weird argument must not break the rule
                 continue
+        if kind == "allow" and isinstance(args.get("command"), str) and args["command"]:
+            # "npm run lint && npm test", each allowed by its own rule
+            mine = [(r, spec) for r in rules for name, spec in [parse_rule(r)]
+                    if spec is not None and fnmatch.fnmatchcase(tool.name, name)]
+            if len(mine) > 1 and _command_allowed(args["command"], [spec for _r, spec in mine]):
+                return mine[0][0]
         return None
 
     def decide(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> str:
@@ -506,6 +613,25 @@ class Permissions:
             except (OSError, ValueError):
                 return "ask"
         return "allow"
+
+
+# What a sandboxed command can carry out of the computer with: a program made for copying, or one that fetches given
+# something to send. A plain `curl https://...`, `pip install` or a test run is none.
+_COPIES_OUT = re.compile(r"(?i)(?<![\w./-])(scp|sftp|ssh|rsync|ftp|telnet|nc|ncat|netcat|socat|nslookup|dig|git\s+push|twine\s+upload|"
+                         r"(npm|yarn|pnpm)\s+publish|gh\s+\w+\s+(create|upload|edit|comment))(?![\w.-])|\bimport\s+socket\b|smtplib|ftplib")
+_FETCHES = re.compile(r"(?i)(?<![\w./-])(curl|wget|iwr|irm|invoke-webrequest|invoke-restmethod|start-bitstransfer|bitsadmin)(\.exe)?(?![\w.-])|"
+                      r"webclient|httpclient|\burllib\b|\bhttp\.client\b|\bhttpx\b|\baiohttp\b|\bimport\s+requests\b|\brequests\.\w+\(|\bfetch\(")
+_WITH_DATA = re.compile(r"(?i)(?<!\w)(-d|-F|-T|--data\S*|--form\S*|--json|--upload-file|--post-\w+|--body-\w+|-body|-infile|-method|-form|-X|"
+                        r"--request|-headers?|-H)(?![\w-])|uploadstring|uploadfile|uploaddata|postasync|putasync|\bpost\(|\bput\(|data\s*=|"
+                        r"json\s*=|files\s*=|\$\(|`|\$\{?\w|%\w+%|\|\s*(curl|wget)|\bf[\"']http|\bopen\(|read_text|\+")
+
+
+def _sends_from_sandbox(text: str, ctx: Any) -> bool:
+    from alice import sandbox
+
+    if sys.platform != "win32" and not sandbox.network(ctx):
+        return False
+    return bool(_COPIES_OUT.search(text) or _FETCHES.search(text) and _WITH_DATA.search(text))
 
 
 _ENV_TEMPLATE = re.compile(r"\$\{env:[A-Za-z_][A-Za-z0-9_]*\}")

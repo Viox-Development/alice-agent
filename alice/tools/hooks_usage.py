@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
-from alice.tools.base import DANGER, EXEC, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
+from alice.tools.base import DANGER, EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 
 class HooksTool(Tool):
@@ -41,8 +41,8 @@ class HooksTool(Tool):
     risk = READ
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        # An added hook runs commands automatically in every chat: it always asks first.
-        return {"add": DANGER, "remove": WRITE, "test": EXEC}.get(str(args.get("action")), READ)
+        # An added hook runs commands automatically in every chat, a removed one may have been what stopped ALICE: both ask.
+        return {"add": DANGER, "remove": DANGER, "test": EXEC}.get(str(args.get("action")), READ)
 
     def summary(self, args: dict[str, Any]) -> str:
         a = args.get("action", "list")

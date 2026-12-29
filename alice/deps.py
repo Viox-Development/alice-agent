@@ -24,6 +24,17 @@ REPO = Path(__file__).resolve().parent.parent
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 
 
+SOURCE = "https://github.com/Viox-Development/alice-agent"
+
+
+def install_line(extra: str) -> str:
+    """The command that adds an extra, for the user to type. Never the bare name of the package: ALICE isn't published on
+    PyPI under it, so whoever registers it there would be installed instead."""
+    if (REPO / "pyproject.toml").exists():
+        return f'pip install -e "{REPO}[{extra}]"'
+    return f'pip install "alice-harness[{extra}] @ git+{SOURCE}"'
+
+
 def _pyproject() -> dict[str, Any]:
     path = REPO / "pyproject.toml"
     if not path.exists():

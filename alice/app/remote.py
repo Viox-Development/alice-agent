@@ -61,7 +61,7 @@ def status() -> dict[str, Any]:
             # and the phone app used to notify for each one (7 Nov: dozens of "Füze atıldı!" in one fight). So during
             # a fight these warnings are looked up more widely and filtered afterwards, so they don't fill recent events.
             out["events"] = [{"ts": e.ts, "kind": e.kind, "title": e.title, "body": (e.body or "")[:240],
-                              "severity": e.severity} for e in store.events(limit=300)
+                              "severity": e.severity, "phone": e.topic == "reminder"} for e in store.events(limit=300)
                              if e.kind not in PHONE_SKIP_KINDS and e.delivered][:15]
             out["series"] = series(store)
             midnight = time.mktime(time.localtime()[:3] + (0, 0, 0, 0, 0, -1))

@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import guard
 from alice.i18n import _
 from alice.tools.base import Tool, ToolContext, ToolError, ToolResult, full_spec, make_diff
 
@@ -329,6 +330,9 @@ class Team:
                  lead_thinking: str = "default", cwd: Path | None = None, council: bool = True, check: str = "",
                  pr: bool = False):
         self.parent_ctx = parent_ctx
+        # Where outside content was read, by the chat that started it or by one of its agents: they read each other's words,
+        # so all of them are as careful as a turn that read a page (alice/guard.py).
+        self.outside = guard.tainted(parent_ctx)
         self.goal = goal
         self.id = project_id or time.strftime("%Y%m%d-%H%M%S-") + secrets.token_hex(2)
         self.title = title or (goal.strip().splitlines()[0][:70] if goal.strip() else "Proje")
@@ -702,6 +706,7 @@ class Team:
             m.limit_hit, m.provider_failed = False, ""
             if self.stopped or m.stop_requested:  # the project or this agent was stopped just as it was starting
                 raise _Stopped()
+            self._as_careful(getattr(m.agent, "ctx", None))
             m.agent.stop_check = lambda m=m: self.stopped or m.stop_requested  # also stops between turns
             text = m.agent.run_turn(prompt, max_steps=m.max_steps) or ""
             if self.stopped or m.stop_requested or m.agent.cancel.is_set():
@@ -1189,9 +1194,14 @@ class Team:
             self.roles.append(role)
         return role
 
+    def _as_careful(self, ctx: Any) -> None:
+        """An agent of this project knows whether outside content was read, by whichever of them."""
+        if self.outside:
+            guard.mark(ctx, self.outside)
+
     def _make_agent(self, m: Member):
         from alice.agent import Agent
-        from alice.permissions import Permissions
+        from alice.subagents import ChildPermissions
         from alice.prompts import build_system_prompt
         from alice.team_tools import DesignCheck, SiteStudy, TeamSend, TeamWait
 
@@ -1200,12 +1210,13 @@ class Team:
             raise RuntimeError(_("the project can't run in this context"))
         ctx = ToolContext(cwd=m.cwd, config=self.parent_ctx.config, router=self.parent_ctx.router,
                           decider=self.parent_ctx.decider, emit=lambda s: None)
+        self._as_careful(ctx)
         tools = [t for n, t in parent.tools.items() if n in MEMBER_TOOLS] + [TeamSend(self, m.name),
                                                                             TeamWait(self, m.name)]
         if self.is_design() and m.isolation != "readonly":
             tools += [DesignCheck(self, m.name), SiteStudy(self, m.name)]
-        perms = Permissions("plan" if m.isolation == "readonly" else parent.permissions.mode)
-        perms.always_allow = set(parent.permissions.always_allow)
+        # At most what the chat may do now: when the user makes it stricter, the agents already at work follow
+        perms = ChildPermissions(parent.permissions, "plan" if m.isolation == "readonly" else "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, m), parent.decider,
                       system_prompt=build_system_prompt(m.cwd, personality=False) + "\n\n" + self.brief(m),
                       is_child=True)
@@ -1235,6 +1246,7 @@ class Team:
             m.last = f"{tool.name} {tool.summary(args)[:90]}"
             self._changed()
             res = base_run(tool, args)
+            self.outside = self.outside or guard.tainted(ctx)
             if tool.name == "run_command":
                 self._track_command(m)
             if targets and not res.is_error:
@@ -1249,6 +1261,7 @@ class Team:
         def deliver() -> None:  # add messages that arrive after each tool step to the conversation
             msgs = self.take(m.name)
             if msgs:
+                self._as_careful(ctx)
                 agent.messages.append({"role": "user", "content": TEAM_MESSAGE + "\n" +
                                        "\n".join(x.line() for x in msgs)})
 
@@ -1420,7 +1433,7 @@ Rules:
 
     def _make_lead(self):
         from alice.agent import Agent
-        from alice.permissions import Permissions
+        from alice.subagents import ChildPermissions
         from alice.prompts import build_system_prompt
         from alice.team_tools import (
             LeadAskUser,
@@ -1436,11 +1449,11 @@ Rules:
         parent = self.parent_ctx.state["agent"]
         ctx = ToolContext(cwd=self.cwd, config=self.parent_ctx.config, router=self.parent_ctx.router,
                           decider=self.parent_ctx.decider, emit=lambda s: None)
+        self._as_careful(ctx)
         tools = [t for n, t in parent.tools.items() if n in MEMBER_TOOLS] + [
             LeadPlan(self), LeadAssign(self), TeamSend(self, LEAD), LeadReview(self), LeadDiff(self), LeadAskUser(self),
             LeadFinish(self), LeadStatus(self)]
-        perms = Permissions(parent.permissions.mode)
-        perms.always_allow = set(parent.permissions.always_allow)
+        perms = ChildPermissions(parent.permissions, "yolo")
         agent = Agent(parent.config, parent.router, tools, ctx, perms, MemberUI(self, Member(name=LEAD, task="")),
                       parent.decider,
                       system_prompt=build_system_prompt(self.cwd, personality=False) + "\n\n" + self.lead_brief(),
@@ -1489,8 +1502,10 @@ Rules:
                 self._changed()
                 prompt = EVENTS_HEAD + "\n" + "\n\n".join(
                     (x.text if x.sender == SYSTEM else x.line()) for x in msgs) + "\n\n" + STATUS_HEAD + "\n" + self.status_text()
+                self._as_careful(getattr(self.lead_agent, "ctx", None))
                 text = self.lead_agent.run_turn(prompt, max_steps=int(self.parent_ctx.config.agent.get(
                     "team_lead_steps", 40))) or ""
+                self.outside = self.outside or guard.tainted(getattr(self.lead_agent, "ctx", None))
                 self._lead_turns += 1
                 self.lead_last = text.strip() or self.lead_last
                 self.lead_state = "done" if self.finished else "idle"

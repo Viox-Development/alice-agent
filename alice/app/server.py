@@ -1306,6 +1306,8 @@ class SessionsAPI:
         """opts: alice.subagents.Options picked by ALICE for the task (model, permission mode, thinking, folder or
         worktree; #1059). Empty fields keep the parent chat's choice."""
         from alice import subagents
+        from alice.modes import step_confirm
+        from alice.modes.policy import STATE_KEY, hand_on
 
         app, parent = self.app, self.chat
         opts = opts or subagents.Options()
@@ -1327,6 +1329,7 @@ class SessionsAPI:
             if where is not None:
                 self.last_setup.append(f"folder {where}" + (f" (worktree, branch {opts.branch})" if opts.branch else ""))
             link_task(app, chat, parent.sid, title, prompt, opts.permission_mode)
+            hand_on(parent.ctx, chat.ctx)
             chat.router.task_fallback = bool(app.cfg.agent.get("task_model_fallback", True))
             chat.ctx.state["report_to"] = parent.sid
             chat.ctx.state["report_title"] = title
@@ -1336,6 +1339,8 @@ class SessionsAPI:
 
             # a job ALICE runs in its own chat is a task (Focus): it is listed there until marked done
             meta = work.task_meta(parent.sid)
+            if (works := {k: chat.ctx.state[k] for k in (STATE_KEY, step_confirm.STATE_KEY) if k in chat.ctx.state}):
+                meta["works"] = works  # the task reopened from disk still only shows, or asks before each step
             if opts.permission_mode:
                 meta["permission_mode"] = opts.permission_mode  # kept when the task is reopened from disk
             sess.set_meta(sid, title=title, task=meta)
@@ -1444,6 +1449,15 @@ class SessionsAPI:
             return "no such session was started from this chat"
         note = guard.handed(self.chat.ctx, f"{FOCUS_NOTE}\n{words}" if words else FOCUS_NOTE)
         live = self.app.find_chat(sid)
+        from alice.modes.policy import current_mode, stricter
+
+        # Opened to be looked at only when this chat may not act itself
+        other = live or (self.app.chat_for(sid) if current_mode(self.chat.ctx) in ("guide", "dry_run") else None)
+        if other is not None and stricter(self.chat.ctx, other.ctx):
+            if live is None:
+                self.app._drop_if_idle(other)
+            return (f"not sent: this chat is in {current_mode(self.chat.ctx)} mode, which only shows, and that task acts on the computer. "
+                    "The user can write to it themselves or switch this chat to Drive mode")
         before = self.state_of(sid)
         switched = ""
         if model.strip() and live is not None and live.busy:
@@ -2008,6 +2022,8 @@ class AppState:
             return
         chat.router.task_fallback = bool(self.cfg.agent.get("task_model_fallback", True))
         chat.ctx.state["report_to"] = task["parent"]
+        if isinstance(task.get("works"), dict):
+            chat.ctx.state.update(task["works"])
         chat.ctx.state["report_title"] = str(meta.get("title") or sid)
         chat.told = str(task.get("outcome") or "") if task.get("outcome") in TOLD else ""
         # the mode saved with it (a pick on its own pill), else the one ALICE picked when it started it
@@ -3982,6 +3998,14 @@ class AppState:
                              "history": display_history(view["messages"], tools)}
         return out
 
+    def tell_phone(self, title: str, text: str) -> None:
+        """A reminder that is due, to the phone app at once: also when you are at the computer. The app reads it from
+        /api/remote/status too and shows it once, so the text is cut the same way there."""
+        from uuid import uuid4
+
+        self.bus.publish({"type": "reply_done", "sid": f"job-{uuid4().hex[:8]}", "title": title,
+                          "text": text[:240], "task": True, "phone": True, "job": True})
+
     def create_project(self, d: dict[str, Any]) -> str:
         from alice.team import THINKING, Team
         from alice.tools.base import ToolError
@@ -4075,7 +4099,7 @@ class AppState:
     def send(self, text: str, images: list[str] | None = None, sid: str = "",
              background: bool = False, files: list[dict[str, Any]] | None = None,
              client: str = "", note: str = "", mid: str = "", first: str = "",
-             timing: dict[str, Any] | None = None) -> tuple[bool, str | None]:
+             timing: dict[str, Any] | None = None, pasted: list[str] | None = None) -> tuple[bool, str | None]:
         """background: a result of ALICE's own background work, not something the user typed.
         files: files attached to the message (already checked by attachments.clean_files).
         client: where the user wrote it ("phone" from the phone app, "" on this computer): ALICE is told, so it doesn't
@@ -4085,6 +4109,7 @@ class AppState:
         and its receipt (queued, delivered, read, or dropped) follows it as "receipt" events (#1397).
         first: ALICE Live only, the key of the first step the live voice model chose for this message
         (alice/app/live_voice.py).
+        pasted: the parts the page saw being pasted: the model reads them as text from elsewhere.
         timing: ALICE Live only, how the message came in and what the bar measured before it (#1584,
         alice/telemetry/request.py)."""
         from alice.app import live as live_bar
@@ -4103,6 +4128,8 @@ class AppState:
         if chat is None:
             return False, _("the limit of {n} background chats is reached; try again when one finishes",
                             n=self.MAX_BACKGROUND)
+        if pasted:
+            chat.agent.pastes[text] = pasted
         if text.split(" ", 1)[0].lower() == "/btw":
             question = text[4:].strip()
             if not question:
@@ -4225,7 +4252,8 @@ class AppState:
         return not chat.busy
 
     def send_once(self, mid: str, text: str, images: list[str] | None = None, sid: str = "",
-                  files: list[dict[str, Any]] | None = None, client: str = "") -> tuple[int, dict[str, Any]]:
+                  files: list[dict[str, Any]] | None = None, client: str = "",
+                  pasted: list[str] | None = None) -> tuple[int, dict[str, Any]]:
         """send() for a message carrying a client_message_id (the phone, #1273): the phone's outbox sends a message
         again with the same id when the answer got lost (a relay timeout, the app killed mid-send), so a second send of
         the same id and message is answered as done (duplicate) instead of running the turn twice; the same id with
@@ -4244,6 +4272,8 @@ class AppState:
             kw: dict[str, Any] = {"files": files} if files else {}
             if client:
                 kw["client"] = client
+            if pasted:
+                kw["pasted"] = pasted
             ok, err = self.send(text, images, sid, mid=mid, **kw)
             if not ok:
                 return 409, {"ok": False, "error": err, **({"code": "moved"} if moves.marks(sid)["moved_to"] else {})}
@@ -6101,18 +6131,17 @@ def make_handler(state: AppState):
                     mid = d.get("client_message_id")
                     if mid is not None and (not isinstance(mid, str) or len(mid) > 64):
                         return self._json({"ok": False, "error": _("bad message id")}, 400)
+                    pasted = [p[:200_000] for p in d.get("pasted") or [] if isinstance(p, str) and p.strip() and p in text][:20] \
+                        if isinstance(d.get("pasted"), list) else []
                     if mid:  # the phone: a retried send is not run twice (#1273)
-                        status, body = state.send_once(mid, text, images, sid, files=files, client=client)
+                        status, body = state.send_once(mid, text, images, sid, files=files, client=client,
+                                                       **({"pasted": pasted} if pasted else {}))
                         return self._json(body, status)
                     kw: dict[str, Any] = {"files": files} if files else {}
                     if client:
                         kw["client"] = client
-                    pasted = [p[:200_000] for p in d.get("pasted") or [] if isinstance(p, str) and p.strip() and p in text][:20] \
-                        if isinstance(d.get("pasted"), list) else []
-                    if pasted:  # what the page saw being pasted: the model reads it as text from elsewhere
-                        found = state.find_chat(sid) if sid else state.chat
-                        if found is not None:
-                            found.agent.pastes[text] = pasted
+                    if pasted:
+                        kw["pasted"] = pasted
                     if d.get("first"):
                         kw["first"] = str(d["first"])[:64]
                     if isinstance(d.get("timing"), dict):  # the Live bar: from the last word to here (#1584)

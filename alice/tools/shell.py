@@ -318,13 +318,23 @@ class BgProc:
     notify: bool = True  # tell the chat when it ends (not if it was stopped, or the model already saw the end)
     waiting: int = 0  # process_wait calls watching it right now
     reason: str = ""  # why it was moved to the background: user | message | stop | timeout ("": started there)
+    git: dict[str, str] | None = None  # sandboxed: the repository's hooks and settings before it ran (alice/gitsafe.py)
+    folder: Path | None = None
 
     def text(self) -> str:
         parts = [p.read_bytes().decode("utf-8", errors="replace") for p in (self.log, self.err) if p and p.exists()]
         out = parts[0] if parts else ""
         if len(parts) > 1 and parts[1].strip():
             out += ("\n" if out and not out.endswith("\n") else "") + "[stderr]\n" + parts[1]
-        return clean_ps_noise(out) if IS_WIN else out
+        return (clean_ps_noise(out) if IS_WIN else out) + self.git_warning()
+
+    def git_warning(self) -> str:
+        """Did it change a hook or a setting that git runs? As for a command the turn waits for."""
+        if self.git is None or self.folder is None:
+            return ""
+        from alice import gitsafe
+
+        return gitsafe.warning(gitsafe.changes(self.git, gitsafe.snapshot(self.folder)))
 
 
 @dataclass
@@ -446,7 +456,7 @@ class RunCommand(Tool):
 
         # The sandbox can write to .git: if a hook or config changes (ALICE or the user later runs git outside
         # the sandbox it kicks in), a warning is added to the result.
-        git_before = gitsafe.snapshot(wd) if boxed and not background else None
+        git_before = gitsafe.snapshot(wd) if boxed else None
         limit = int(ctx.config.agent.get("tool_output_chars", 12000))
         if background and stdin:
             raise ToolError("a background process can't take stdin/python; write the code to a file and run the file")
@@ -467,7 +477,8 @@ class RunCommand(Tool):
                                        env=env, **kwargs)
             _goes_first(pop)
             procs: dict[int, BgProc] = ctx.state.setdefault("bg_procs", {})
-            proc = procs[pop.pid] = BgProc(pop.pid, command, pop, log, time.time(), notify=can_background(ctx))
+            proc = procs[pop.pid] = BgProc(pop.pid, command, pop, log, time.time(), notify=can_background(ctx),
+                                           git=git_before, folder=Path(wd))
             time.sleep(1.5)
             head = log.read_bytes().decode("utf-8", errors="replace")[-2000:]
             state = "running" if pop.poll() is None else f"finished (code {pop.returncode})"
@@ -499,7 +510,7 @@ class RunCommand(Tool):
             if how == "timeout" and can_background(ctx) and not ctx.cancelled():
                 job.request = "timeout"
             if how not in ("done", "timeout") or job.request == "timeout":
-                return _to_background(ctx, job, limit)
+                return _to_background(ctx, job, limit, git_before, Path(wd))
             timed_out = how == "timeout"
             if timed_out:
                 # The shell and console child processes (a stuck pytest, node...) are killed; the windowed
@@ -714,8 +725,10 @@ _MOVED = {"user": "the user moved it to the background", "message": "the user wr
           "timeout": "it did not finish within the timeout", "stop": "the user stopped the turn"}
 
 
-def _to_background(ctx: ToolContext, job: FgJob, limit: int) -> ToolResult:
-    proc = BgProc(job.pop.pid, job.command, job.pop, job.log, job.started, err=job.err, reason=job.request)
+def _to_background(ctx: ToolContext, job: FgJob, limit: int, git: dict[str, str] | None = None,
+                   folder: Path | None = None) -> ToolResult:
+    proc = BgProc(job.pop.pid, job.command, job.pop, job.log, job.started, err=job.err, reason=job.request, git=git,
+                  folder=folder)
     if ctx.state.get("procs_closed"):  # the chat closed meanwhile: nothing may stay behind
         kill_tree(job.pop.pid)
         return ToolResult("stopped: the chat was closed", is_error=True)

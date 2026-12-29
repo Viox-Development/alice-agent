@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Any
 
 from alice import hosts, places
-from alice.tools.base import DANGER, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
+from alice.tools.base import DANGER, READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.tools.shell import hidden_startupinfo
 
 API = "https://api.github.com"
@@ -42,8 +42,9 @@ DEFAULTS: dict[str, Any] = {"protected_branches": ["main", "master"], "merge_met
 REPO_RX = re.compile(r"[\w-][\w.-]*/[\w-][\w.-]*")  # "owner/repo"; ".." cannot escape the folder
 SECRET_RX = re.compile(
     r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,}|sk-[A-Za-z0-9_-]{32,}|AIza[0-9A-Za-z_-]{35}|"
-    r"gsk_[A-Za-z0-9]{40,}|xox[baprs]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
-SECRET_FILES = re.compile(r"(^|/)(\.env(\.[^/]*)?|id_rsa|id_ed25519|.*\.pem|.*\.key)$", re.I)
+    r"gsk_[A-Za-z0-9]{40,}|nvapi-[A-Za-z0-9_-]{40,}|xai-[A-Za-z0-9]{40,}|hf_[A-Za-z0-9]{30,}|glpat-[A-Za-z0-9_-]{20,}|"
+    r"npm_[A-Za-z0-9]{36}|pypi-[A-Za-z0-9_-]{50,}|_authToken\s*=\s*[A-Za-z0-9._-]{20,}|https?://[^\s/:@]+:[^\s/@]{16,}@|xox[baprs]-[A-Za-z0-9-]{20,}|AKIA[0-9A-Z]{16}|-----BEGIN [A-Z ]*PRIVATE KEY-----")
+SECRET_FILES = re.compile(r"(^|/)(\.env(\.[^/]*)?|id_rsa|id_ed25519|id_ecdsa|\.netrc|_netrc|\.git-credentials|\.pypirc|[^/]*\.(pem|key))$", re.I)
 
 
 def settings(cfg: Any) -> dict[str, Any]:
@@ -1047,6 +1048,7 @@ class Git(Tool):
 GH_READ = {"repos", "prs", "pr_view", "issues", "checks", "ci_wait", "ci_logs", "reviews", "watching"}
 WAIT_POLL = 15.0  # s: interval at which ci_wait checks CI
 GH_DANGER = {"pr_merge", "pr_close"}
+GH_SEND = {"pr_comment", "issue_create", "review_reply"}
 
 
 class GitHub(Tool):
@@ -1112,7 +1114,8 @@ class GitHub(Tool):
             return READ
         if a in GH_DANGER or (a == "watch" and args.get("auto_merge")):
             return DANGER  # will merge later without asking: the user must approve
-        return WRITE
+        # words that other people read, under the user's name
+        return SEND if a in GH_SEND else WRITE
 
     def summary(self, args: dict[str, Any]) -> str:
         bits = [args.get("action", ""), args.get("repo") or ""]

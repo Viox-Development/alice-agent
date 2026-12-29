@@ -55,7 +55,8 @@ def from_notification(n: Any) -> dict[str, Any] | None:
     if not n.spoken or "flight" in (n.kind, n.topic):
         return None  # a finished answer comes as reply_done
     whole = n.severity in ("warn", "critical") or n.kind == "task"
-    return push(n.title, preview(n.body) if whole else "", "", "focus" if n.kind == "task" else "")
+    what = push(n.title, preview(n.body) if whole else "", "", "focus" if n.kind == "task" else "")
+    return {**what, "asked": True} if n.asked else what
 
 
 class WebNotify:
@@ -82,7 +83,7 @@ class WebNotify:
                 continue
 
     def tell(self, what: dict[str, Any] | None) -> bool:
-        if what is None or self.presence.looking():
+        if what is None or (self.presence.looking() and not what.get("asked")):  # no page shows a reminder
             return False
         what["body"] = preview(what["body"]) if what["now"] else what["body"]
         same, now = (what["title"], what["body"]), self.clock()

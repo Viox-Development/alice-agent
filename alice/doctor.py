@@ -67,7 +67,9 @@ def check_live(cfg, network: bool = True) -> Check:
         return Check(name, "fail" if wanted else "off", _("no GEMINI_API_KEY, so Gemini Live can't be used"),
                      _("add GEMINI_API_KEY"))
     if importlib.util.find_spec("websockets") is None:
-        return Check(name, "fail", _("the websockets package is missing"), "pip install 'alice-harness[voice]'")
+        from alice.deps import install_line
+
+        return Check(name, "fail", _("the websockets package is missing"), install_line("voice"))
     from alice.config import read_env
 
     saved = read_env().get("GEMINI_API_KEY", "")

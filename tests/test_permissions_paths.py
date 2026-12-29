@@ -179,7 +179,8 @@ def test_project_rules_cache_is_used_while_mtime_is_the_same(monkeypatch, workdi
     [
         ({"command": "git status --short"}, "run_command(git status*)"),
         ({"command": "pytest -q"}, "run_command(pytest*)"),
-        ({"command": "python ./x.py"}, "run_command(python*)"),
+        ({"command": "python ./x.py --fast"}, "run_command(python ./x.py*)"),
+        ({"command": "python -c 'print(1)'"}, "run_command(python -c 'print(1)')"),
         ({"command": "ls"}, "run_command(ls*)"),
     ],
 )
@@ -190,15 +191,15 @@ def test_suggest_rule_for_commands(args, expected):
 def test_suggest_rule_for_paths(workdir):
     t = FakeTool("edit_file", WRITE)
     assert perm.suggest_rule(t, {"path": "src/a.py"}, workdir) == "edit_file(src/*)"
-    assert perm.suggest_rule(t, {"path": "a.py"}, workdir) == "edit_file(*)"
+    assert perm.suggest_rule(t, {"path": "a.py"}, workdir) == "edit_file(./*)"
     assert perm.suggest_rule(t, {"path": "a.py"}).startswith("edit_file(")
     assert perm.suggest_rule(FakeTool("screenshot"), {}) == "screenshot"
 
 
-def test_suggest_rule_outside_the_project_falls_back_to_the_raw_folder(workdir, tmp_path):
+def test_suggest_rule_outside_the_project_is_for_that_file_alone(workdir, tmp_path):
     outside = tmp_path / "elsewhere" / "b.txt"
     rule = perm.suggest_rule(FakeTool("write_file", WRITE), {"path": str(outside)}, workdir)
-    assert rule == f"write_file({str(outside.parent).replace(chr(92), '/')}/*)"
+    assert rule == f"write_file({str(outside.resolve()).replace(chr(92), '/')})"
 
 
 # --- history, atomic write and suggestions ------------------------------------------------------------------
@@ -211,7 +212,7 @@ def test_history_is_capped(monkeypatch, workdir):
         perm.record_answer(t, {"path": f"f{i}.txt"}, workdir, WRITE, "y")
     lines = perm.history_path().read_text(encoding="utf-8").splitlines()
     assert len(lines) == 3
-    assert json.loads(lines[-1])["rule"] == "edit_file(*)"
+    assert json.loads(lines[-1])["rule"] == "edit_file(./*)"
 
 
 def test_atomic_write_retries_a_busy_target_then_succeeds(monkeypatch, tmp_path):
@@ -264,7 +265,7 @@ def test_suggestions_filter_by_project_and_skip_bad_lines(workdir, tmp_path):
     assert [s["rule"] for s in here] == ["edit_file(src/*)"]
     assert here[0]["yes"] == 3
     everywhere = {s["rule"] for s in perm.suggestions(None)}
-    assert everywhere == {"edit_file(src/*)", "write_file(*)"}
+    assert everywhere == {"edit_file(src/*)", "write_file(./*)"}
 
 
 def test_permissions_tool_suggest_with_no_history(workdir):

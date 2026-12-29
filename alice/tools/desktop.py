@@ -74,7 +74,9 @@ def list_windows() -> list[str]:
         try:
             import pygetwindow as gw
         except ImportError as e:
-            raise ToolError("pygetwindow is not installed: pip install 'alice-harness[computer]'") from e
+            from alice.deps import install_line
+
+            raise ToolError(f"pygetwindow is not installed: {install_line('computer')}") from e
         return [t for t in gw.getAllTitles() if t.strip()]
     if shutil.which("wmctrl"):
         out = subprocess.run(["wmctrl", "-l"], capture_output=True, text=True).stdout
@@ -816,7 +818,9 @@ def _foreground_uia(title: str | None):
         uia.ready()
         from pywinauto import Desktop
     except ImportError as e:
-        raise ToolError("pywinauto is not installed: pip install 'alice-harness[computer]'") from e
+        from alice.deps import install_line
+
+        raise ToolError(f"pywinauto is not installed: {install_line('computer')}") from e
     desk = Desktop(backend="uia")
     if title and title.strip():
         return pick_window(desk.windows(), title, text_of=lambda w: w.window_text() or "")
@@ -1045,7 +1049,11 @@ def _ask_first(ctx: ToolContext, element_id: Any, action: str) -> None:
     number = as_number(element_id, "element_id", int)
     item = (ctx.state.get("ui_items") or {}).get(number, {})
     name, role = str(item.get("name") or ""), str(item.get("role") or "")
+    if IS_MAC and action in ("focus", "expand", "collapse", "select"):
+        action = "click"  # there each of them is one, on the middle of the element (alice/tools/macax.py)
     if action in ("set_text", "type"):
+        if item.get("password"):
+            role = "password"
         try:
             if (ctx.state.get("ui_elems") or {})[number].element_info.element.CurrentIsPassword:
                 role = "password"

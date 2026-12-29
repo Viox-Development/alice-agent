@@ -124,8 +124,10 @@ def _python() -> str:
 
 
 def pip_command(extras: list[str]) -> list[str]:
+    from alice import deps  # its own source, never the bare name (deps.install_line)
+
     spec = ",".join(sorted(set(extras)))
-    target = f"{ROOT}[{spec}]" if (ROOT / "pyproject.toml").exists() else f"alice-harness[{spec}]"
+    target = f"{ROOT}[{spec}]" if (ROOT / "pyproject.toml").exists() else f"alice-harness[{spec}] @ git+{deps.SOURCE}"
     cmd = [_python(), "-m", "pip", "install", "--disable-pip-version-check"]
     # An install from ALICE-Setup.exe carries the versions it was tested with (uv.lock): features added later get
     # those too, not whatever is newest that day.

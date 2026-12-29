@@ -76,7 +76,7 @@ def test_pynput_problem_explains_wayland_missing_display_and_missing_pynput(monk
     hk = _session(monkeypatch)
     monkeypatch.setitem(sys.modules, "pynput", None)
     monkeypatch.setitem(sys.modules, "pynput.keyboard", None)
-    assert "alice-harness[voice]" in hk.pynput_problem()
+    assert "[voice]" in hk.pynput_problem()
 
 
 def test_pynput_hotkeys_start_stop_and_report_errors(monkeypatch):

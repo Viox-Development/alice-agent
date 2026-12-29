@@ -51,6 +51,8 @@ def own_words(ctx: Any, n: int, asked: bool = False) -> str:
     from alice.agent import user_words
 
     agent = ctx.state.get("agent")
+    if getattr(agent, "is_child", False) is True:  # a subagent: what it was told was written by a model
+        return ""
     msgs = [m for m in getattr(agent, "messages", None) or [] if isinstance(m, dict)]
     n = max(0, min(8, int(n or 0)))
     if not n or not msgs:
