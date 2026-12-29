@@ -2456,6 +2456,10 @@ class AppState:
         if chat.held is not None:  # stopped by hand: no report comes, now or at the next start
             chat.held, chat.outcome = None, "stopped"
             self._note_outcome(chat)
+        chat.agent.take_inbox()  # dropped, as after any Stop: the page must not show them as queued for ever
+        for rid in chat.agent.taken_ids:
+            chat.ui.publish({"type": "receipt", "mid": rid, "state": "dropped"})
+        chat.agent.taken_ids = []
         with self._chats_lock:
             chat.abandoned = True
             chat.ui.publish = lambda event: None
@@ -2469,6 +2473,7 @@ class AppState:
             if chat is self.chat:
                 self.chat = Chat(self, chat.ctx.cwd, chat.agent.permissions.mode, sid=chat.sid, messages=msgs)
                 self._relink_task(self.chat)
+        self._deliver_later(chat, reopened=True)  # what waited for the turn goes to the reopened chat
         self._parent_waits_no_more(chat)
         self.bus.publish({"type": "info", "level": "warn", "text": _("a tool could not be stopped; the chat was saved and reopened where it left off"),
                           "sid": chat.sid})
@@ -5157,13 +5162,13 @@ class AppState:
         if isinstance(clock, request.RequestClock):
             request.write(clock.finish(chat.outcome or "done"))
 
-    def _deliver_later(self, chat: Chat) -> None:
+    def _deliver_later(self, chat: Chat, reopened: bool = False) -> None:
         """The turn is over: the results and notes that waited for it go in, each as a turn of its own (#1219). Also
         after a Stop: the user stopped this turn, not the task whose result was waiting. Results that came in together are
         read in one turn (#1390, #1710)."""
         with chat.later_lock:
             later, chat.later = chat.later, []
-            chat.delivering = bool(later) and not chat.abandoned
+            chat.delivering = bool(later) and (reopened or not chat.abandoned)
         if not chat.delivering:
             return
         results = [t for t in later if sess.injected_kind(t) == sess.TASK_RESULT]
