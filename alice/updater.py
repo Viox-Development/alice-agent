@@ -442,7 +442,7 @@ def commit_log(local: str, remote: str, timeout: float = 8.0) -> list[str]:
     return out[:20]
 
 
-_FAILED = ("failure", "timed_out", "cancelled", "action_required")
+_FAILED = ("failure", "timed_out", "cancelled", "action_required", "startup_failure")
 
 
 def _required_checks(timeout: float) -> frozenset[str]:
@@ -529,7 +529,10 @@ class UpdateInfo:
     def hand_pulled(self) -> bool:
         """Stale because someone moved the checkout by hand (git pull while developing), not because ALICE's own
         updater pulled it: apply_update records the commit it moved to as update_to."""
-        return self.stale and read_state().get("update_to") != self.local
+        st = read_state()
+        back = st.get("rollback") if isinstance(st.get("rollback"), dict) else {}
+        # ALICE's own way back after a bad update is no change by hand either: the bad version must not stay running
+        return self.stale and st.get("update_to") != self.local and back.get("to") != self.local
 
     @property
     def can_auto(self) -> bool:
@@ -710,11 +713,13 @@ def app_running() -> bool:
 
         if not psutil.pid_exists(pid):
             return False
-        cmd = " ".join(psutil.Process(pid).cmdline()).lower()
+        words = [w.lower() for w in psutil.Process(pid).cmdline()]
     except Exception:  # noqa: BLE001 - if unsure, count it as open: the core should not pull for nothing
         return True
     # The pid may have been reassigned to another program. "core": the app served inside the core.
-    return "alice" in cmd and ("app" in cmd or "core" in cmd)
+    # Whole words and our launchers' names: "app" is also part of every path under AppData.
+    return "alice" in " ".join(words) and any(
+        w in ("app", "core") or os.path.basename(w).startswith(("alice-app", "alice-core")) for w in words)
 
 
 STARTUP_DELAY = 30.0  # seconds: the core's update-on-start check waits this long, so it doesn't slow the start down
@@ -917,6 +922,8 @@ def _apply_locked(info: UpdateInfo, repo: Path, say: Callable[[str], None]) -> t
         # Nothing was pulled: restarting after "güncellendi" (updated) would loop at startup.
         write_state(local=new, remote=info.remote)
         return False, _("you're already on the latest version")
+    # From here the new code is what starts next: a quit during pip or the test below must leave the way back.
+    write_state(update_from=info.local, update_to=new, pending_health=new, bad_boots=0)
     if _pip_needed(repo, info.local, new):
         if not install_deps(repo, say):  # the code may still start and miss a package later: that is no update
             tries = int(_number(_deps_retry(new).get("tries"), 0.0)) + 1
