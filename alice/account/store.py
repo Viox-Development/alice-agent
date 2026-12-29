@@ -1558,7 +1558,8 @@ class AccountStore:
         """For a pending device whose user has the recovery code: the vault keys wrapped with the recovery key, and
         the device is approved (by "recovery"), so it can wrap the keys for itself with add_vault_keys. record is
         the device's "add" entry signed with the recovery code's own keys. A wrong verifier counts like a wrong
-        approval code."""
+        approval code. MAX_DEVICES doesn't apply: whoever lost every device can remove one only from a device that
+        this lets in."""
         now = self._clock()
         with self._tx() as db:
             d = self.device(account, device)
