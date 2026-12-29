@@ -572,8 +572,8 @@ class RealtimeSession(CutIn):
                  # and "DoorDash" reached the open session, were answered and DoorDash was opened.
                  "gating": check_addressed, "answered_items": set(), "barge_wait": False, "was_playing": False,
                  "open": True,  # the last request has no answer and no step yet
-                 "speaking": False, "leaving": None,
-                 "asked": False}  # an answer was asked for that has not begun yet  # the user speaks now; "dur" was heard: (words, until when more may follow)
+                 "speaking": False, "leaving": None,  # the user speaks now; "dur" was heard: (words, until when more may follow)
+                 "asked": False}  # an answer was asked for that has not begun yet
         self.declined = False
         # think routes on what the user said, not on the live model's retelling (see _think).
         self._user_words = lambda: str(state["heard"]).strip()
@@ -917,6 +917,7 @@ class RealtimeSession(CutIn):
                         info = {"message": str(info)}
                     if info.get("code") == "response_cancel_not_active":
                         continue  # there was no answer to silence (tap/interruption): harmless
+                    state["asked"] = False  # what was refused brings no answer: waiting for one, news would never be told
                     self.log(f"realtime error: {json.dumps(ev.get('error') or ev, ensure_ascii=False)[:300]}")
                     err = str(info.get("code") or info.get("type") or "")
                     msg = str(info.get("message") or "")

@@ -1071,3 +1071,17 @@ def test_news_of_a_job_waits_until_the_request_is_answered_and_comes_one_at_a_ti
     assert asked_at[4:7] == [2, 2, 2]
     assert sum(m["type"] == "response.create" for m in ws.sent) == 3
 
+
+
+def test_a_refused_request_does_not_hold_back_later_news():
+    s = make_session()
+    delta = {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}
+    ws = FakeWS([{"type": "session.created"}, {"type": "response.created"}, delta, {"type": "response.done"},
+                 {"type": "error", "error": {"code": "server_error", "message": "try again"}},
+                 {"type": "session.updated"}])  # no other answer begins
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s.tell("the first file is ready")
+    s.tell("the second file is ready")
+    s.converse("what time is it", queue.Queue(), threading.Event())
+    assert any("the second file is ready" in json.dumps(m) for m in ws.sent)
