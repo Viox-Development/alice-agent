@@ -200,12 +200,15 @@ function connect() {
 }
 
 /* ---------------------------------------------------------------- mikrofon */
-let rec = null, chunks = [];
+let rec = null, chunks = [], held = false, opening = false;
 
 async function startRec() {
-  if (rec) return;
+  held = true;
+  if (rec || opening) return;
+  opening = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!held) { stream.getTracks().forEach((t) => t.stop()); return; }  // let go while the browser was still asking
     rec = new MediaRecorder(stream);
     chunks = [];
     rec.ondataavailable = (e) => chunks.push(e.data);
@@ -231,9 +234,11 @@ async function startRec() {
     setStatus(_("listening… (sent when you let go)"));
   } catch (e) {
     addErr(_("could not open the microphone: {error}", { error: e }));
+  } finally {
+    opening = false;
   }
 }
-const stopRec = () => { if (rec && rec.state === "recording") rec.stop(); };
+const stopRec = () => { held = false; if (rec && rec.state === "recording") rec.stop(); };
 
 mic.addEventListener("pointerdown", (e) => { e.preventDefault(); startRec(); });
 mic.addEventListener("pointerup", stopRec);

@@ -651,7 +651,7 @@ SX_DRAW.permissions = async () => {
   mode.append(
     sxLine(_("Default permission mode"), _("New chats start with it; a mode you pick in a chat stays with that chat"),
       sxSelect(taskModes, startMode, (x) => sxSet("agent", "default_permission_mode", x, _("Default permission mode"))
-        .then((ok) => { if (ok) S.status.default_mode = x; }), _("Default permission mode"))),
+        .then((ok) => { if (ok) S.status.default_mode = x; return ok; }), _("Default permission mode"))),
     sxLine(_("This chat"), (MODES[S.status.mode] || ["", ""])[1],
       sxSelect(Object.entries(MODES).map(([k, [l]]) => [k, l]), S.status.mode, (x) => setMode(x).then(() => sxRedraw()))));
   mode.append(
