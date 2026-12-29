@@ -29,6 +29,8 @@ IDLE_NEW = 600  # if unused for this many seconds, quick bar opens with a new co
 
 EXPLAIN_CLIPBOARD = "Briefly explain this, which I copied to the clipboard; if it's an error, tell me the cause and the fix:\n\n{text}"
 
+_PICKING = threading.Lock()  # one region picker at a time
+
 
 def screen_size() -> tuple[int, int]:
     if sys.platform == "win32":
@@ -227,11 +229,16 @@ class QuickBar:
         live.talk(on, self.state.bus.publish, lambda: self.live_launcher(self.live_url + "&talk=1"))
 
     def ask_region(self) -> None:
+        # the shortcut again while the picker is up would put a second one over it, with the dimmed screen as its picture
+        if not _PICKING.acquire(blocking=False):
+            return
         try:
             img = select_region()
         except Exception as e:  # if tkinter/mss is not available
             self.state.bus.publish({"type": "info", "level": "err", "text": _("could not select an area: {error}", error=e)})
             return
+        finally:
+            _PICKING.release()
         if img is not None:
             self.open(image=png_b64(img))
 
