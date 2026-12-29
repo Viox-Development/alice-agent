@@ -1274,21 +1274,18 @@ def link_task(app: "AppState", chat: "Chat", parent_sid: str, title: str, job: s
     (alice/child_permissions.py), and its mode follows that chat's mode as it is now (#1207): a mode ALICE picked for
     it stays capped by the parent's, and with none picked it is the parent's, so raising or lowering the chat's mode
     reaches its running tasks. Before, a task without a pick kept the mode its parent had when it started. The parent
-    is looked up when needed; when it is no longer open, its saved mode counts (the front chat answers questions)."""
+    is looked up when needed; when it is no longer open, its saved mode counts and the user answers questions."""
     from alice.subagents import ChildPermissions
 
     def live_parent() -> Any:
         live = app.find_chat(parent_sid)
         return live.agent if live is not None else None
 
-    def parent_agent() -> Any:
-        return live_parent() or app.chat.agent
-
     def saved_mode() -> str:
         mode = str(sess.load_extra(parent_sid).get("permission_mode") or "")
         return mode if mode in MODES and mode != "plan" else app.new_mode()
 
-    chat.ui.task_parent = parent_agent
+    chat.ui.task_parent = live_parent
     chat.ui.task_who, chat.ui.task_job = f"task '{title}'", job or title
     parent = _ParentPermissions(live_parent, saved_mode)
     # no pick: "yolo" capped by the parent is exactly the parent's mode
