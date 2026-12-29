@@ -572,7 +572,8 @@ class RealtimeSession(CutIn):
                  # and "DoorDash" reached the open session, were answered and DoorDash was opened.
                  "gating": check_addressed, "answered_items": set(), "barge_wait": False, "was_playing": False,
                  "open": True,  # the last request has no answer and no step yet
-                 "speaking": False, "leaving": None}  # the user speaks now; "dur" was heard: (words, until when more may follow)
+                 "speaking": False, "leaving": None,
+                 "asked": False}  # an answer was asked for that has not begun yet  # the user speaks now; "dur" was heard: (words, until when more may follow)
         self.declined = False
         # think routes on what the user said, not on the live model's retelling (see _think).
         self._user_words = lambda: str(state["heard"]).strip()
@@ -652,7 +653,11 @@ class RealtimeSession(CutIn):
                     # between the end of "Alice ..." and the first sound, Dec 1 measurement).
                     pending_audio += b"\0\0" * (24000 * self.silence_ms // 1000)
             while not stop.is_set() and not state["done"] and not self.hushed:
-                if not (state["responding"] or self.playing or state["speaking"] or self._news.empty()):
+                # Only between answers: a second response.create is refused, and the user's sentence or the news went unsaid
+                busy = (state["responding"] or state["asked"] or state["open"] or state["speaking"] or self.playing
+                        or (tool_thread is not None and tool_thread.is_alive()))
+                if not (busy or self._news.empty()):
+                    state["asked"] = True
                     say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
                              f"their language.)\n{self._news.get_nowait()}")
                 if state["leaving"] is not None and time.monotonic() > state["leaving"][1]:
@@ -737,7 +742,7 @@ class RealtimeSession(CutIn):
                 ev = self._decode(raw)
                 kind = ev.get("type", "")
                 if kind == "response.created":
-                    state.update(muted=False, responding=True)  # a new answer (also after an interruption)
+                    state.update(muted=False, responding=True, asked=False)  # a new answer (also after an interruption)
                     if not state["barge_wait"]:
                         state["barged"] = False
                     if self.single_turn and not state["gating"]:
@@ -892,6 +897,7 @@ class RealtimeSession(CutIn):
                     if calls:
                         if tool_thread is not None and tool_thread.is_alive():
                             tool_thread.join(5)
+                        state["asked"] = True  # the tools' results ask for the next answer
                         tool_thread = threading.Thread(target=self._handle_calls, args=(calls, send), daemon=True)
                         tool_thread.start()
                     else:

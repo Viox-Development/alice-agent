@@ -1045,3 +1045,29 @@ def test_a_page_of_a_file_reaches_the_live_model_whole():
                     sent.append)
     got = [json.loads(m["item"]["output"])["result"] for m in sent if m["type"] == "conversation.item.create"]
     assert got == [page, page[:4000]]
+
+
+def test_news_of_a_job_waits_until_the_request_is_answered_and_comes_one_at_a_time():
+    """A second response.create while one is on its way is refused: the user's question, or the news, went unsaid."""
+    s = make_session()
+    asked_at: list[int] = []
+
+    class WS(FakeWS):
+        def recv(self, timeout=None):
+            asked_at.append(sum(m["type"] == "response.create" for m in self.sent))
+            return super().recv(timeout)
+
+    delta = {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}
+    ws = WS([{"type": "session.created"}, {"type": "response.created"}, delta, {"type": "response.done"},
+             {"type": "response.created"}, delta, {"type": "response.done"}])
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s.tell("the first file is ready")
+    s.tell("the second file is ready")
+    s.converse("what time is it", queue.Queue(), threading.Event())
+    # session.created, then the request's own answer (created, sound, done): only the request was asked for
+    assert asked_at[1:4] == [1, 1, 1]
+    # then one piece of news, and the other only when the answer about the first is over
+    assert asked_at[4:7] == [2, 2, 2]
+    assert sum(m["type"] == "response.create" for m in ws.sent) == 3
+
