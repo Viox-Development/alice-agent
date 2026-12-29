@@ -1637,7 +1637,7 @@ function editInline(wrap, text, mi) {
   const close = () => { box.remove(); wrap.classList.remove("editing"); };
   const go = async () => {
     const t = ta.value.trim();
-    if (!t) return;
+    if (!t || send.disabled) return;  // Enter again while the first is on its way
     send.disabled = cancel.disabled = true;
     if (!(await resendFrom(mi, t))) { send.disabled = cancel.disabled = false; return; }
   };

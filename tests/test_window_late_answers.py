@@ -38,3 +38,29 @@ input.value = "/help"; const two = submit(); await tick(); answer({ ok: true });
 calls.push(["left", input.value]);
 """)
     assert [c for c in out if c[0] == "left"] == [["left", "my next words"], ["left", ""]]
+
+
+# the edit box of one message: just enough of the elements it builds
+_EDIT = r"""
+const made = [];
+const el = (tag, cls, text) => {
+  const n = { tag, textContent: text || "", value: "", style: {}, disabled: false, on: {}, scrollHeight: 0,
+    classList: { add() {}, remove() {} }, addEventListener(t, f) { this.on[t] = f; }, setAttribute() {}, setSelectionRange() {},
+    append() {}, appendChild() {}, focus() {}, remove() {}, querySelector: () => null };
+  made.push(n);
+  return n;
+};
+const _ = (t) => t;
+const resendFrom = async (mi, text) => { calls.push(["resend", mi, text]); await new Promise((r) => setImmediate(r)); return true; };
+"""
+
+
+def test_enter_twice_in_the_edit_box_rewinds_once(tmp_path):
+    out = _run(tmp_path, _EDIT + _function(_src("app.js"), "editInline"), """
+editInline(el("div"), "old words", 3);
+const ta = made.find((n) => n.tag === "textarea");
+const press = () => ta.on.keydown({ key: "Enter", preventDefault() {} });
+press(); press();
+await new Promise((r) => setImmediate(r));
+""")
+    assert len([c for c in out if c[0] == "resend"]) == 1
