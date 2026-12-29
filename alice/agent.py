@@ -2524,24 +2524,28 @@ class Agent:
         """A tool call that completes while the stream is still running: if it is parallel-safe (read-only,
         needs no permission, no hooks, does not use the screen), start it in the background right away. In jobs
         with hundreds of tool calls, waiting for the model to finish writing wasted minutes. The result is used
-        if the same call arrives once the reply is done."""
+        if the same call arrives once the reply is done. After a call that has to wait, the later ones of this reply
+        wait too: a read must not run before the write ahead of it."""
+        if self.__dict__.get("_early_blocked"):
+            return
         try:
             prep = self._prepare(call, quiet=True)
-            if isinstance(prep, ToolResult) or not self._parallel_ok(prep):
+            if isinstance(prep, ToolResult) or not self._parallel_ok(prep) or getattr(prep[0], "risk", "") == COMPUTER:
+                self._early_blocked = True
                 return
             tool, args, summary = prep
-            if getattr(tool, "risk", "") == COMPUTER:
-                return
             pool = self.__dict__.get("_early_pool")
             if pool is None:
                 pool = self._early_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="alice-early")
             fut = pool.submit(self._run_tool, tool, args)
             self.__dict__.setdefault("_early", {})[call["id"]] = (args, tool, summary, fut)
         except Exception:  # noqa: BLE001 - early start only speeds things up; if it fails, the normal path runs
+            self._early_blocked = True
             log.debug("could not start the tool early", exc_info=True)
 
     def _early_clear(self) -> None:
         self.__dict__["_early"] = {}
+        self._early_blocked = False
 
     def _take_early(self, call: dict[str, Any]) -> tuple[Tool, dict[str, Any], str, Any] | None:
         e = self.__dict__.get("_early", {}).pop(call.get("id"), None)
