@@ -19,6 +19,12 @@ from alice.config import alice_home
 
 
 @pytest.fixture(autouse=True)
+def windows_notch(monkeypatch):
+    """One notch of the wheel is 120 on Windows and 1 elsewhere; these tests say it the same on every system."""
+    monkeypatch.setattr("alice.tools.computer.notch", lambda: 120)
+
+
+@pytest.fixture(autouse=True)
 def no_sleep(monkeypatch):
     monkeypatch.setattr(ca.time, "sleep", lambda s: None)
 
