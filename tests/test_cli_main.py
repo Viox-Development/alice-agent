@@ -786,3 +786,17 @@ def test_a_shortcut_from_0_9_0_still_opens_the_app(monkeypatch):
     for argv in (["-m", "alice", "app"], ["app"], ["-m", "alice"]):
         assert cli.main(argv) == 0
     assert seen == [["app"], ["app"], []]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the launchers are Windows'")
+def test_only_what_stays_open_makes_the_launchers(monkeypatch):
+    """`alice core status` ends within a second and left the launcher it had begun half made."""
+    seen: list = []
+    monkeypatch.setattr(cli, "_dispatch", lambda argv: 0)
+    monkeypatch.setattr("alice.winident.claim", lambda: seen.append(1))
+    for argv in (["core", "status"], ["core"], ["core", "mode", "auto"], ["tasks"]):
+        cli.main(argv)
+    assert seen == []
+    for argv in (["app"], ["core", "run", "--tray"]):
+        cli.main(argv)
+    assert seen == [1, 1]

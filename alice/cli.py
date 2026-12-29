@@ -1511,7 +1511,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
         except (AttributeError, OSError):
             pass  # the console stays in its own encoding
-        if argv[:1] in (["app"], ["core"]):
+        # Not for `core status` and the like: they are over in a second, and the launchers they began to remake in the
+        # background were left half done.
+        if argv[:1] == ["app"] or argv[:2] == ["core", "run"]:
             from alice import winident
 
             winident.claim()  # windows, toasts and the shortcut are "ALICE", not python.exe / PowerShell (#1198)

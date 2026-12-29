@@ -192,7 +192,8 @@ def _ensure(check: bool) -> dict[str, Path]:
 def _replace(src: Path, dest: Path, edit) -> None:
     """Copy src to dest through a temp file, edit it, then swap it in. A running launcher can't be overwritten but
     can be renamed, so the old one moves aside (deleted on a later run, when it no longer runs)."""
-    for old in dest.parent.glob(dest.name + ".old*"):
+    # The folder is locked, so a .new file here is what a process that ended halfway left behind.
+    for old in (*dest.parent.glob(dest.name + ".old*"), *dest.parent.glob(dest.name + ".new*")):
         try:
             old.unlink()
         except OSError:

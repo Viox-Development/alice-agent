@@ -12,7 +12,9 @@
 
 from __future__ import annotations
 
+import os
 import sys
+import time
 
 from rich.console import Console
 from rich.markup import escape
@@ -43,6 +45,9 @@ def core_cmd(argv: list[str]) -> int:
         cfg = load_config()
         if not service.acquire_lock():
             console.print(_("[yellow]the core is already running[/]"))
+            if "--tray" in argv:  # started without a console: say it in core.log, or the start fails without a trace
+                print(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} core not started (pid {os.getpid()}): another one is running",
+                      file=sys.stderr, flush=True)
             return 1
         if "--once" not in argv:
             service.enable_crash_log()

@@ -375,6 +375,9 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr(winident, "stamp_shortcut", lambda paths, aumid=winident.AUMID: False)
     monkeypatch.setattr(winident, "set_process_id", lambda aumid=winident.AUMID: False)
     monkeypatch.setattr(winident, "open_alice", lambda: None)
+    # claim() starts this in a thread, which can outlive the test and these patches: it then removed the launchers of
+    # the ALICE installed on this PC, and her startup shortcut opened nothing.
+    monkeypatch.setattr(winident, "_background_setup", lambda: None)
     from alice import winlauncher
     from alice.app import host as app_host
 
