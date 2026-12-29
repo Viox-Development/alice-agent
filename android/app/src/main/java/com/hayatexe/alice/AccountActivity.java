@@ -211,6 +211,10 @@ public class AccountActivity extends Activity {
             AccountHome.setLink(this, "", "", "");
             showDoor();
         }
+        if ("other_account".equals(code)) {  // signed out by AccountClient.join: what was kept goes, as at a sign-out
+            PhoneUi.forgetPageData();
+            EventService.cancelAlerts(this);
+        }
         status.setText(message(this, e));
         if (linking && resumed) lookAtLink();  // the page still has its answer: the code can be typed
     }
