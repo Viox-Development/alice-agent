@@ -540,7 +540,10 @@ function stateUrl() { return "/api/state" + (S.sid ? "?sid=" + encodeURIComponen
 let ownStateTimer = 0;
 function refreshOwnState() {
   clearTimeout(ownStateTimer);
-  ownStateTimer = setTimeout(() => api(stateUrl()).then((st) => { if (st && st.session !== undefined) applyStatus(st); }), 120);
+  ownStateTimer = setTimeout(() => {
+    const sid = S.sid;  // an answer that comes after another chat was opened is that other chat's
+    api(stateUrl()).then((st) => { if (st && st.session !== undefined && S.sid === sid) applyStatus(st); });
+  }, 120);
 }
 function applyStatus(st) {
   if (!st) return;
@@ -867,6 +870,7 @@ function finishSteps() { showTyping(false); closeSteps(); }
 
 let allHistoryItems = [];
 let historyRenderCount = 80;
+let historyEnd = null;  // the last node drawn from the history: what stands after it came since
 
 // Everything's day cards (morning brief, tool of the day) and suggestion cards: dm.js draws them
 // eslint-disable-next-line no-unused-vars
@@ -885,7 +889,11 @@ function renderHistoryBatch(items) {
     moreBtn.addEventListener("click", () => {
       const prevScrollHeight = $("#chatScroll") ? $("#chatScroll").scrollHeight : 0;
       historyRenderCount += 80;
+      // queued and just-sent bubbles, and what the stream brought, are not in items: they are kept
+      const all = [...msgs.children], since = historyEnd ? all.slice(all.indexOf(historyEnd) + 1) : [], steps = S.steps;
       renderHistoryBatch(items);
+      msgs.append(...since);
+      if (since.includes(steps)) S.steps = steps;
       if ($("#chatScroll")) {
         $("#chatScroll").scrollTop = $("#chatScroll").scrollHeight - prevScrollHeight;
       }
@@ -906,6 +914,7 @@ function renderHistoryBatch(items) {
   }
   if (S.steps) { S.steps._t1 = 0; updateSteps(S.steps); S.steps = null; }
   $$(".steps", msgs).forEach((b) => { b._t1 = 0; updateSteps(b); });
+  historyEnd = msgs.lastElementChild;
   if (S.busy) showTyping(true);
 }
 
@@ -984,7 +993,18 @@ async function loadHistory(again) {
   // brief: tool calls come without their results, which the phone never shows
   const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(sid));
   if (stale()) return false;
-  if (again && (!h || h.ok === false)) return false;  // no answer: what is on screen stays
+  if (!h || h.ok === false || (h.error && !h.messages)) {  // no answer: what is on screen stays
+    const msgs = $("#msgs");
+    if (again || (historyShown.startsWith(sid + "[") && msgs.children.length)) return false;
+    // another chat is on screen, or none: say so, an empty chat would read as a lost one
+    allHistoryItems = [];
+    historyShown = "";
+    S.steps = null;
+    msgs.replaceChildren(el("div", "note warn", (h && h.error) || _("could not reach the computer")));
+    echoAgain();
+    await drawQueued();
+    return false;
+  }
   allHistoryItems = Array.isArray(h) ? h : ((h && h.messages) || []);
   const shown = sid + JSON.stringify(allHistoryItems);
   if (again && shown === historyShown) return true;
@@ -1011,7 +1031,8 @@ async function drawQueued() {
   const items = await OB.list();
   $$("[data-queued]", msgs).forEach((n) => n.remove());
   for (const it of items) {
-    if (it.sid && it.sid !== S.sid) continue;
+    // one without a chat yet belongs to the empty screen; refused, it is shown anywhere so it can be resent or cancelled
+    if (it.sid ? it.sid !== S.sid : S.sid && !it.failed) continue;
     addUser(it.text);
     const row = msgs.lastElementChild;
     if (!row) continue;
@@ -1623,11 +1644,13 @@ function voiceSheet(put) {
   };
   voice.timer = setInterval(() => voice && voice.render(), 250);
   if (NATIVE && NATIVE.listen) { NATIVE.listen(ALICE_LOCALE); return; }
+  const asked = voice;  // cancelled before the permission came: its microphone is closed at once
   navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+    if (voice !== asked) return stream.getTracks().forEach((t) => t.stop());
     voice.stream = stream;
     const rec = new MediaRecorder(stream);
     voice.rec = rec;
-    rec.ondataavailable = (e) => voice && voice.chunks.push(e.data);
+    rec.ondataavailable = (e) => asked.chunks.push(e.data);  // the last piece comes after stopVoice let go
     rec.start(250);
     try {
       const ctx = new AudioContext();
@@ -1644,7 +1667,7 @@ function voiceSheet(put) {
       };
       tick();
     } catch (e) { /* no visualization */ }
-  }).catch(() => { stopVoice(false); closeSheet(); toast(_("Microphone permission wasn't given")); });
+  }).catch(() => { if (voice !== asked) return; stopVoice(false); closeSheet(); toast(_("Microphone permission wasn't given")); });
 }
 // The Android app sends speech recognition events here.
 window.aliceVoice = (ev) => {
@@ -2202,9 +2225,10 @@ async function loadTaskAsks() {
   const known = new Set(S.taskAsks.map((a) => a.id));
   S.taskAsks = r.approvals;
   const fresh = S.taskAsks.filter((a) => !known.has(a.id));
-  if (fresh.length && known.size && document.hidden && NATIVE && NATIVE.notify) {
+  if (fresh.length && S.tasksRead && document.hidden && NATIVE && NATIVE.notify) {
     try { NATIVE.notify(_("Waiting for approval · {task}", { task: fresh[0].task || _("Task") }), fresh[0].title, "task-" + fresh[0].id); } catch (e) { /* yok */ }
   }
+  S.tasksRead = true;  // what the first list holds is not news; what comes into an empty one later is
   updateBellBadge();
   if (S.tab === "bell" && !STACK.bell.length && (fresh.length || known.size !== S.taskAsks.length)) renderBell();
 }
@@ -2669,7 +2693,7 @@ function toggleMute() {
   const c = CALL;
   if (!c) return;
   c.muted = !c.muted;
-  if (c.live) return drawCall();  // the microphone stream sends no chunks while silent
+  if (c.live && !c.nativeMic) return drawCall();  // the microphone stream sends silence while muted
   if (c.muted) stopCallListening();
   if (!c.muted && c.mode === "listening") startCallListening();
   else drawCall();
@@ -2770,6 +2794,7 @@ function callPcm(ev) {
   if (!c || ev.id !== c.id) return;
   const ctx = liveAudio(c);
   if (!ctx) return;
+  if (c.nativeMic) stopCallListening();  // the recognizer would take her voice for yours; liveMode listens again
   if (ctx.state === "suspended") ctx.resume();
   const bin = atob(ev.pcm || "");
   const n = bin.length >> 1;
@@ -2869,10 +2894,8 @@ async function startLiveMic(c) {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   } catch (e) {
     if (CALL !== c) return;
-    toast(_("Couldn't open the microphone; going on with the phone's speech recognition"));
-    c.mode = "listening";
-    drawCall();
-    return startCallListening();  // what is said turns into text and still goes to the live session
+    // what is said turns into text and still goes to the live session
+    return liveNativeMic(c, _("Couldn't open the microphone; going on with the phone's speech recognition"));
   }
   if (CALL !== c) { stream.getTracks().forEach((t) => t.stop()); return; }
   const AC = window.AudioContext || window.webkitAudioContext;

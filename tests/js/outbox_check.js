@@ -44,6 +44,35 @@ const tests = {
     await box.list();
     assert.equal(t.q.length, 0);
   },
+  async "a box that could not be read is not taken for an empty one"() {
+    const kept = memory([{ id: "a", text: "1", seq: 1 }]), t = clock(), sent = [];
+    let broken = true;
+    const box = B.makeOutbox({ timers: t, send: async (i) => { sent.push(i.id); return { ok: true }; },
+      store: { load: () => { if (broken) throw new Error("no database"); return kept.load(); }, save: kept.save } });
+    await assert.rejects(box.add({ id: "b", text: "2" }));
+    assert.deepEqual(kept.items.map((i) => i.id), ["a"]);
+    broken = false;
+    await box.add({ id: "b", text: "2" });
+    assert.deepEqual(kept.items.map((i) => i.id), ["a", "b"]);
+    await box.kick();
+    assert.deepEqual(sent, ["a", "b"]);
+  },
+  async "a message written after its new chat was made goes to that chat too"() {
+    const sent = [];
+    let release;
+    const box = B.makeOutbox({ store: memory(), timers: clock(), send: async (i) => {
+      if (!i.sid) await box.bindDraft(i.draftId, "chat" + sent.length);  // as deliver() does: /api/new, then /api/send
+      sent.push([i.id, i.sid]);
+      if (i.id === "a") await new Promise((r) => { release = r; });
+      return { ok: true };
+    } });
+    await box.add({ id: "a", text: "1", draftId: "d" });
+    const done = box.kick();
+    await settle(); await settle();
+    await box.add({ id: "b", text: "2", draftId: "d" });
+    release(); await done;
+    assert.deepEqual(sent, [["a", "chat0"], ["b", "chat0"]]);
+  },
   async "sends in the order written, once each"() {
     const sent = [], t = clock();
     const box = B.makeOutbox({ store: memory(), timers: t, send: async (i) => { sent.push(i.id); return { ok: true }; } });

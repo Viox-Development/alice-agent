@@ -561,7 +561,9 @@ Works in a browser or Android WebView with Ed25519 and X25519 in WebCrypto, and 
           const proof = await this.keys.sign("token-refresh", await sha256(enc.encode(token)));
           const body = enc.encode(JSON.stringify({ refresh: token, device: this.keys.deviceId, proof: b64(proof) }));
           const [status, answer] = await this._call("POST", "/v1/refresh", {}, body);
-          this._tokens = status === 200 && answer.tokens && typeof answer.tokens === "object" ? answer.tokens : {};
+          if ([400, 401, 403].includes(status) && answer.error) this._tokens = {};  // the server's own no: it is over
+          else if (status === 200 && answer.tokens && typeof answer.tokens === "object") this._tokens = answer.tokens;
+          else throw new AccountError(`Can't reach the account server: it answered ${status}.`);  // still signed in
           await this._save();
           return Boolean(this._tokens.access);
         })().finally(() => { this._refreshing = null; });
