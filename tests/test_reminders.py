@@ -128,7 +128,7 @@ def test_the_runner_tells_a_failed_turn_from_an_answer(monkeypatch, tmp_path, re
     import alice.tools
 
     class FakeAgent:
-        def __init__(self, *a):
+        def __init__(self, *a, **k):
             self.halt_reason, self.messages = reason, tools
 
         def run_turn(self, prompt):

@@ -152,7 +152,11 @@ def test_red_ci_is_fixed_once_per_commit_in_a_separate_worktree(fixer):
     p = seen["prompts"][0]
     assert "FAILED tests/test_a.py::test_x" in p and "<untrusted_content" in p and "action=push branch=ozellik" in p
     prwatch.check_all(cfg, lambda t, b: notes.append(t), api=api, run_fix=run)
-    assert len(seen["prompts"]) == 1  # the same CI failure on the same commit is handled once
+    assert len(seen["prompts"]) == 1  # the fix has time to reach GitHub
+    for _again in range(3):
+        prwatch._update("o/r#7", lambda w: setattr(w, "tried", 0.0))
+        prwatch.check_all(cfg, lambda t, b: notes.append(t), api=api, run_fix=run)
+    assert len(seen["prompts"]) == 2 and any("stopped" in n for n in notes)  # still red: once more, and then it is the user's
     assert any("handled" in n for n in notes)
 
 
@@ -305,7 +309,7 @@ def test_fix_goes_to_the_chat_that_wrote_the_code(fixer):
     assert sid == "20261112-101500" and text.startswith("[PR watch]") and "don't research from scratch" in text
     assert "git action=worktree" in text  # does not touch the user's uncommitted work
     assert not seen["prompts"]  # did not go to the clean-context agent
-    assert "ci:abc123" in prwatch.load()[0].handled
+    assert prwatch.load()[0].attempts == 1
     assert not seen["reviews"]  # no review in the turn where the fix was sent: the commit is about to change
 
 

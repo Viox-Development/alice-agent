@@ -833,7 +833,7 @@ class Core:
         if self.run_agent is None:
             return
         due = self.tasks.due(now)
-        for t in self.tasks.gone:  # it was for one moment, ALICE was off then, and it isn't to be done late
+        for t in getattr(self.tasks, "gone", ()):  # it was for one moment, ALICE was off then, and it isn't to be done late
             self.store.add_event("info", _("Not done: {title}", title=t.description or t.prompt[:60]),
                                  _("Its time passed while ALICE was off."), "warn", "schedule")
         for task, late in due:
