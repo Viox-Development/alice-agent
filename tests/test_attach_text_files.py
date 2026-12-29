@@ -248,7 +248,7 @@ def test_a_tasks_reply_takes_files_and_dictation():
     assert 'home: () => "pc"' in js, "a cloud chat open behind must not take the task's files"
     tell = js[js.index("const tell = async"):js.index("const answer = async")]
     assert "attachPayload(rest)" in tell and "sid: w.id" in tell
-    assert tell.index("Could not send") < tell.index('reply.value = ""'), "a refused reply stays in the box"
+    assert tell.index("Could not send") < tell.index("reply.value = after("), "a refused reply stays in the box"
 
 
 def test_a_scheduled_task_s_box_says_that_it_adds_to_the_task():

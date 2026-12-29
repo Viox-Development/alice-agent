@@ -547,14 +547,22 @@ function luMarkNav(sec) {
         toast(_("Sending once the files are uploaded"));
         if (!(await attachSettled(files)) || LUM.pageTask !== "w:" + w.id) return;
       }
+      const key = "w:" + w.id, typed = reply.value, going = files.slice();
       const body = { text, sid: w.id }, pics = files.filter((f) => f.image), rest = files.filter((f) => !f.image);
       if (pics.length) body.images = pics.map((f) => f.image);
       if (rest.length) body.files = attachPayload(rest);
       const x = await api("/api/send", body);
       if (!x || !x.ok) { toast((x && x.error) || _("Could not send")); return; }
-      LUM.replyFiles = [];
-      reply.value = "";
-      drawFiles();
+      // Only what went out leaves, from that task's own reply: another task may be open by now, or more written since.
+      const after = (t) => (t.startsWith(typed) ? t.slice(typed.length).trimStart() : t);
+      const unsent = (list) => list.filter((f) => !going.includes(f));
+      if (LUM.replyTo === key) {
+        LUM.replyFiles = unsent(LUM.replyFiles);
+        reply.value = after(reply.value);
+        drawFiles();
+      } else if (LUM.drafts[key]) {
+        LUM.drafts[key] = { text: after(LUM.drafts[key].text), files: unsent(LUM.drafts[key].files) };
+      }
       toast(_("Sent to the task"));
       luWorkSoon();
     } finally { delete send.dataset.busy; }
@@ -1476,11 +1484,13 @@ function luMarkMain() {
 async function luGoMain() {
   if (S.proj) closeProject();
   markSection("chat");
-  if (LUM.main && S.status.session !== LUM.main) {
-    const from = chatKey();
+  // Like resume: while another chat is on its way the main one is asked for again, and the last click wins.
+  if (LUM.main && (S.status.session !== LUM.main || OPENING.from !== null)) {
+    const mine = opening(), from = mine.from;
     const r = await api("/api/resume", { id: LUM.main });
+    if (mine.late()) return;
     if (r.ok) { leaveChat(from); if (typeof leaveCloud === "function") leaveCloud(); S.status.session = r.session || LUM.main; renderHistory(r.history); applyStatus(r); takeDraft(); refreshChanges(); }
-    else { await newChat(); luSetMain(S.status.session, true); }
+    else if (await newChat()) luSetMain(S.status.session, true);
     if (app.dataset.sec !== "chat") return;  // they went on to another page while she looked it up
   }
   showChat();

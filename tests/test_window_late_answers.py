@@ -111,3 +111,60 @@ calls.push(["waits", DRAFTS.a && DRAFTS.a.text, input.value]);
 """)
     assert not [c for c in out if c[0] in ("sent", "drawn over")]
     assert ["waits", "edited words", ""] in out
+
+
+def test_a_sent_task_reply_leaves_another_tasks_draft(tmp_path):
+    tell = re.search(r"^  const tell = async .*?^  };\n", _src("lumiere.js"), re.M | re.S)
+    assert tell
+    out = _run(tmp_path, r"""
+const _ = (t) => t, toast = () => {}, luWorkSoon = () => {}, attachBusy = () => false, attachPayload = (f) => f.slice();
+let answer;
+const api = () => new Promise((ok) => { answer = ok; });
+const send = { dataset: {} }, reply = { value: "" }, fit = () => {}, drawFiles = () => {};
+const LUM = { pageTask: "w:1", replyTo: "w:1", replyFiles: [], drafts: {} };
+const open = (key) => {
+  LUM.drafts[LUM.replyTo] = { text: reply.value, files: LUM.replyFiles };
+  const was = LUM.drafts[key] || { text: "", files: [] };
+  LUM.pageTask = LUM.replyTo = key; LUM.replyFiles = was.files; reply.value = was.text;
+};
+const box = () => [reply.value, LUM.replyFiles.map((f) => f.name).join()];
+""" + tell.group(0), """
+reply.value = "for one"; LUM.replyFiles = [{ name: "f" }];
+let going = tell({ id: "1" }, "for one", LUM.replyFiles);
+open("w:2"); reply.value = "half for two"; LUM.replyFiles.push({ name: "g" });
+answer({ ok: true }); await going;
+calls.push(["two", ...box()]);
+open("w:1"); calls.push(["one", ...box()]);
+reply.value = "again"; going = tell({ id: "1" }, "again", LUM.replyFiles);
+reply.value = "again and more"; LUM.replyFiles.push({ name: "h" });
+answer({ ok: true }); await going;
+calls.push(["same", ...box()]);
+""")
+    assert ["two", "half for two", "g"] in out and ["one", "", ""] in out
+    assert ["same", "and more", "h"] in out
+
+
+def test_the_way_to_the_main_chat_loses_to_a_later_click(tmp_path):
+    code = _BOX.replace("const calls = [];\n", "").replace("const api =", "const unused =") + r"""
+const app = { dataset: { sec: "chat" } };
+S.proj = null;
+const OPENING = { clicks: 0, from: null };
+const LUM = { main: "m" };
+const waiting = [];
+const api = (path, body) => new Promise((ok) => waiting.push({ id: body && body.id, ok }));
+const answer = (i) => waiting[i].ok({ ok: true, session: waiting[i].id, history: [] });
+const applyStatus = () => {}, renderHistory = () => calls.push(["drawn", S.status.session]), markSection = () => {};
+const refreshChanges = () => {}, closeSideOnMobile = () => {}, showChat = () => {}, luMarkMain = () => {};
+"""
+    code += "\n".join(_function(_src(f), n) for f, n in (("app.js", "leaveChat"), ("app.js", "takeDraft"),
+                                                         ("app.js", "opening"), ("app.js", "resume"), ("lumiere.js", "luGoMain")))
+    out = _run(tmp_path, code.replace("if (!S.busy) flushQueue();", ""), """
+S.status.session = "a";
+const one = luGoMain(), two = resume("b");
+answer(1); await two; answer(0); await one;
+calls.push(["shown", S.status.session]);
+const three = resume("c"), four = luGoMain();
+answer(3); await four; answer(2); await three;
+calls.push(["shown", S.status.session]);
+""")
+    assert out == [["drawn", "b"], ["shown", "b"], ["drawn", "m"], ["shown", "m"]]
