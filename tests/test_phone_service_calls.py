@@ -55,7 +55,7 @@ def test_a_notification_button_finishes_in_time_and_keeps_a_failed_answer():
     java = read("ActionReceiver.java")
     assert "postDelayed(finish, LIMIT_MS)" in java and "LIMIT_MS = 8500" in java
     assert java.count("finishOnce(goAsync())") == 2 and java.count("pr.finish()") == 1
-    assert java.count("if (ok && nm != null) nm.cancel(notif);") == 2
+    assert java.count('if ((ok || !r.has("error")) && nm != null) nm.cancel(notif);') == 2
     assert 'optBoolean("ok", true)' not in java
 
 

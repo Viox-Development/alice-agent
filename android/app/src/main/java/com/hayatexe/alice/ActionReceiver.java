@@ -53,7 +53,8 @@ public class ActionReceiver extends BroadcastReceiver {
                 msg = ok ? c.getString("y".equals(answer) ? R.string.action_allowed : R.string.action_denied)
                         : r.optString("error", c.getString(R.string.action_failed));
                 NotificationManager nm = c.getSystemService(NotificationManager.class);
-                if (ok && nm != null) nm.cancel(notif);  // the buttons stay for another try
+                // A question that is over takes its buttons along; after an error they stay for another try.
+                if ((ok || !r.has("error")) && nm != null) nm.cancel(notif);
             } catch (Exception e) {
                 msg = c.getString(R.string.unreachable);
             }
@@ -74,7 +75,7 @@ public class ActionReceiver extends BroadcastReceiver {
                 boolean ok = r.optBoolean("ok", false);
                 msg = ok ? c.getString(R.string.call_declined) : r.optString("error", c.getString(R.string.action_failed));
                 NotificationManager nm = c.getSystemService(NotificationManager.class);
-                if (ok && nm != null) nm.cancel(notif);
+                if ((ok || !r.has("error")) && nm != null) nm.cancel(notif);
             } catch (Exception e) {
                 msg = c.getString(R.string.unreachable);
             }

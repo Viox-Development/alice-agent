@@ -16,6 +16,7 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
 import android.provider.Settings;
@@ -430,7 +431,9 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onStop() {
-        overLockScreen(false);
+        // Left for another app. A screen that is only off keeps the call: waking the phone shows it again.
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (pm == null || pm.isInteractive()) overLockScreen(false);
         super.onStop();
     }
 
