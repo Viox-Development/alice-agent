@@ -53,5 +53,5 @@ def test_brief_history_drops_tool_results_and_keeps_the_rest(app):
 
 def test_phone_asks_for_the_brief_history():
     m = (STATIC / "m.js").read_text(encoding="utf-8")
-    load = m[m.index("async function loadHistory()"):]
+    load = m[m.index("async function loadHistory("):]
     assert '"/api/history?brief=1&sid="' in load[:load.index("\n}\n")]
