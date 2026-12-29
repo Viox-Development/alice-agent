@@ -354,10 +354,11 @@ def _zipped(p: Path, limit: int) -> Doc:
         infos = z.infolist()
         names = {i.filename for i in infos}
         kind, read = "", None
+        left: list[str] = []  # sheets with more rows or columns than are read
         if "word/document.xml" in names:
             kind, read = "Word document", lambda: html_text(office.docx_html(z))
         elif "xl/workbook.xml" in names:
-            kind, read = "Excel workbook", lambda: html_text(office.xlsx_html(z, SHEET_ROWS, SHEET_COLS))
+            kind, read = "Excel workbook", lambda: html_text(office.xlsx_html(z, SHEET_ROWS, SHEET_COLS, left))
         elif "ppt/presentation.xml" in names:
             kind, read = "PowerPoint presentation", lambda: html_text(office.pptx_html(z))
         elif "mimetype" in names and "content.xml" in names:
@@ -375,7 +376,10 @@ def _zipped(p: Path, limit: int) -> Doc:
                 text = read()
             except (Unreadable, office.OfficeError) as e:
                 return Doc(kind, note=f"it could not be read ({e})")
-            return Doc(kind, text, note="" if text else "there is no text in it")
+            note = "" if text else "there is no text in it"
+            if left:
+                note = f"only the first {SHEET_ROWS} rows and {SHEET_COLS} columns of a sheet are read; {len(left)} sheet(s) have more"
+            return Doc(kind, text, cut=bool(left), note=note)
         files = [i for i in infos if not i.is_dir()]
         locked = any(i.flag_bits & 1 for i in files)
         kind = "Java archive" if p.suffix.lower() == ".jar" else "Android app" if p.suffix.lower() == ".apk" else "ZIP archive"
