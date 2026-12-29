@@ -49,6 +49,19 @@ def test_a_quarter_hourly_job_does_not_run_every_minute_when_summer_time_ends(mo
     assert runs == 3
 
 
+def test_a_quarter_hourly_job_does_not_stand_still_for_the_second_hour(monkeypatch, tmp_path):
+    monkeypatch.setattr(schedule, "datetime", InBerlin)
+    store = schedule.TaskStore(tmp_path / "tasks.json")
+    start = utc(2026, 10, 25, 0, 0)  # 02:00, first pass
+    task = store.add(schedule.ScheduledTask(cron="*/15 * * * *", prompt="x", created=start - 60, last_run=start))
+    runs = []
+    for at in range(int(start) + 60, int(start) + 2 * 3600 + 60, 60):
+        if store.due(at):
+            runs.append((at - int(start)) // 60)
+            store.mark_run(task, "ok", at)
+    assert runs == [15, 30, 45, 60, 75, 90, 105, 120]
+
+
 @pytest.fixture
 def clock(monkeypatch):
     """The computer's clock, moved by the test."""
