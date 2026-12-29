@@ -146,7 +146,8 @@ def child_context(parent_ctx: ToolContext) -> ToolContext:
     # Own records: foreground commands (killed on Stop, 'Durdur') and browser busy state are kept separate.
     for k in ("subagents", "subagent_ids", "fg_procs", "fg_jobs", "browser_busy"):
         state.pop(k, None)
-    state["mode_of"] = parent_ctx.state.get("mode_of") or parent_ctx.state  # alice/modes/policy.py: it follows the chat's mode
+    above = parent_ctx.state.get("mode_of")
+    state["mode_of"] = above if above is not None else parent_ctx.state  # alice/modes/policy.py: it follows the chat's mode
     state["tool_groups"] = set(state.get("tool_groups") or ())  # what it opens isn't added to the chat's own list
     return ToolContext(cwd=parent_ctx.cwd, config=parent_ctx.config, router=parent_ctx.router,
                        decider=parent_ctx.decider, state=state, emit=lambda s: None)
