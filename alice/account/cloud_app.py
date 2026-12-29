@@ -61,7 +61,7 @@ GET_OPS: dict[str, set[str]] = {"hello": set(), "sessions": set(), "state": {"si
 POST_OPS: dict[str, set[str]] = {"new": {"detached"}, "resume": {"id", "detached"}, "stop": {"sid"},
                                  "send": {"sid", "text", "client_message_id", "images", "files"},
                                  "upload": {"id", "name", "size", "offset", "data", "cancel"},
-                                 "session/delete": {"id"}, "model": {"sid", "ref"},
+                                 "session/delete": {"id"}, "model": {"sid", "ref"}, "here": {"time_zone"},
                                  "move/in": {"file"}, "move/out": {"sid"}, "move/done": {"sid", "to", "rev"}}
 REF_RX = re.compile(r"[A-Za-z0-9_.-]{1,64}:[^\s\x00-\x1f]{1,200}")  # provider:model
 # Chat ids are alice.session.new_session_id()'s: 20261217-170000-k3f9 (older ones end in -2, -3 or nothing).
@@ -141,6 +141,11 @@ def command(method: str, path: str, body: bytes) -> dict[str, Any] | None:
         return None
     if op == "upload":
         return {"op": op, "sid": "", "upload": check_piece(data)}
+    if op == "here":
+        zone = data.get("time_zone")
+        if not isinstance(zone, str) or len(zone) > 100:
+            raise BadRequest("time_zone is a zone's name, such as Europe/Istanbul.")
+        return {"op": op, "sid": "", "time_zone": zone}
     if op == "move/in":
         if not isinstance(data.get("file"), str) or not FILE_RX.fullmatch(data["file"]):
             raise BadRequest("file is a finished upload.")

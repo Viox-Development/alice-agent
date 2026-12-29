@@ -288,7 +288,9 @@ commands.
 
 Phone and desktop app send every request signed with the device's own key to `/v1/app/api/v1/<op>`. `alice-api` checks
 the device and passes a small, fixed list of operations to that account's core, over a private socket. No request can
-name another account.
+name another account. The page also says which time zone the person is in (`here`); the account keeps it in
+`accounts/<id>/time-zone` and its core takes it on, so dates and schedules are theirs. Until a page has said one, it is the
+server's.
 
 A cloud chat has the tools that need no computer: files, search, git, GitHub, tests, the web and commands. It has no
 plugins and no MCP servers. Without a model set up, it answers at once that there is none. Which model answers can be picked

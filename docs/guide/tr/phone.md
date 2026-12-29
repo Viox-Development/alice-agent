@@ -78,7 +78,8 @@ Telefondan da başlayabilirsin: **Hesabınla devam et**, bilgisayar gerekmez. Ya
 Hesapla telefon bilgisayarına da her yerden, uçtan uca şifreli ulaşır: aynı sayfada **Bu bilgisayarı öbür cihazlarımdan
 kullan**'ı aç. Bulut sohbetinde dosyalar, internet ve
 [onun için açtığın Google bağlantıları](connections.md#google) vardır ama bilgisayarın yoktur. Komutları da yalnız sunucuyu
-çalıştıran kişi hesabın için açarsa çalıştırır.
+çalıştıran kişi hesabın için açarsa çalıştırır. Tarih ve saatte, bulut sohbetlerini en son açtığın cihazın saat dilimini
+kullanır.
 
 **Bir sohbet taşınabilir.** Bir sohbetin menüsünde **Bulutta devam et**'e bas, örneğin bilgisayarı kapatmadan önce. Bulut
 sohbetinin menüsünde de **Bu bilgisayarda devam et** vardır. Yalnız konuşma taşınır: mesajları, özeti, planı ve başlığı.

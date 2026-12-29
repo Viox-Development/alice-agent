@@ -79,7 +79,8 @@ a computer, though, because that is where your AI accounts are.
 With the account the phone also reaches your computer itself from anywhere, encrypted from end to end: turn on **Use this
 PC from my other devices** on the same page. A cloud chat has files, the web and the
 [Google connections you turn on for it](connections.md#google), but not your computer, and commands only
-if whoever runs the server allows them for your account.
+if whoever runs the server allows them for your account. Its dates and times follow the time zone of the
+device you last opened your cloud chats on.
 
 **A chat can move.** In a chat's menu press **Continue in the cloud**, for example before you turn the computer off, or
 **Continue on this PC** in a cloud chat's menu. Only the conversation moves: its messages, summary, plan and title. Files

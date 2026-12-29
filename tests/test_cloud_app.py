@@ -1115,3 +1115,20 @@ def test_an_empty_chat_opened_again_as_new_has_the_default_model(app):
     phone.call("model", {"sid": sid, "ref": "test:other"})
     again = phone.call("new", {})
     assert again["sid"] == sid and again["model"] == "test:fake"
+
+
+def test_the_persons_time_zone_is_kept_and_taken_on_again(app, monkeypatch):
+    taken = []
+    monkeypatch.setattr(cloud_chat.clock, "apply", taken.append)
+    phone = Phone(app.server)
+    phone.signup("zoned")
+    chats = app.start(phone)
+    assert taken == []  # nobody said one: the server's own time, as before
+    assert phone.call("here", {"time_zone": "Europe/Istanbul"}) == {"ok": True, "time_zone": "Europe/Istanbul"}
+    for bad in ("Mars/Olympus", "../../etc/passwd", ""):
+        phone.call("here", {"time_zone": bad}, 400)
+    phone.call("here", {}, 400)
+    assert taken == ["Europe/Istanbul"]
+    assert (chats.home / cloud_chat.ZONE_NAME).read_text(encoding="utf-8") == "Europe/Istanbul"
+    app.start(phone)  # a new core for the same account
+    assert taken == ["Europe/Istanbul"] * 2
