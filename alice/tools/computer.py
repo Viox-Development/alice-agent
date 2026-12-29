@@ -354,7 +354,7 @@ def type_text(text: str, interval: float = 0.01) -> None:
     # The target app may handle the paste late (a busy tab, WhatsApp): if the clipboard is restored too early, the
     # user's old clipboard (possibly a password) gets pasted.
     time.sleep(0.5)
-    if old:  # "": a picture or files were there, which this can't put back; an empty text would not be better
+    if old is not None:  # "": it was empty, or had a picture or files, which are gone: the typed text must not stay either
         try:
             pyperclip.copy(old)
         except Exception:  # noqa: BLE001
