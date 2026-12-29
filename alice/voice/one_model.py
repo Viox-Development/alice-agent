@@ -930,6 +930,8 @@ class OneModelSession(ScreenSession):
         self._shoot = False
         self._saying = ""  # her answer so far
         self._wiped = False  # what the user said is done already
+        self._wiped_calls: set[str] = set()  # ...so these, the answer to it, are not made
+        self._interrupted = False  # the next end of an answer is that of the one they spoke into
         self.lasting = ""  # "ben dur diyene kadar devam et", while it holds (deeds.py)
         self._lasts_since = 0.0
         self._idle = 0  # answers without a step since the last step
@@ -1243,13 +1245,19 @@ class OneModelSession(ScreenSession):
         calls = (msg.get("toolCall") or {}).get("functionCalls") or []
         if calls:
             self._waiting += len(calls)
+            if self._wiped:  # noted here: the hands may come to them after the answer has ended
+                self._wiped_calls |= {str(c.get("id")) for c in calls}
             if self.running and self._now:  # the user spoke, and this is what they want now
                 self.redirect = True
         if calls or sc.get("turnComplete"):
             self._keep_on(self._now)
             self._request, self._now = self._now or self._request, ""
             self.hold(0)
+        self._interrupted = self._interrupted or bool(sc.get("interrupted"))
         if sc.get("turnComplete"):
+            if not self._interrupted:
+                self._wiped = False
+            self._interrupted = False
             self._taken_up()
             self.over = True
             if not calls and self._waiting <= 0:
@@ -1330,8 +1338,8 @@ class OneModelSession(ScreenSession):
         fc = {**fc, "args": seen_args(str(fc.get("name") or ""), fc.get("args") or {})}
         self._idle = 0
         why = self._not_meant(str(fc.get("name")), fc.get("args") or {}, self._request) if self.moment.kept else ""
-        if self._wiped:
-            why, self._wiped = WIPED, False
+        if str(fc.get("id")) in self._wiped_calls:
+            why = WIPED
         if self._put_off > 0:
             from alice.agent import Agent
 

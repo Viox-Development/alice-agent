@@ -2797,3 +2797,24 @@ def test_a_call_dropped_without_a_word_is_no_step(why):
     s.over, s._waiting = True, 1
     assert s._run_call(ws, {"id": "c1", "name": "reflex", "args": {"goal": "x"}}) is False
     assert not ws.sent and not s.acted and s._steps == 0 and s.over
+
+
+def test_no_call_of_an_answer_to_a_wipe_acts(monkeypatch):
+    marks = NS(drawn=True)
+    marks.wipe = lambda: setattr(marks, "drawn", False)
+    monkeypatch.setattr(one_model, "ALICE", marks)
+    ag = agent()
+    s, ws = hey(lambda m, w: None, ag)
+    s._pointer = lambda *a: None
+    done = {"serverContent": {"turnComplete": True}}
+    s._saw(heard("sil"))
+    s._saw({"serverContent": {"interrupted": True}})
+    s._saw(done)  # the end of what they spoke into, not of the answer to "sil"
+    first, second = calls("reflex", cid="c1", goal="x"), calls("reflex", cid="c2", goal="y")
+    s._saw(first)
+    s._saw(second)
+    s._saw(done)  # the reader is ahead of the hands
+    for msg in (first, second):
+        s._run_call(ws, msg["toolCall"]["functionCalls"][0])
+    assert [r["functionResponses"][0]["response"]["result"] for r in ws.of("toolResponse")] == [one_model.WIPED] * 2
+    assert not ag.ran and not s._wiped  # it ended with the answer
