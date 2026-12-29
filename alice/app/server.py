@@ -2125,6 +2125,7 @@ class AppState:
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        sess.delete_pictures(sid)
         traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
@@ -2158,6 +2159,7 @@ class AppState:
                 chat._ckpt_sig = (0, 0)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        sess.delete_pictures(sid)
         traces.delete(sid)
         sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
         if chat is not None:
@@ -4978,6 +4980,8 @@ class AppState:
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
                 given = list(images)
+                saved = chat_pictures.keep(chat.sid, images)  # so the chat can show them again after a restart
+                chat.ctx.state["msg_picture_files"] = saved
                 if files:
                     from alice.app import attachments
 
@@ -4986,7 +4990,7 @@ class AppState:
                     chat.ctx.state["msg_attached"], pictures = attachments.render(
                         files, room, attachments.MAX_IMAGES - len(given))
                     given += pictures
-                    chat.ctx.state["msg_picture_files"] = [  # so the chat can show them again (chat_pictures.py)
+                    chat.ctx.state["msg_picture_files"] = saved + [  # attached picture files are kept already
                         f["path"] for f in files if str(f.get("path", "")).lower().endswith(chat_pictures.SUFFIXES)]
                 chat.outcome, chat.last_final, chat.last_error = "", "", ""
                 # The chat's own model unavailable (key removed, server down): the default answers this turn, said in
