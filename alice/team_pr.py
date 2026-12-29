@@ -65,7 +65,11 @@ def open_pr(team: Any) -> str:
         cfg = team.parent_ctx.config
         hidden = undercover.active(cfg, team.pr_repo)
         if _git(wt, "status", "--porcelain").stdout.strip():
-            _git(wt, "add", "-A", "--", ".", ":(exclude).alice-team")  # keep agents' worktrees out of the PR
+            # Keep agents' worktrees out of the PR. Where .gitignore already does, naming the folder makes git add fail.
+            ignored = _git(wt, "check-ignore", "-q", ".alice-team").returncode == 0
+            r = _git(wt, "add", "-A", "--", ".", *([] if ignored else [":(exclude).alice-team"]))
+            if r.returncode != 0:  # going on would push without this work, or say there is none
+                return f"could not open the PR: git add failed ({(r.stderr or r.stdout).strip()[:200]})"
             # Only agents' worktrees in .alice-team may be dirty: then nothing is staged and the commits the agents
             # already made still go into the PR.
             if _git(wt, "diff", "--cached", "--quiet").returncode != 0:

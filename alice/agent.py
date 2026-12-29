@@ -2715,7 +2715,9 @@ class Agent:
             if back:
                 result = replace(result, text=result.text + "\n\n[hook feedback]\n" + back)
         failed = result.is_error or not screen and actionlog.unfinished(tool.name, result.text)
-        if not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
+        # A command moved to the background has sent nothing yet: alice/tools/shell.py records it when it ends well.
+        if not result.still_running \
+                and not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
                 and not result.is_error:
             actionlog.log_screen(tool.name, screen)  # a send button or Enter: the call's words didn't say it sends
         self.ui.tool_end(call["id"], tool.name, result)

@@ -33,6 +33,7 @@ class ToolResult:
     text: str
     images: list[str] = field(default_factory=list)  # base64 PNG
     is_error: bool = False
+    still_running: bool = False  # moved to the background: how it ends is not known yet
     diff: str = ""  # unified diff shown in the UI (not sent to the model)
     files: list[dict[str, Any]] = field(default_factory=list)  # files shown to the user as cards (send_file)
     card: dict[str, Any] = field(default_factory=dict)  # UI-specific card (e.g. next_step: summary, question, buttons)

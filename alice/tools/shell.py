@@ -744,11 +744,13 @@ def _to_background(ctx: ToolContext, job: FgJob, limit: int, git: dict[str, str]
         ctx.state.setdefault("bg_notes", []).append(
             f"the command you were running when the user pressed Stop goes on in the background: pid={proc.pid} "
             f"{job.command[:200]} (process_output, process_stop)")
+    _record_sent(proc)
     _watch(ctx, proc)
     tail = truncate(proc.text().strip(), min(limit, 4000)) or "(no output yet)"
     return ToolResult(f"moved to the background, pid={proc.pid}: {_MOVED.get(job.request, job.request)}. It is still running. A message "
                       "comes to this chat when it ends; go on with other work, don't wait for it or poll it "
-                      f"(process_output shows the output, process_stop stops it).\noutput so far:\n{tail}")
+                      f"(process_output shows the output, process_stop stops it).\noutput so far:\n{tail}",
+                      still_running=True)
 
 
 def _watch(ctx: ToolContext, proc: BgProc) -> None:
