@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ SEARCH_MAX_FILES = 20000
 SEARCH_MAX_BYTES = 2_000_000
 # Paginated grep collects at most this many matching lines in memory (a cap independent of the page size).
 MAX_SCAN_LINES = 5000
+RG_PER_FILE = 100  # matching lines rg gives of one file when a folder is searched
 
 
 def _skip_dir(name: str) -> bool:
@@ -139,6 +141,9 @@ def write_encoded(path: Path, text: str, encoding: str) -> None:
 
 
 _HIT = re.compile(r"((?:[A-Za-z]:)?[^:]+?)(?::\d+:|-\d+-)")  # "path:12:text" of a match, "path-12-text" of a line around it
+
+
+_MATCH = re.compile(r"((?:[A-Za-z]:)?[^:]+?):\d+:")  # a matching line only, not the lines around it
 
 
 def _write_like(path: Path, text: str) -> None:
@@ -636,13 +641,16 @@ class WriteFile(Tool):
         existed = p.exists()
         before = _read_text(p) if existed and not _is_binary(p) else ""
         if existed and p.stat().st_size:
+            old = _read_text(p)  # read_file shows no line ends: a CRLF .bat came back with bare LFs
+            if "\r\n" in old and old.count("\r\n") == old.count("\n") and "\r\n" not in content:
+                content = content.replace("\n", "\r\n")
             _write_like(p, content)
         else:  # Windows PowerShell reads a script without the mark as ANSI, and its Turkish letters come out broken
             write_encoded(p, content, "utf-8-sig" if p.suffix.lower() in (".ps1", ".psm1", ".psd1") and not content.isascii()
                           else "utf-8")
         mark_read(ctx, p)  # it knows the state it just wrote, so it can edit right after
         return ToolResult(f"{'updated' if existed else 'created'}: {p} ({len(content.splitlines())} lines)",
-                          diff=make_diff(path, before, content))
+                          diff=make_diff(path, before.replace("\r\n", "\n"), content.replace("\r\n", "\n")))
 
 
 def _apply_edit(text: str, old: str, new: str, replace_all: bool, where: str = "") -> tuple[str, int]:
@@ -939,6 +947,9 @@ class Glob(Tool):
                 break
         hits.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True)
         out = [str(h.relative_to(base)) for h in hits[:300]]
+        if len(hits) > len(out):
+            least = "at least " if len(hits) >= 2000 else ""  # the walk stopped there
+            out.append(f"... ({least}{len(hits) - len(out)} more not shown; narrow the pattern or path)")
         return _with_note("\n".join(out) if out else "no matches" + _not_looked_in(skipped), note)
 
 
@@ -1049,7 +1060,9 @@ class Grep(Tool):
         elif mode == "count":
             cmd.append("-c")
         else:
-            cmd += ["-n", "-m", "100"]
+            cmd.append("-n")
+            if base.is_dir():
+                cmd += ["-m", str(RG_PER_FILE)]
             if context:
                 cmd += ["-C", str(context)]
         if ignore_case:
@@ -1071,6 +1084,12 @@ class Grep(Tool):
             # rg error (bad regex, missing path): swallowing it as "no matches" misleads the model.
             raise ToolError(f"rg error: {(r.stderr or '').strip()[:300]}")
         lines = [ln[2:] if ln.startswith("./") or ln.startswith(".\\") else ln for ln in r.stdout.splitlines()]
+        if mode == "content" and base.is_dir():
+            per_file = Counter(m[1] for ln in lines if (m := _MATCH.match(ln)))
+            full = [name for name, n in per_file.items() if n >= RG_PER_FILE]
+            if full:  # said after the matches: the search itself was not cut short
+                lines.append(f"[only the first {RG_PER_FILE} matches per file are shown ({', '.join(full[:5])}); "
+                             "search that file by path for the rest]")
         return lines, ""
 
     def _py(self, ctx: ToolContext, base: Path, pattern: str, glob: str | None, mode: str, context: int,
@@ -1106,7 +1125,8 @@ class Grep(Tool):
             try:
                 if "workspace_root" in ctx.state and not f.resolve().is_relative_to(ctx.state["workspace_root"]):
                     continue
-                if f.stat().st_size > SEARCH_MAX_BYTES or _is_binary(f):
+                # A file named by path is searched whole: skipping it answered "no matches" for a big log.
+                if (f != base and f.stat().st_size > SEARCH_MAX_BYTES) or _is_binary(f):
                     continue
                 text = _read_text(f).replace("\r\n", "\n")  # CRLF: multiline "\\n" patterns match Windows files too
             except OSError:
@@ -1269,9 +1289,12 @@ class FileOps(Tool):
             if action == "move":
                 if s.is_file():
                     snapshot(ctx, s)
+                    if str(s) in ctx.state.get("checkpoint", {}):  # undo must not remove the only copy
+                        snapshot(ctx, d)
                 shutil.move(str(s), str(d))
             elif action == "copy":
-                snapshot(ctx, d)
+                if s.is_file():  # undo restores files; it can't delete a copied folder
+                    snapshot(ctx, d)
                 if s.is_dir():
                     shutil.copytree(s, d)
                 else:
@@ -1374,7 +1397,7 @@ class NotebookEdit(Tool):
             raise ToolError(f"bilinmeyen mode: {mode}")
         snapshot(ctx, p)
         after = _json.dumps(nb, ensure_ascii=False, indent=1) + "\n"
-        p.write_text(after, encoding="utf-8", newline="")
+        write_encoded(p, after.replace("\n", "\r\n") if "\r\n" in before else after, file_encoding(p))
         mark_edited(ctx, p)
         return ToolResult(f"{done}: {p} ({len(cells)} cells in total)", diff=make_diff(path, before, after))
 
