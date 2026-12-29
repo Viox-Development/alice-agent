@@ -268,7 +268,26 @@ class AccountClient:
         with self._lock:
             self._write()
 
+    def _take_newer(self) -> bool:
+        """Another process on this session file may have refreshed since it was read. Its tokens replace the ones held
+        here: a used refresh token ends the sign-in at the server."""
+        if not self._tokens.get("refresh"):
+            return False
+        try:
+            data = json.loads(self._path.read_text(encoding="utf-8"))
+            if (data["device"], data["account"], today(str(data["url"]))) != (self.keys.device_id, self.account, self.url):
+                return False
+            saved = json.loads(self.keys.open(crypto.unb64(data["tokens"]), "account-session",
+                                              aad=self._session_aad(str(data["url"]))))
+            if saved["access_expires"] <= self._tokens.get("access_expires", 0):
+                return False
+        except (OSError, KeyError, ValueError, TypeError, AttributeError, crypto.CryptoError):
+            return False
+        self._tokens = saved
+        return True
+
     def _write(self) -> None:
+        self._take_newer()  # never put older tokens back over another process's newer ones
         data: dict[str, Any] = {"version": SESSION_VERSION, "url": self.url, "device": self.keys.device_id,
                                 "account": self.account, "state": self.state,
                                 "server": self._server.to_dict() if self._server else None, "tokens": None,
@@ -328,6 +347,8 @@ class AccountClient:
             return self._refresh_now()
 
     def _refresh_now(self) -> bool:
+        if self._take_newer() and self._tokens.get("access_expires", 0) > self._clock():
+            return True
         token = self._tokens.get("refresh")
         if not token:
             return False
@@ -335,6 +356,8 @@ class AccountClient:
         body = json.dumps({"refresh": token, "device": self.keys.device_id, "proof": crypto.b64(proof)}).encode()
         status, answer = self._call("POST", "/v1/refresh", {}, body)
         if status in (400, 401, 403) and answer.get("error"):  # the server's own no: this sign-in is over
+            if self._take_newer():  # unless another process refreshed meanwhile
+                return True
             self._tokens = {}
             self._save()
             return False
