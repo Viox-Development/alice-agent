@@ -5,6 +5,7 @@ from __future__ import annotations
 from pathlib import Path
 from types import SimpleNamespace as NS
 
+from alice.agent import Agent
 from alice.prompts import build_system_prompt
 from alice.providers.anthropic_api import from_message, mark_cache
 from alice.providers.prompt_cache import DYNAMIC_HEADING, CacheBreakDetector, split_system
@@ -97,9 +98,8 @@ def test_ttl_latched_for_the_session(workdir):
     assert agent._cache_ttl_choice() == "1h"
     agent.config.agent["cache_ttl"] = "5m"  # changing the setting mid-chat does not flip it
     assert agent._cache_ttl_choice() == "1h"
-    child = agent.spawn_child() if hasattr(agent, "spawn_child") else None
-    if child is not None:
-        assert child._cache_ttl_choice() == "5m"
+    child = Agent(agent.config, agent.router, [], agent.ctx, agent.permissions, agent.ui, agent.decider, is_child=True)
+    assert child._cache_ttl_choice() == "5m"
 
 
 def test_main_call_sends_cache_hint(workdir):

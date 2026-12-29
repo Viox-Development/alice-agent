@@ -129,12 +129,6 @@ def reasons_text(errors: list[str]) -> str:
     return _("Why:") + "\n" + reasons(errors)
 
 
-def failure_text(errors: list[str]) -> str:
-    """The why part of a failure notice: the readable list, then the technical details."""
-    d = details(errors)
-    return reasons_text(errors) + ("\n\n" + d if d else "")
-
-
 def one_line(errors: list[str]) -> str:
     """Plain text for places with no room for a list (a form's error): the first two reasons, each with its model."""
     seen: list[str] = []

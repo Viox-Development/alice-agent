@@ -216,7 +216,7 @@ def test_live_models_tracks_owned_by(monkeypatch):
         {"id": "gpt-6.1-terra", "owned_by": "codex"},
     ]
     cliproxy.live_models(fetch=lambda: data)
-    owners = cliproxy.model_owners()
+    owners = cliproxy._models_cache["owners"]
     assert owners["gemini-3.8-flash"] == "antigravity"
     assert owners["claude-sonnet-4-6-thinking"] == "antigravity"
     assert owners["gpt-oss-120b-medium"] == "antigravity"

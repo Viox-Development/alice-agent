@@ -564,7 +564,8 @@ def check_items(api: GitHubAPI, repo: str, sha: str) -> list[dict[str, Any]]:
 
 
 def _ci_report(api: GitHubAPI, repo: str, sha: str) -> tuple[str, list[dict[str, Any]], str]:
-    """(summary text, the failed Actions jobs with their logs, red|running|cancelled|green|none)."""
+    """(summary text, the failed Actions jobs with their logs, red|running|cancelled|green|none). The text is short and
+    actionable: failing jobs with their key log lines and links, then cancelled, running and passed checks, told apart."""
     items = check_items(api, repo, sha)
     n = len(items)
     if not n:
@@ -625,12 +626,6 @@ def _ci_report(api: GitHubAPI, repo: str, sha: str) -> tuple[str, list[dict[str,
         lines.append("The lines above are quoted from the logs; the cause is not verified. Full logs: the links.")
     failing = {(j["job_id"]) for c in failed if (j := by_id.get(c["id"]) or by_name.get(c["name"]))}
     return "\n".join(lines), [j for j in jobs if j["job_id"] in failing], label
-
-
-def ci_summary(api: GitHubAPI, repo: str, sha: str) -> str:
-    """Short, actionable CI state of a commit: failing jobs with their key log lines and links, then cancelled,
-    running and passed checks, told apart."""
-    return _ci_report(api, repo, sha)[0]
 
 
 def rerun_failed(api: GitHubAPI, repo: str, sha: str) -> list[str]:

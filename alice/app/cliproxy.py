@@ -183,13 +183,6 @@ def catalog_refreshing() -> bool:
         return "catalog" in _refreshing
 
 
-def model_owners() -> dict[str, str]:
-    """model ID -> credential/provider that owns it (e.g. "antigravity", "claude"). Populated by live_models().
-    Antigravity accounts serve Claude & GPT models under Antigravity's own quota; this mapping lets model_group()
-    attribute them correctly instead of mixing them with separate Claude/ChatGPT subscriptions."""
-    return dict(_models_cache.get("owners") or {})
-
-
 # UI groups for proxy models: (prefix, group ID, label). Also used as an ID hide pattern:
 # hiding "cliproxy:kimi-*" hides all Kimi models.
 # NOTE: Antigravity accounts also serve Claude & GPT models under Antigravity's own limits.

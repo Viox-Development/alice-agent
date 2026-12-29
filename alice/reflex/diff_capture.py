@@ -6,7 +6,6 @@ changed or nothing did. This module makes perception incremental:
 - `TileCache` keeps a reduced grayscale copy of the last frame and splits the screen into a tile grid. Comparing a
   new frame with it gives the dirty tiles, merged into dirty regions (fractions of the frame). The comparison runs on a
   quarter-size image, so it costs a few milliseconds even at 1440p, while a single changed digit still shows.
-- `compute_dirty_regions(prev, cur)` is the same comparison on two images (None when they cannot be compared).
 - `settle(grab, ...)` waits for the screen to settle after an action and returns as soon as it has: it first waits
   (briefly) for the change to start, then until the dirty region stays empty for one poll. A screen that never
   changes ends after the short reaction window instead of the full fixed wait; small motion (a blinking caret, a
@@ -80,13 +79,6 @@ def area(regions: list[Rect] | None) -> float:
     if regions is None:
         return 1.0
     return min(1.0, sum((r[2] - r[0]) * (r[3] - r[1]) for r in regions))
-
-
-def compute_dirty_regions(prev: Any, cur: Any, grid: tuple[int, int] = GRID, scale: int = SCALE) -> list[Rect] | None:
-    """Dirty regions between two full frames; [] when nothing changed, None when they cannot be compared."""
-    if prev is None or cur is None or prev.size != cur.size:
-        return None
-    return merge_tiles(_dirty_tiles(reduce(prev, scale), reduce(cur, scale), grid), grid)
 
 
 def _touches(a: Rect, b: Rect) -> bool:

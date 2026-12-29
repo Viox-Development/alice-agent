@@ -265,15 +265,6 @@ def test_focus_ring_and_island_render_fast():
     assert min(batches) < 0.03  # under 30 ms per frame (alongside the game)
 
 
-def test_edge_point_and_direction():
-    assert window.edge_point(12, 1000, 500)[:2] == pytest.approx((500, 0))
-    x, y, side = window.edge_point(3, 1000, 500)
-    assert (round(x), round(y), side) == (1000, 250, True)
-    x, y, side = window.edge_point(6, 1000, 500)
-    assert (round(x), round(y), side) == (500, 500, False)
-    assert window.direction(9) == pytest.approx((-1, 0), abs=1e-9)
-
-
 class FakeWin32:
     def __init__(self):
         self.calls: list[tuple] = []

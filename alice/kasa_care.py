@@ -426,8 +426,6 @@ def for_brief(now: float | None = None) -> dict[str, Any] | None:
             continue
         out = {"fixed_notes": len(r.get("changes") or []), "summary": r.get("summary") or "",
                "questions": r.get("questions") or []}
-        if r.get("status") == "rolled_back":
-            out["rolled_back"] = True
-        if out["fixed_notes"] or out["questions"] or out.get("rolled_back"):
+        if out["fixed_notes"] or out["questions"]:
             return out
     return None

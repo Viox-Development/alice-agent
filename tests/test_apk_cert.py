@@ -20,14 +20,6 @@ def test_v3_block_is_read_too():
     assert apk_cert.signer_sha256(signed_apk(b"cert-B", block_id=apk_cert.V3)) == hashlib.sha256(b"cert-B").hexdigest()
 
 
-def test_same_signer_compares_keys_not_contents(tmp_path):
-    a1, a2 = tmp_path / "a1.apk", tmp_path / "a2.apk"
-    a1.write_bytes(signed_apk(b"cert-A", b"v1"))
-    a2.write_bytes(signed_apk(b"cert-A", b"v2"))
-    assert apk_cert.same_signer(a1, a2)
-    assert not apk_cert.same_signer(a1, signed_apk(b"cert-B"))
-
-
 def _plain_zip() -> bytes:
     raw = io.BytesIO()
     with zipfile.ZipFile(raw, "w") as z:

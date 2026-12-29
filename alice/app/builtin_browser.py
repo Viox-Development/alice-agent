@@ -16,7 +16,6 @@ The browser has no debugging port, which any program could use: both sides go th
 
 from __future__ import annotations
 
-import base64
 import itertools
 import json
 import logging
@@ -583,7 +582,3 @@ def _normalize(url: str) -> str:
 
         return "https://www.google.com/search?q=" + quote_plus(url)
     return "https://" + url
-
-
-def b64_size(b64: str) -> int:
-    return len(base64.b64decode(b64)) if b64 else 0
