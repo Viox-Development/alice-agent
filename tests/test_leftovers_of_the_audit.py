@@ -299,3 +299,25 @@ def test_a_tv_nobody_set_up_is_not_said_to_be_off(tmp_path, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(tmp_path))
     with pytest.raises(ToolError, match="no TV is set up"):
         tool.run(ToolContext(cwd=tmp_path, config=SimpleNamespace(data={}, home=tmp_path)), action="status")
+
+
+def test_a_deleted_project_leaves_no_copy_unless_work_is_in_it(tmp_path):
+    import subprocess
+
+    from alice.team import Team
+
+    def git(*args, at=tmp_path):
+        subprocess.run(["git", "-C", str(at), "-c", "user.name=a", "-c", "user.email=a@example.com", *args], check=True, capture_output=True)
+
+    git("init", "-q")
+    git("commit", "-q", "--allow-empty", "-m", "first")
+    members = {}
+    for name in ("done", "dirty"):
+        git("worktree", "add", "-b", f"alice-team/{name}", str(tmp_path / ".alice-team" / f"p1-{name}"))
+        members[name] = SimpleNamespace(name=name, branch=f"alice-team/{name}", isolation="worktree")
+    (tmp_path / ".alice-team" / "p1-dirty" / "new.txt").write_text("work", encoding="utf-8")
+    Team.drop_worktrees(SimpleNamespace(id="p1", members=members, _repo_top=lambda: tmp_path))
+    assert not (tmp_path / ".alice-team" / "p1-done").exists()
+    assert (tmp_path / ".alice-team" / "p1-dirty" / "new.txt").exists()
+    left = subprocess.run(["git", "-C", str(tmp_path), "branch"], capture_output=True, text=True).stdout
+    assert "alice-team/done" not in left and "alice-team/dirty" in left

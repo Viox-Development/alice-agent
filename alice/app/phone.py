@@ -342,7 +342,7 @@ def phone_cmd(argv: list[str]) -> int:
     ps = PhoneServer(cfg, new_token="--new-token" in argv)
     console.print(_("[bold magenta]ALICE phone bridge[/] is on.\n"
                     "Scan the QR with the phone's camera (same Wi-Fi): [bold]{url}[/]\n"
-                    "If the app is installed, choose \"Open with ALICE\"; otherwise the page opens in the browser, install it from there.\n"
+                    "In the ALICE app, scan it with the app itself; the camera opens the page in the browser, and the app can be installed from there.\n"
                     "Android app (direct): {app_url}\n"
                     "Projects (watch, reply, approve): {projects_url}\n"
                     "Live watch data: POST {watch_url}  header X-Alice-Token: {token}  ",

@@ -665,7 +665,7 @@ async function sxPhoneBridge(box) {
   if (ph.qr) { const q = el("img", "sx-qr"); q.alt = _("QR code"); q.src = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ph.qr); q0.appendChild(q); }
   const info = el("div", "sx-phone-w");
   info.append(
-    sxText("p", "", _("Scan the QR code with the phone's camera. If the app is installed choose \"Open with ALICE\"; otherwise the page opens in the browser and offers to install the app.")),
+    sxText("p", "", _("With the ALICE app: scan the QR code in the app. Without it: scan it with the phone's camera; the page opens in the browser and offers to install the app.")),
     sxCode(ph.url || ""),
     sxText("p", "", _("The Android app comes from GitHub Releases ({url}) and updates itself from there, also with this computer off.", { url: ph.app_download || "" })));
   // the QR code's package installs here, as on Core, not with a pip command (#1158, item 7)

@@ -633,6 +633,19 @@ class Team:
         rel = base.resolve().relative_to(top.resolve()) if base.resolve() != top.resolve() else Path()
         return path / rel
 
+    def drop_worktrees(self) -> None:
+        """With the project gone, its agents' copies and branches go too, as far as nothing is in them that is nowhere else: git itself
+        refuses to remove a copy with changes in it and a branch that is not merged, and those stay."""
+        for m in self.members.values():
+            if not m.branch or m.isolation != "worktree":
+                continue
+            try:
+                top = self._repo_top()
+                _git(top, "worktree", "remove", str(top / ".alice-team" / f"{self.id}-{m.name}"))
+                _git(top, "branch", "-d", m.branch)
+            except (ToolError, OSError, subprocess.SubprocessError):
+                log.info("the copy of %s stays", m.name, exc_info=True)
+
     def start(self, plan: bool = False) -> None:
         """Start the project: agents start, and the lead starts monitoring (or planning, if there are no agents)."""
         self.mark(USER if self.origin == "user" else LEAD, "start", _("project started: {title}", title=self.title))

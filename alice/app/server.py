@@ -4119,6 +4119,7 @@ class AppState:
                 team.deleted = True
                 team.path().unlink(missing_ok=True)
             team.cleanup()
+            team.drop_worktrees()
             self._teams().pop(team.id, None)
             if self.ctx.state.get("team") is team:
                 self.ctx.state.pop("team", None)
