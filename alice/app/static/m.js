@@ -436,11 +436,13 @@ let es = null;
 let esCut = false;
 async function reconcile() {
   if (!S.chatBuilt || !S.sid) return;
-  const sid = S.sid;
+  const sid = S.sid, asked = [...S.pending.keys()];
   const st = await api(stateUrl());
   if (S.sid !== sid) return;  // another chat was opened meanwhile: it was read when it opened
   if (st && st.session !== undefined) {
     applyStatus(st);
+    // answered elsewhere while the stream was cut: its "done" event was missed
+    if (st.pending) for (const id of asked) if (!st.pending.some((p) => p.id === id)) dropPending(id);
     if (!S.busy) { finishSteps(); S.cur = null; }  // the turn ended while the stream was cut: no "working" dots left behind
   }
   await loadHistory(true);

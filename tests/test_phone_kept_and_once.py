@@ -130,3 +130,44 @@ def test_a_message_waiting_for_a_deleted_chat_comes_back_unsent():
       p.eval('setSid("B")'); await drop("C"); await late();
       eq([box.value, sent("/api/send").length], ["and me", 2], "refused after its chat was deleted");
     """)
+
+
+def test_a_question_answered_while_the_stream_was_cut_leaves_the_phone():
+    page(r"""
+      await open(); await say({ type: "status", session: "A" });
+      await say({ type: "ask_choice", id: "c1", sid: "A", question: "Which?", options: ["one"] });
+      await say({ type: "ask_choice", id: "c2", sid: "A", question: "And?", options: ["two"] });
+      state = { ...state, pending: [{ type: "ask_choice", id: "c2", sid: "A", question: "And?", options: ["two"] }] };
+      es().onerror(); await open();
+      eq(p.eval("[...S.pending.keys()]"), ["c2"]);
+    """)
+
+
+QUICK = r"""
+const fs = require("fs"), path = require("path"), { page } = require(%s);
+const STATIC = path.join(__dirname_, "..", "alice", "app", "static");
+(async () => {
+  let es;
+  const p = page(fs.readFileSync(path.join(STATIC, "quick.html"), "utf8").replace("{{TOKEN}}", "t").replace("{{I18N}}", "{}"), {
+    fetch: async () => new Response("{}"), EventSource: class { constructor() { es = this; } close() {} static get CLOSED() { return 2; } } });
+  for (const f of ["i18n.js", "marked.min.js", "purify.min.js", "md.js", "attach.js", "quick.js"]) p.run(path.join(STATIC, f));
+  await p.settle();
+  const say = (ev) => es.onmessage({ data: JSON.stringify(ev) });
+  const ask = (id) => ({ type: "ask_choice", id, sid: "A", question: id + "?", options: ["one"] });
+  say({ type: "status", session: "A", busy: false, pending: [] });
+  say({ type: "busy", sid: "A", value: true }); say(ask("c1"));
+  es.readyState = 0; es.onerror(); es.onopen();
+  say({ type: "status", session: "A", busy: false, pending: [ask("c2"), { ...ask("c3"), sid: "B" }] });
+  const got = [p.eval("busy"), p.doc.querySelectorAll(".perm").map((n) => n.id)];
+  if (JSON.stringify(got) !== JSON.stringify([false, ["perm-c2"]])) throw new Error(JSON.stringify(got));
+  process.exit(0);
+})().catch((e) => { console.error(e); process.exit(1); });
+"""
+
+
+def test_the_quick_bar_reads_its_state_again_after_the_stream_was_cut():
+    if NODE is None:
+        pytest.skip("node is not installed")
+    code = (QUICK % json.dumps(str(PAGE.with_name("page_dom.js")))).replace("__dirname_", json.dumps(str(PAGE.parent)))
+    r = subprocess.run([NODE, "-e", code], capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert r.returncode == 0, r.stderr[-3000:]
