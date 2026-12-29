@@ -436,11 +436,13 @@ let es = null;
 let esCut = false;
 async function reconcile() {
   if (!S.chatBuilt || !S.sid) return;
-  const sid = S.sid;
+  const sid = S.sid, asked = [...S.pending.keys()];
   const st = await api(stateUrl());
   if (S.sid !== sid) return;  // another chat was opened meanwhile: it was read when it opened
   if (st && st.session !== undefined) {
     applyStatus(st);
+    // answered elsewhere while the stream was cut: its "done" event was missed
+    if (st.pending) for (const id of asked) if (!st.pending.some((p) => p.id === id)) dropPending(id);
     if (!S.busy) { finishSteps(); S.cur = null; }  // the turn ended while the stream was cut: no "working" dots left behind
   }
   await loadHistory(true);
@@ -522,11 +524,12 @@ function setSid(sid) {
   try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
   if (changed) takeRefused();
 }
-// A message refused after another chat was opened waits for its own chat (send()), ahead of what is in the box.
-function takeRefused() {
-  const d = S.refused && S.refused.get(S.sid), ta = $("#q");
+// A message refused after another chat was opened waits for its own chat (send()), ahead of what is in the box. When that
+// chat is deleted it comes into the box of the chat that is open then.
+function takeRefused(sid = S.sid) {
+  const d = S.refused && S.refused.get(sid), ta = $("#q");
   if (!d) return;
-  S.refused.delete(S.sid);
+  S.refused.delete(sid);
   ta.value = [d.text, ta.value].filter(Boolean).join("\n");
   S.images = d.images.concat(S.images);
   S.files = d.files.concat(S.files);
@@ -1335,7 +1338,7 @@ async function send() {
     const giveBack = () => {  // the words to say, when it went back to a chat that is not the open one
       if (!early) return "";
       echoRefused(mid);
-      if (S.sid === sid || !sid) {
+      if (S.sid === sid || !sid || (S.gone && S.gone.has(sid))) {
         ta.value = ta.value ? draft + "\n" + ta.value : draft;
         S.images = images.concat(S.images);
         S.files = held.concat(S.files);
@@ -1554,7 +1557,9 @@ async function sessionMenu(s) {
   if (v === "del" && await confirmSheet(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete"), true)) {
     const r = await api("/api/session/delete", { id: s.id });
     if (!r || r.ok === false) return toast((r && r.error) || _("could not delete"));
-    if (s.id === S.sid) newChat(); else loadSessions();
+    (S.gone || (S.gone = new Set())).add(s.id);
+    if (s.id === S.sid) await newChat(); else loadSessions();
+    takeRefused(s.id);
   }
 }
 function renameSession(s) {
@@ -1708,7 +1713,8 @@ const MST = { running: _("working"), planning: _("planning"), review: _("awaitin
   failed: _("failed"), stopped: _("stopped"), idle: _("idle") };
 async function loadProjects() {
   const rows = await api("/api/projects");
-  S.projects = Array.isArray(rows) ? rows : [];
+  if (!Array.isArray(rows)) return;  // no list (the computer can't be reached): the badge and the questions stay
+  S.projects = rows;
   const waiting = S.projects.filter((p) => p.questions || (p.members || []).some((m) => m.status === "review")).length;
   const b = $("#projBadge");
   b.hidden = !waiting;
@@ -1720,6 +1726,17 @@ async function loadProjects() {
 }
 function renderProjects() {}  // dm-create.js has it
 function drawProjects() {}  // dm-create.js has it
+// A question of a team is answered once: not by a second tap, not from the box a new drawing made, not from the other
+// screen that shows it. A refused answer can be sent again.
+const ANSWERED = new Set();
+async function answerProject(pid, qid, text) {
+  const key = pid + ":" + qid;
+  if (ANSWERED.has(key)) return false;
+  ANSWERED.add(key);
+  const r = await api("/api/project/action", { id: pid, action: "answer", name: qid, text });
+  if (!r || !r.ok) { ANSWERED.delete(key); toast((r && r.error) || _("failed")); return false; }
+  return true;
+}
 function askBox(pid, q) {
   const box = el("div", "ask");
   const p = el("div");
@@ -1730,9 +1747,7 @@ function askBox(pid, q) {
   const go = el("button", "", _("Send"));
   const sendIt = async () => {
     const t = inp.value.trim();
-    if (!t) return;
-    const r = await api("/api/project/action", { id: pid, action: "answer", name: q.id, text: t });
-    if (!r || !r.ok) return toast((r && r.error) || _("failed"));
+    if (!t || !(await answerProject(pid, q.id, t))) return;
     toast(_("Answer sent"));
     loadProjects();
   };
@@ -1824,11 +1839,15 @@ function openMember(p, m) {
       say.append(inp, go);
       return say;
     })());
+    let read = false;
     const draw = async () => {
       const d = await api(`/api/project?id=${encodeURIComponent(p.id)}&member=${encodeURIComponent(m.name)}`);
-      if (!d || !d.id) return;
+      if (!d || !d.id) {  // what was read stays; a page that never loaded says why
+        if (!read) body.replaceChildren(el("div", "empty", (d && d.error) || _("Could not open the project")), btn("btn", _("Try again"), draw));
+        return;
+      }
       // At the end it follows what comes; further up something is being read, and it stays there.
-      const at = body.childElementCount && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
+      const at = read && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
       body.replaceChildren();
       const mem = d.member || (d.members || []).find((x) => x.name === m.name) || m;
       if (mem.task) body.appendChild(el("p", "goal", mem.task));
@@ -1857,6 +1876,7 @@ function openMember(p, m) {
         body.appendChild(f);
       }
       body.scrollTop = at < 0 ? body.scrollHeight : at;
+      read = true;
     };
     entry.refresh = draw;
     draw();
@@ -2291,9 +2311,7 @@ async function drawPending(body) {
       inp.placeholder = _("Your answer…");
       const go = btn("", _("Send"), async () => {
         const t = inp.value.trim();
-        if (!t) return;
-        const r = await api("/api/project/action", { id: p.id, action: "answer", name: q.id, text: t });
-        if (!r || !r.ok) return toast((r && r.error) || _("failed"));
+        if (!t || !(await answerProject(p.id, q.id, t))) return;
         box.classList.add("done");
         loadProjects();
       });

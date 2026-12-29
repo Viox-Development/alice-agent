@@ -129,9 +129,20 @@ PAGE_COMMANDS.push("copy", "export", "rename", "resume", "sessions", "status", "
 
 function addErr(t) { out.appendChild(el("div", "err", t)); show(); }
 
+// A stream that opens again starts with the state: the end of a job, a question and its answer may have been missed.
+let cut = false;
+function readAgain(st) {
+  handlers.busy({ value: !!st.busy });
+  for (const n of [...out.querySelectorAll(".perm")]) n.remove();
+  for (const p of st.pending || []) if (!p.sid || p.sid === session) handlers[p.type](p);
+}
+
 /* ---------------------------------------------------------------- olaylar */
 const handlers = {
-  status: (ev) => { if (ev.session) session = ev.session; },
+  status: (ev) => {
+    if (ev.session) session = ev.session;
+    if (cut) { cut = false; readAgain(ev); }
+  },
   user: (ev) => { out.appendChild(el("div", "user", ev.text)); show(); },
   busy: (ev) => { busy = ev.value; setStatus(busy ? _("thinking…") : ""); },
   stream_start: () => { cur = null; },
@@ -186,6 +197,7 @@ function connect() {
   const es = new EventSource("/api/events?t=" + encodeURIComponent(TOKEN));
   es.onopen = () => { if (statusEl.dataset.offline) { delete statusEl.dataset.offline; setStatus(busy ? _("thinking…") : ""); } };
   es.onerror = () => {
+    cut = true;
     statusEl.dataset.offline = "1";
     setStatus(_("lost the connection to ALICE, reconnecting…"));
     if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }

@@ -27,7 +27,7 @@ def _function(src: str, name: str) -> str:
 
 _STUBS = r"""
 const calls = [];
-const S = { sid: "A", chatBuilt: true, busy: true, cur: null };
+const S = { sid: "A", chatBuilt: true, busy: true, cur: null, pending: new Map() };
 let es = null;
 const sources = [];
 global.EventSource = { OPEN: 1, CLOSED: 2 };
