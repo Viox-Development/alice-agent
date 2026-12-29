@@ -1483,10 +1483,12 @@ function markSessions() {
 // to whatever chat was opened next, or, when it was queued, to be thrown away.
 const DRAFTS = {};
 const chatKey = () => (typeof isCloud === "function" && isCloud() ? "cloud:" + CLOUD.sid : S.status.session || "");
-function leaveChat() {
+// from: the key of the chat being left, taken before the server was asked: a status event of the new chat can arrive before
+// the answer (a chat in another folder), and the draft then went along into that chat.
+function leaveChat(from = chatKey()) {
   const text = input.value.startsWith("/") ? "" : input.value;  // a command such as /new is what leads away
   if (text.trim() || S.attachments.length || S.textFiles.length || S.queue.length) {
-    DRAFTS[chatKey()] = { text, images: S.attachments, files: S.textFiles, pasted: S.pasted, queue: S.queue };
+    DRAFTS[from] = { text, images: S.attachments, files: S.textFiles, pasted: S.pasted, queue: S.queue };
   }
   if (S.queue.length) toast(_("The queued message waits in that chat until you open it again"));
   input.value = ""; S.attachments = []; S.textFiles = []; S.pasted = []; S.queue = [];
@@ -1518,10 +1520,12 @@ async function resume(id) {
   if (S.proj) { closeProject(); drawSessions(); if (id === S.status.session) { closeSideOnMobile(); return; } }
   if (id === S.status.session) { closeSideOnMobile(); return; }
   // A working chat doesn't stop: it goes on in the background and is marked in the sidebar.
+  const from = chatKey();
   const r = await api("/api/resume", { id });
   if (!r.ok) return toast(r.error || _("Could not load the session"));
-  leaveChat();
+  leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
+  S.status.session = r.session || id;  // the history's pictures are asked for by the chat's id
   renderHistory(r.history);
   applyStatus(r);
   takeDraft();
@@ -1533,11 +1537,12 @@ async function resume(id) {
 async function clearChat_() {
   if (S.proj) closeProject();
   markSection("chat");
+  const from = chatKey();
   const r = await api("/api/clear", {});
   if (!r.ok) { toast(r.error || _("Could not clear the conversation")); return false; }
-  leaveChat();
+  leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
-  clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
+  clearChat(); applyStatus(r); takeDraft(); loadSessions(); refreshChanges(); input.focus();  // the same chat: what was attached stays
   return true;
 }
 // The chat in front was deleted, here or on the phone: what is written on in it would not be kept. Both the answer and the event say so.
@@ -1546,15 +1551,26 @@ async function leaveDeleted(id) {
   if (id !== S.status.session || LEFT === id) return false;
   LEFT = id;
   const ok = await newChat();
-  if (!ok) LEFT = "";
+  if (!ok) { LEFT = ""; return ok; }
+  const d = DRAFTS[id];  // what was being written goes on in the new chat: the deleted one can't be opened again
+  if (d) {
+    delete DRAFTS[id];
+    d.text = [...d.queue.map((q) => q.text), d.text].filter((t) => t && t.trim()).join("\n\n");  // queued: not sent by itself
+    d.images = d.queue.flatMap((q) => q.images || []).concat(d.images);
+    d.files = d.queue.flatMap((q) => q.chips || []).concat(d.files);
+    d.queue = [];
+    DRAFTS[chatKey()] = d;
+    takeDraft();
+  }
   return ok;
 }
 async function newChat() {
   if (S.proj) closeProject();
   markSection("chat");
+  const from = chatKey();
   const r = await api("/api/new", {});
   if (!r.ok) { toast(r.error || _("Could not open a new chat")); return false; }
-  leaveChat();
+  leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
   return true;

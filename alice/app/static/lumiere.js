@@ -1393,10 +1393,11 @@ function luSceneDialog(c) {
       const body = { name: name.value.trim(), purpose: purpose.value.trim(), tint: v.tint };
       if (c) body.id = c.id;
       if (!c && S.proj) closeProject();
+      const from = chatKey();
       const r = await api("/api/channel", body);
       if (!r || !r.ok) { ok.disabled = false; return toast((r && r.error) || _("Could not save the scene")); }
       closeDialog();
-      if (!c) { leaveChat(); if (typeof leaveCloud === "function") leaveCloud(); clearChat(); applyStatus(r); markSection("chat"); }
+      if (!c) { leaveChat(from); if (typeof leaveCloud === "function") leaveCloud(); clearChat(); applyStatus(r); markSection("chat"); }
       await loadSessions();
       luMarkScene();
       if (!c) input.focus();
@@ -1476,8 +1477,9 @@ async function luGoMain() {
   if (S.proj) closeProject();
   markSection("chat");
   if (LUM.main && S.status.session !== LUM.main) {
+    const from = chatKey();
     const r = await api("/api/resume", { id: LUM.main });
-    if (r.ok) { leaveChat(); if (typeof leaveCloud === "function") leaveCloud(); renderHistory(r.history); applyStatus(r); takeDraft(); refreshChanges(); }
+    if (r.ok) { leaveChat(from); if (typeof leaveCloud === "function") leaveCloud(); S.status.session = r.session || LUM.main; renderHistory(r.history); applyStatus(r); takeDraft(); refreshChanges(); }
     else { await newChat(); luSetMain(S.status.session, true); }
     if (app.dataset.sec !== "chat") return;  // they went on to another page while she looked it up
   }

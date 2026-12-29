@@ -919,6 +919,7 @@ class Chats:
             f.unlink(missing_ok=True)
             sess.archive_path(sid).unlink(missing_ok=True)
             sess.checkpoints_path(sid).unlink(missing_ok=True)
+            sess.delete_pictures(sid)
             traces.delete(sid)
         try:
             sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)

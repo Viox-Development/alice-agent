@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import secrets
 import threading
 import time
@@ -430,6 +431,15 @@ CHECKPOINT_TOTAL_MAX = 40_000_000
 
 def checkpoints_path(session_id: str) -> Path:
     return sessions_dir() / f"{session_id}.checkpoints"
+
+
+def pictures_path(session_id: str) -> Path:
+    """The pasted and photographed pictures of a chat (app/chat_pictures.py); they go when the chat goes."""
+    return sessions_dir() / f"{session_id}.pictures"
+
+
+def delete_pictures(session_id: str) -> None:
+    shutil.rmtree(pictures_path(session_id), ignore_errors=True)
 
 
 def save_checkpoints(session_id: str, checkpoints: dict[int, dict[str, bytes | None]]) -> None:

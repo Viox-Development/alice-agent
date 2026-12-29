@@ -227,6 +227,7 @@ function enterCloud(sid, history, state) {
   CLOUD.sid = sid;
   app.classList.add("cloud-chat");
   drawCloudLine();
+  S.status.session = sid;  // not the PC chat's: its pictures were drawn into this one
   renderHistory(history || []);
   applyStatus(cloudStatus(state));
   takeDraft();
