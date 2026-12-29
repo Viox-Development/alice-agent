@@ -492,3 +492,22 @@ def test_a_message_goes_out_once_at_its_end(desk, monkeypatch, chat, text, soft)
     monkeypatch.setattr(hands, "type_out", lambda t, soft=None: got.append((t, soft)))
     desk.do({"do": "type", "text": text})
     assert "".join(t for t, _ in got) == text and [s for _, s in got] == soft
+
+
+def test_what_has_gone_out_is_logged_even_when_a_later_step_fails(desk, monkeypatch):
+    from alice import actionlog
+    from alice.safety import gate
+
+    logged = []
+    monkeypatch.setattr(actionlog, "log_screen", lambda tool, sends: logged.extend(sends))
+    monkeypatch.setattr(gate, "confirm", lambda *a, **k: gate.PillResult(True, "now"))
+    monkeypatch.setattr(hands, "typing_into", lambda hand=None: ("Mesaj", "Edit"))
+
+    def key(ctx, k, s):
+        if k != "enter":
+            raise ToolError("no such key")
+
+    monkeypatch.setattr(hands, "_key", key)
+    with pytest.raises(ToolError, match="no such key"):
+        desk.do({"do": "key", "keys": "enter"}, {"do": "key", "keys": "a"})
+    assert len(logged) == 1 and "enter" in logged[0]

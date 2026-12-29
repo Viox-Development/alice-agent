@@ -801,7 +801,8 @@ def _ask_enter(ctx: ToolContext, page: Any, loc: Any) -> None:
     from alice.safety import asked
     from alice.safety.gate import SafetyGate
 
-    _ask_first(ctx, "click", loc, SUBMIT_JS)
+    if _ask_first(ctx, "click", loc, SUBMIT_JS) in ("send", "publish"):
+        return  # one press, one question: the user has said yes to sending this
     try:
         name, role = loc.evaluate(WRITTEN_JS, timeout=2000)
         title = str(page.title() or "")
@@ -810,22 +811,26 @@ def _ask_enter(ctx: ToolContext, page: Any, loc: Any) -> None:
     asked.must_pass(ctx, SafetyGate().check("key", keys="enter", label=str(name), role=str(role), context=title))
 
 
-def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> None:
+def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> str:
     """A button that sends, pays or deletes and a password field: the user's yes first, as before a click with the mouse
-    (alice/tools/hands.py). Where the page doesn't say what it is, nothing is asked."""
+    (alice/tools/hands.py). Where the page doesn't say what it is, nothing is asked. Returns what kind of thing the
+    user was asked about, "" when nothing was asked."""
     from alice.safety import asked
     from alice.safety.gate import SafetyGate
 
     try:
         name, role = loc.evaluate(script, timeout=2000)
     except Exception:  # noqa: BLE001 - gone, or nothing has the focus: the action itself says so
-        return
+        return ""
     if name or role == "password":
         try:
             page = str(loc.page.title() or "")
         except Exception:  # noqa: BLE001 - only says where, for the action log
             page = ""
-        asked.must_pass(ctx, SafetyGate().check(action, label=str(name), role=str(role)), page)
+        verdict = SafetyGate().check(action, label=str(name), role=str(role))
+        asked.must_pass(ctx, verdict, page)
+        return verdict.category if verdict.needs_confirmation else ""
+    return ""
 
 
 def _may_open(ctx: ToolContext, url: str) -> None:

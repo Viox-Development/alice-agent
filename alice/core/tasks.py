@@ -407,6 +407,7 @@ class Triggers:
         base = st.get("last_fire") or st.get("armed") or task.created
         if base > now + 86400:
             base = now  # written while the clock was ahead
+            self.book.set_state(task.id, last_fire=now)  # kept: counted from "now" at every look it would never be due
         if not st.get("armed"):
             self.book.set_state(task.id, armed=now)
         nxt = Cron(str(t["cron"])).next_after(datetime.fromtimestamp(base)).timestamp()
