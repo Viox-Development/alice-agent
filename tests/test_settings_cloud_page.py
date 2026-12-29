@@ -599,7 +599,7 @@ Object.assign(ctx, {
   atIc: (i) => { const n = new Node_("i"); n.dataset.ic = i; return n; },
   luIconBtn: (i, label, f) => { const b = new Node_("button"); b.title = label; b.addEventListener("click", f); return b; },
   S: { sessions: [], pcSessions: [], status: {} }, drawSessions() {}, markSection() {}, closeProject() {},
-  leaveChat() {}, takeDraft() {}, renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
+  leaveChat() {}, takeDraft() {}, opening: () => ({ late: () => false }), renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
   EventSource: class { close() {} }, sessionStorage: { getItem: () => null, removeItem() {} },
 });
 const shown = [];
@@ -884,7 +884,7 @@ def test_a_cloud_message_stays_with_the_chat_it_was_sent_from():
         ctx.enterCloud("{SENDING['sid']}", [], {json.dumps(SENDING)});
         const going = ctx.cloudSubmit("hello", ["AAAA"], []);  // the picture is being looked at
         ctx.enterCloud("20260101-000000-bbbb", [], {{ ok: true }});
-        eq(await going, false);  // the other chat's composer is left as it is
+        eq(await going, true);  // it went; submit takes it out of that chat's draft, not the open composer
         const sent = calls.filter((c) => c[0] === "/api/cloud/send");
         has(JSON.stringify(sent), "{SENDING['sid']}");
         hasNot(JSON.stringify(sent), "000000-bbbb");
