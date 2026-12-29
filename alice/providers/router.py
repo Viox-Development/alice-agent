@@ -1634,6 +1634,7 @@ class Router:
                     msg = Note(_("{role}: {failed} failed, switched to {ref}", role=role, failed=", ".join(others[-3:]), ref=ref), "warn")
                     self.on_event(msg)
                     self._log(msg)
+                self._tell_switched(ref, getattr(res, "switched", ""))
                 if self.last_ref.get(role) != ref and not role.startswith(("team:", "council:")):  # the panel shows this
                     self.on_event(f"{role} -> {ref}")
                 self.last_ref[role] = ref
@@ -1720,6 +1721,8 @@ class Router:
             return
         if e.kind == "bad_request" and had_format and not had_tools:
             return
+        if e.kind == "bad_request" and "refused the request" in low:
+            return  # about the words
         if e.kind == "too_large" and "max_tokens" not in low:
             # e.g. Groq's free tier allows 8K tokens per minute: don't send requests this size to this model again.
             if est:
@@ -1738,6 +1741,9 @@ class Router:
                 self._rest(ref, GONE_SECONDS, "gone")
             return
         # ---- resting
+        if e.kind == "bad_request" and not e.retry_after:
+            self._rest(ref, REST, e.kind)  # likely this request's fault: a moment, and no strike
+            return
         n = self.strikes[ref] = self.strikes.get(ref, 0) + 1
         long = (e.kind in ("unreachable", "garbled", "too_large") or "timed out" in low or "zaman aşımı" in low
                 or (e.kind == "quota" and not _proxied(provider)))
@@ -1769,6 +1775,17 @@ class Router:
         self.dead_providers.discard(ref.partition(":")[0])
         if saved:
             self._save_cooldowns()
+
+    def _tell_switched(self, ref: str, served: str) -> None:
+        """Say once, until the asked model answers again, that the service answered with another one."""
+        key = f"switched:{ref}"
+        if not served:
+            self._told.discard(key)
+        elif key not in self._told:
+            self._told.add(key)
+            msg = Note(_("{ref} was asked, but the service answered with {served}", ref=ref, served=served), "warn")
+            self.on_event(msg)
+            self._log(msg)
 
     def _tell_signed_out(self, ref: str) -> None:
         """Say once, until it works again, that a service needs a new sign-in: its models are skipped from here on."""

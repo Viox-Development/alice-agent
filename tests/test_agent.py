@@ -536,3 +536,15 @@ def test_completed_cut_off_answer_is_not_put_before_a_later_one(workdir, monkeyp
     more = iter(["devam"])
     monkeypatch.setattr(agent, "_not_over", lambda answer: next(more, ""))
     assert agent.run_turn("uzun anlat") == "Sonraki cevap."
+
+
+def test_a_reply_whose_stream_broke_off_is_continued(workdir):
+    agent, provs, _ = make_agent([{"content": "first half, ", "_finish": "cut"},
+                                  {"content": "second half.", "_finish": "stop"}], workdir)
+    assert agent.run_turn("tell me") == "first half, second half."
+
+
+def test_a_server_that_never_marks_the_end_is_asked_to_go_on_once(workdir):
+    agent, _, _ = make_agent([{"content": "a", "_finish": "cut"}, {"content": "b", "_finish": "cut"},
+                              {"content": "c", "_finish": "cut"}], workdir)
+    assert agent.run_turn("tell me") == "ab"

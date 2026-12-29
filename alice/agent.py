@@ -1502,8 +1502,7 @@ class Agent:
                         self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
                     if msg.get("content") and not hidden and not step_text:  # a hidden round's steps never become the answer
                         final = cut_text + msg["content"]
-                if (not confirmed and not msg.get("tool_calls") and getattr(res, "finish", "") == "length"
-                        and cutoffs < MAX_CUTOFFS):
+                if (not confirmed and not msg.get("tool_calls") and cutoffs < {"length": MAX_CUTOFFS, "cut": 1}.get(getattr(res, "finish", ""), 0)):  # "cut": some servers never mark the end
                     # The answer was cut off mid-text: don't count the partial text as the final answer, have it continue from there.
                     cutoffs += 1
                     cut_text += msg.get("content") or ""

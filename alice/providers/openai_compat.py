@@ -90,6 +90,7 @@ class ChatResult:
     # these don't, so a trace can tell a reported model from a copy of the request (#1779).
     reported_model: str = ""
     reported_provider: str = ""
+    switched: str = ""  # the model that answered, when the service chose another than the one asked
 
     @property
     def text(self) -> str:
