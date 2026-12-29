@@ -2225,9 +2225,10 @@ async function loadTaskAsks() {
   const known = new Set(S.taskAsks.map((a) => a.id));
   S.taskAsks = r.approvals;
   const fresh = S.taskAsks.filter((a) => !known.has(a.id));
-  if (fresh.length && known.size && document.hidden && NATIVE && NATIVE.notify) {
+  if (fresh.length && S.tasksRead && document.hidden && NATIVE && NATIVE.notify) {
     try { NATIVE.notify(_("Waiting for approval · {task}", { task: fresh[0].task || _("Task") }), fresh[0].title, "task-" + fresh[0].id); } catch (e) { /* yok */ }
   }
+  S.tasksRead = true;  // what the first list holds is not news; what comes into an empty one later is
   updateBellBadge();
   if (S.tab === "bell" && !STACK.bell.length && (fresh.length || known.size !== S.taskAsks.length)) renderBell();
 }
