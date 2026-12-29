@@ -1222,7 +1222,9 @@ class OneModelSession(ScreenSession):
         if (sc.get("inputTranscription") or {}).get("text"):
             self._said_something()
             self._now += sc["inputTranscription"]["text"]
-            self._wiped = self._wipes(self._now)
+            # A wipe stays one while the rest of its words come: the marks are gone, so `_wipes` says no to those
+            self._wiped = self._wipes(self._now) or self._wiped and (
+                not re.search(r"\w", self._now) or self._now != sc["inputTranscription"]["text"] and wipe_words(self._now))
             self._saying = ""
             self._pointer("quiet" if self._wiped else "heard")
             if self.running:
@@ -1338,19 +1340,26 @@ class OneModelSession(ScreenSession):
         if why:
             self._send_result(ws, fc.get("id"), fc.get("name"), why)
             return
-        if not self._is_read(fc):
-            self._taken_up()
-            self.acted = True
+        over = self.over
         self.running, self.redirect, self._quiet = True, False, False
-        self._steps += 1
+        ran = None
         try:
-            super()._run_call(ws, fc)
+            ran = super()._run_call(ws, fc)
         finally:
             self.running = self.redirect = False
-            self.over = self._quiet  # else the model has something to say about the result
+            # else the model has something to say about the result; nothing comes of a call that was dropped
+            self.over = over if ran is False else self._quiet
             if self._quiet and self.wire is not None:
                 self.log("live one model: done, no words needed")
                 self.wire.settle(lambda: self.over and not self.asked)
+        return ran
+
+    def _taken(self, fc: dict[str, Any]) -> None:
+        """A call passed every check and is made now: only then is it a step."""
+        if not self._is_read(fc):
+            self._taken_up()
+            self.acted = True
+        self._steps += 1
 
     def _execute(self, call: dict[str, Any]) -> ToolResult | None:
         fn = call["function"]

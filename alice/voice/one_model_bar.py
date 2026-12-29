@@ -628,12 +628,12 @@ class BarSession(ScreenSession):
         now = time.monotonic()
         if self.wire is None or not (self.rules.rows or self.jobs.rows) or now - self._told_rules < self.REMIND:
             return
-        self._told_rules = now
-        self.wire.ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
+        self._send({"clientContent": {"turns": [{"role": "user", "parts": [
             {"text": "[A note, not the user: " + "; ".join(t for t in (
                 f"they made these rules, which still hold: {self.rules.text()}" if self.rules.rows else "",
                 f"of what they asked for, this still waits: {self.jobs.text()}" if self.jobs.rows else "") if t) + "]"}]}],
-            "turnComplete": False}}, ensure_ascii=False))
+            "turnComplete": False}})
+        self._told_rules = now
 
     def _rule(self, fc: dict[str, Any], words: str) -> None:
         """The model says that the user made a rule, or took one back."""
@@ -667,9 +667,9 @@ class BarSession(ScreenSession):
         mode = current_mode(getattr(self.agent, "ctx", None))
         if mode == self._mode or self.wire is None:
             return
+        self._send({"clientContent": {"turns": [{"role": "user", "parts": [
+            {"text": f"[A note, not the user: the bar is in {MODE_NAMES.get(mode, mode)} mode now]"}]}], "turnComplete": False}})
         self._mode = mode
-        self.wire.ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [
-            {"text": f"[A note, not the user: the bar is in {MODE_NAMES.get(mode, mode)} mode now]"}]}], "turnComplete": False}}))
 
     def _again(self) -> Any:
         """The connection of the last use, told what was said since."""

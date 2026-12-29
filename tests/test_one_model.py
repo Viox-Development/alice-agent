@@ -2750,3 +2750,50 @@ def test_a_chat_summed_up_in_the_middle_of_a_job_keeps_the_request():
     assert _wish([summed, {"role": "assistant", "content": ""}], "%150 seçeneğini seç") == "%150 seçeneğini seç"
     assert _wish([summed, more], "%150 seçeneğini seç") == "%150 seçeneğini seç / acele et" == _wish([summed, more], "%150 seçeneğini seç / acele et")
     assert _wish([summed, asked], "eski istek") == "%150 seçeneğini seç"
+
+
+@pytest.mark.parametrize("note", ["rules", "mode"])
+def test_a_note_that_cannot_be_sent_is_a_live_error_and_is_told_again(note):
+    def drop(raw):
+        raise ConnectionError("gone")
+
+    s = BarSession(config(), agent(), open_mic=True)
+    s.wire = NS(send=drop, ws=NS(send=drop), owed=False)
+    s.rules.add("when a video ends", "open the next one")
+    s._mode = "guide"  # the bar is in Drive by now
+    told = s._told_rules
+    with pytest.raises(LiveError):  # anything else ended the microphone's thread
+        s._tell_rules() if note == "rules" else s._tell_mode()
+    assert s.lost and s._told_rules == told and s._mode == "guide"
+
+
+def test_a_wipe_stays_a_wipe_while_the_rest_of_the_words_come(monkeypatch):
+    marks = NS(drawn=True)
+    marks.wipe = lambda: setattr(marks, "drawn", False)
+    monkeypatch.setattr(one_model, "ALICE", marks)
+    s, _ = hey(lambda m, w: None)
+    s._pointer = lambda *a: None
+    for piece in ("sil", " lütfen", "."):
+        s._saw(heard(piece))
+        assert s._wiped, piece
+    s._saw(heard(" sonra not defterini aç"))  # more than a wipe: the step for it is taken
+    assert not s._wiped
+    s._wiped, s._now = True, ""
+    s._saw(heard("sil"))  # the next request, with nothing drawn: it means the document
+    assert not s._wiped
+
+
+def test_a_call_that_is_refused_is_no_step():
+    s, ws = hey(lambda m, w: None)
+    s._stopped_at, s._waiting = 1, 1
+    s._run_call(ws, {"id": "c1", "name": "reflex", "args": {"goal": "x"}, "_n": 1})
+    assert ws.of("toolResponse") and not s.acted and s._steps == 0
+
+
+@pytest.mark.parametrize("why", ["_cancelled", "_ran_ids"])
+def test_a_call_dropped_without_a_word_is_no_step(why):
+    s, ws = hey(lambda m, w: None)
+    setattr(s, why, frozenset({"c1"}))
+    s.over, s._waiting = True, 1
+    assert s._run_call(ws, {"id": "c1", "name": "reflex", "args": {"goal": "x"}}) is False
+    assert not ws.sent and not s.acted and s._steps == 0 and s.over
