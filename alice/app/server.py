@@ -2146,6 +2146,7 @@ class AppState:
 
             for s in list(subagents.registry(live.ctx).values()):
                 subagents.stop(s)
+            self._retire(live)
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
@@ -2154,6 +2155,20 @@ class AppState:
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
         return {"ok": True}
+
+    def _retire(self, chat: Chat) -> None:
+        """Close a deleted chat that is not running a turn: nothing of it (a command, a report it waits for) goes on."""
+        with self._chats_lock:
+            if chat.busy or (chat is self.chat and not self._at_work(chat)):
+                return  # an idle front chat stays: the window goes on in a new one with it
+            chat.abandoned = True
+            chat.held = None
+            self.background.pop(chat.sid, None)
+            if chat is self.live:
+                self.live = None
+            if chat is self.chat:
+                self.chat = Chat(self, chat.ctx.cwd, self.new_mode())
+        chat.close()
 
     def clear_session(self, sid: str = "") -> dict[str, Any]:
         """/clear: empty this chat in place. Its messages, the model's context, the summarized archive, rewind
