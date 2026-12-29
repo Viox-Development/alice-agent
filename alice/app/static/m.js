@@ -606,7 +606,7 @@ function drawChips() {
 async function modeSheet() {
   const v = await pickSheet(_("Permission mode"), ALICE_WEB ? _("When should ALICE ask before doing something?") : _("When should ALICE ask before doing something on the computer?"),
     Object.entries(MODES).map(([k, [l, h]]) => [k, l, h]), S.status.mode);
-  if (v) applyStatus(await api("/api/mode", { mode: v, sid: S.sid }));
+  if (v) await setMode(v);
 }
 async function thinkSheet() {
   // why it looks this way (#1227): not confirmed yet, could not be detected, or the server rejected it

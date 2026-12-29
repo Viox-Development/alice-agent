@@ -47,7 +47,11 @@ async function setThinking(level) {
   applyStatus(r);
   toast(_("Effort: {level}", { level: (thinkLabel() || [level])[0] }));
 }
-async function setMode(mode) { applyStatus(await api("/api/mode", { mode, sid: S.sid })); }
+async function setMode(mode) {
+  const r = await api("/api/mode", { mode, sid: S.sid });
+  if (!r || r.ok === false) return toast((r && r.error) || _("Could not save"));  // the old mode still holds
+  applyStatus(r);
+}
 async function pinModel(ref, role = "brain") {
   const r = await api("/api/model", { role, ref, sid: S.sid });
   if (!r || r.ok === false) return toast((r && r.error) || _("Could not save"));
