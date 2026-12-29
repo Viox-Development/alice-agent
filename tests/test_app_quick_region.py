@@ -271,3 +271,20 @@ def test_a_running_quick_bar_must_answer_200(monkeypatch):
     assert quick.open_running() is False and launched == []
     monkeypatch.setattr(urllib.request, "urlopen", lambda url, timeout: Answer(200))
     assert quick.open_running() is True and launched == ["http://127.0.0.1:5555/quick?t=TOK"]
+
+
+def test_the_region_shortcut_pressed_again_opens_no_second_picker(monkeypatch):
+    qb = quick.QuickBar.__new__(quick.QuickBar)
+    pickers = []
+
+    def picker():
+        pickers.append(1)
+        if len(pickers) == 1:
+            qb.ask_region()  # the key again while the first picker is still on the screen
+        return None
+
+    monkeypatch.setattr(quick, "select_region", picker)
+    qb.ask_region()
+    assert len(pickers) == 1
+    qb.ask_region()
+    assert len(pickers) == 2, "once it is closed, the key works again"

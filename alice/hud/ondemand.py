@@ -150,8 +150,12 @@ class OnDemandHud:
         def run() -> None:
             while True:
                 time.sleep(WATCH_EVERY)
-                if self.stop_if_idle() or self.sv is None:
-                    return
+                self.stop_if_idle()
+                # closing takes a moment, and a HUD started meanwhile found this watcher still running: stay for it
+                with self._lock:
+                    if self.sv is None:
+                        self._watcher = None
+                        return
 
         self._watcher = threading.Thread(target=run, daemon=True, name="alice-hud-ondemand")
         self._watcher.start()
