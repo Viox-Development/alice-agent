@@ -1085,7 +1085,7 @@ def follow(ctx: ToolContext, pg: Any, screen: Region, x: int, y: int, seconds: f
            named: tuple[int, ...] | None = None) -> str:
     """Keep the pointer on the thing at (x, y) while it moves, by its colour. The model sees one picture a second, far too
     few for this, so it only says which one. Ends early when it is gone, or when the user moves the mouse."""
-    from alice.modes.drive import UserTakeover
+    from alice.modes import drive
     from alice.tools.computer import mouse_position
 
     known = _has_gone_to(ctx, screen, x, y, named) if named is not None else None
@@ -1103,7 +1103,8 @@ def follow(ctx: ToolContext, pg: Any, screen: Region, x: int, y: int, seconds: f
     while (now := time.monotonic()) - start < seconds:
         at = mouse_position()
         if at is not None and max(abs(at[0] - put[0]), abs(at[1] - put[1])) > slack:
-            raise UserTakeover("user_takeover: the user moved the mouse while ALICE followed something with it")
+            drive.monitor._take("the mouse moved", moved=True)  # as any takeover: paused or stopped, as they set it
+            raise _TakenOver
         img, left, top = _patch(screen, x + dx, y + dy, REACH)
         blob = _blob(img, colour, x + dx - left, y + dy - top)
         if blob is None or blob[2] < size * 0.25:
