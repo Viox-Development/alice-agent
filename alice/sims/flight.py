@@ -443,6 +443,9 @@ class FlightCompanion:
         self._contacts(s)
         self._hud(s)
 
+    def _hud(self, s: FlightState) -> None:
+        self.combat_log(s.extra.get("hud") or [])
+
     # ------------------------------------------------------------------- threats
     SIX_REPEAT = 45.0       # enemy-behind warning at most this often (in a turn fight it never stopped at 20 s intervals)
     SIX_RANGE = 2000.0
@@ -677,9 +680,9 @@ class FlightCompanion:
                      "warn", "serious")
             self._point(s.t, c["clock"], f"{name} · {self._km_short(c['dist_m'])}", "warn", f"sam:{name}")
 
-    def _hud(self, s: FlightState) -> None:
+    def combat_log(self, events: list) -> None:
         """War Thunder combat log: kills you made, and hits on you."""
-        for kind, who in s.extra.get("hud") or []:
+        for kind, who in events:
             if kind == "kill":
                 self.say(spoken("Kill: {who}.", who=who), "info", "cheerful")
                 try:  # a HUD error must not break the announcement

@@ -19,6 +19,7 @@ The game does not publish its RWR, lock or incoming missile through this interfa
 from __future__ import annotations
 
 import json
+import logging
 import math
 import re
 import threading
@@ -32,6 +33,7 @@ from alice.i18n import spoken
 from alice.sims.flight import FlightState
 
 URL = "http://127.0.0.1:8111"
+log = logging.getLogger(__name__)
 
 
 def _f(d: dict[str, Any], *keys: str) -> float | None:
@@ -229,8 +231,9 @@ class WarThunderPoller:
     def __init__(self, on_state: Callable[[FlightState], None], on_end: Callable[[], None] = lambda: None,
                  on_metrics: Callable[[list], None] = lambda rows: None, hz: float = 5,
                  client: httpx.Client | None = None, running: Callable[[], bool] = lambda: True,
-                 nick: str | None = None):
+                 nick: str | None = None, on_hud: Callable[[list], None] = lambda events: None):
         self.on_state = on_state
+        self.on_hud = on_hud
         self.on_end = on_end
         self.on_metrics = on_metrics
         self.interval = 1 / hz
@@ -315,10 +318,14 @@ class WarThunderPoller:
             self._hud_new += hud_events(fresh, self.nick)
 
     def _death(self) -> None:
-        """The player died or left: if the name is unknown, learn it from the combat log of the last few seconds."""
+        """The player died or left: what the combat log says about it is told now, not with the next match's first
+        state. If the name is unknown, it is learned from the log of the last few seconds."""
+        self._read_hud()
+        if self._hud_new:
+            events, self._hud_new = self._hud_new, []
+            self.on_hud(events)
         if self._fixed_nick:
             return
-        self._read_hud()
         now = time.monotonic()
         nick = learn_nick([m for at, m in self._hud_recent if now - at <= 8], self._aircraft)
         if nick and nick != self.nick:
@@ -327,11 +334,19 @@ class WarThunderPoller:
 
     def _loop(self) -> None:
         while not self._stop.is_set():
-            if self.running():
-                self.poll_once()
-                self._stop.wait(self.interval)
-            else:
-                if self.active:
-                    self.active = False
-                    self.on_end()
-                self._stop.wait(5)
+            try:
+                if self.running():
+                    self.poll_once()
+                    wait = self.interval
+                else:
+                    wait = 5
+                    # A game started again numbers its combat log from the beginning.
+                    self._hud_last, self._hud_new = None, []
+                    self._hud_recent.clear()
+                    if self.active:
+                        self.active = False
+                        self.on_end()
+            except Exception:  # noqa: BLE001 - a busy database or an odd answer must not end War Thunder support
+                log.warning("War Thunder poll failed", exc_info=True)
+                wait = 5
+            self._stop.wait(wait)
