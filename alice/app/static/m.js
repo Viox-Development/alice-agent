@@ -903,7 +903,7 @@ function echoShow(e) {
 }
 function echoSend(mid, sid, text, images, files) {
   if (!S.chatBuilt || !mid || text.startsWith("/")) return;
-  const e = { mid, sid, say: text || files.map((f) => f.name || _("File")).join(", "), images, files: files.length, sent: 0 };
+  const e = { mid, sid, say: text || files.map((f) => f.name || _("File")).join(", "), images, files: files.length, sent: 0, at: Date.now() };
   e.seen = echoRows(e).length;
   echoShow(e);
   if (e.row) e.row.classList.add("at-in");
@@ -918,11 +918,14 @@ function echoRefused(mid) {
   const e = echoForget(mid);
   if (e && e.row) e.row.remove();
 }
-// The server has it. Its event comes within a moment; when it doesn't, the stream is dead, whatever it says it is.
+// The server has it. Its event comes within a moment; when nothing came since it went out, the stream is dead, whatever
+// it says it is. The stream is often quicker than the answer: an echo that is gone was brought by it already.
 function echoTaken(mid, sid) {
-  const e = S.echoes.find((x) => x.mid === mid), at = Date.now(), on = es;
-  if (e) { e.sent = at; if (!e.sid) e.sid = sid || S.sid; }
-  setTimeout(() => { if (es === on && STREAM.heard < at && !document.hidden) reopenStream(true); }, 5000);
+  const e = S.echoes.find((x) => x.mid === mid), on = es;
+  if (!e) return;
+  e.sent = Date.now();
+  if (!e.sid) e.sid = sid || S.sid;
+  setTimeout(() => { if (es === on && STREAM.heard < e.at && !document.hidden) reopenStream(true); }, 5000);
 }
 const echoDone = [];
 function echoIsHere(ev) {
