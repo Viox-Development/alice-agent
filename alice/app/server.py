@@ -2086,10 +2086,21 @@ class AppState:
                                sess.load_archive(loaded[0]), work.feed_for(loaded[0]))
 
     # ------------------------------------------------------------------ chat switching
+    @staticmethod
+    def _at_work(chat: Chat) -> bool:
+        """Its turn, its helpers, or a background command whose end it still has to hear about."""
+        return chat.busy or chat.working or shell.pending(chat.ctx)
+
     def _make_room(self) -> str | None:
-        """Move foreground chat to background if running. Returns error string if no room."""
-        if not self.chat.busy and not self.chat.working:
-            return None
+        """Move foreground chat to background if it is at work or a request holds it. None: the front chat is free to
+        be reused. Returns error string if no room."""
+        if not self._at_work(self.chat):
+            if not self.chat.holds:
+                return None
+            # A request is in the middle of working with it: it must not turn into another chat under its hands.
+            self.background[self.chat.sid] = self.chat
+            self.chat.passing = True  # the last of those requests closes it
+            return ""
         if len(self.running()) >= self.MAX_BACKGROUND:
             return _("the limit of {n} background chats is reached; you can't switch to a new one until one finishes",
                      n=self.MAX_BACKGROUND)
@@ -2211,7 +2222,7 @@ class AppState:
                 return True
             if sid in self.background:  # return to chat running in background: from live instance, not disk
                 target = self.background.pop(sid)
-                busy = self.chat.busy or self.chat.working
+                busy = self._at_work(self.chat) or bool(self.chat.holds)
                 if busy and self._make_room():
                     self.background[sid] = target
                     return False
