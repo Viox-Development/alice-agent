@@ -481,3 +481,29 @@ def test_a_tool_server_s_token_stays_on_the_computer():
 
     assert not lg.env_name_ok(secret_env("notes") + "API_TOKEN")
     assert lg.marked({"env": [], "env_off": []}, ["MCP_NOTES_API_TOKEN", "GEMINI_API_KEY"], True) == ["GEMINI_API_KEY"]
+
+
+def test_a_pc_leaves_a_login_alone_while_its_vault_item_cannot_be_read(tmp_path):
+    w = World(tmp_path)
+    lg.set_where(w.pc1.home, CLAUDE, "devices")
+    put(w.pc1, CLAUDE, auth())
+    w.run(w.pc1)
+    good = w.devices.data[lg.PROV + CLAUDE]
+    w.devices.data[lg.PROV + CLAUDE] = b"Xcut off"
+    w.run(w.pc1)
+    assert lg.PROV + CLAUDE not in w.cloud.data and w.files(w.pc1) == {CLAUDE: auth()}
+    w.devices.data[lg.PROV + CLAUDE] = good
+
+
+def test_the_server_keeps_a_key_whose_vault_item_it_cannot_read(tmp_path):
+    w = World(tmp_path)
+    w.env["pc1"] = {"GEMINI_API_KEY": "g-123"}
+    lg.set_env(w.pc1.home, "GEMINI_API_KEY", True)
+    w.srv_home.mkdir(parents=True, exist_ok=True)
+    w.run(w.pc1, w.server)
+    w.cloud.data[lg.ENV + "GEMINI_API_KEY"] = b"Xcut off"
+    w.run(w.server)
+    assert "GEMINI_API_KEY=g-123" in (w.srv_home / ".env").read_text(encoding="utf-8")
+    items.remove(w.cloud, lg.ENV + "GEMINI_API_KEY")  # really gone: still taken out
+    w.run(w.server)
+    assert "GEMINI_API_KEY" not in (w.srv_home / ".env").read_text(encoding="utf-8")
