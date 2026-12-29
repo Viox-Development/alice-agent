@@ -59,7 +59,9 @@ def _alive(pid: Any) -> bool:
     try:
         import psutil
 
-        return bool(pid) and psutil.pid_exists(int(pid))
+        from alice.core import service
+
+        return bool(pid) and psutil.pid_exists(int(pid)) and service.is_core(pid)
     except Exception:  # noqa: BLE001 - assume alive if unsure: prevent the window from closing needlessly
         return True
 
