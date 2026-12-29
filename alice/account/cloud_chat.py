@@ -1013,7 +1013,12 @@ class Chats:
                 images = [str(i) for i in json.loads(pictures or "[]")]
             except ValueError:
                 images = []
-            outcome = self._turn(mid, sid, text, images, _files(given))
+            try:
+                outcome = self._turn(mid, sid, text, images, _files(given))
+            except Exception:  # noqa: BLE001 - there is one worker: what breaks a turn must not end it
+                _log()
+                outcome = "error"
+                self.publish(sid, "error", code="internal", text="Something went wrong in this turn on the server.")
             _drop(_files(given))
             with self.lock:
                 if self.closing:
@@ -1146,7 +1151,12 @@ class Chats:
             self.publish(sid, "error", code="internal", text="This chat couldn't be opened on the server.")
             return "error"
         with self.lock:
-            self.active = (sid, mid, chat)
+            gone = not self._known(sid)
+            if not gone:
+                self.active = (sid, mid, chat)
+        if gone:  # deleted while it was being opened
+            self.delete(sid)
+            return "stopped"
         agent = chat.agent
         agent.stop_check = lambda: mid in self.stopped
         if mid in self.stopped:
@@ -1162,11 +1172,11 @@ class Chats:
         note = chat.router.begin_turn()
         if note:
             chat.ui.info(note, "warn")
-        chat.check_folder()
-        chat.bring_notes()
         agent.halt_reason = ""
         raised = False
         try:
+            chat.check_folder()
+            chat.bring_notes()
             if files:
                 from alice.app import attachments
 

@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice.i18n import _
 from alice.permissions import Permissions
 from alice.tools.base import ToolContext
 
@@ -415,7 +416,7 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
                 cctx.cwd = Path(sub.workdir)
             if sub.outside:
                 guard.mark(cctx, sub.outside)
-            sub.child, _ = build_child(parent, sub.kind, _make_ui(sub, parent, ctx), cctx)
+            sub.child, _unused = build_child(parent, sub.kind, _make_ui(sub, parent, ctx), cctx)
             if sub.options:  # the same model, mode and thinking level it started with
                 configure(parent, sub.child, sub.id, sub.prompt, Options(**sub.options))
         except Exception:
@@ -465,15 +466,23 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
             lock.release(owner)
         if not sub.background:
             return
+        report = ""
         try:
             if sub.status == "stopped" and sub.by_user and callable(deliver):
-                deliver(f"[Subagent {sub.id} · {sub.label} was stopped by the user]\nIt won't finish. Don't start it again unless they ask; "
+                report = (f"[Subagent {sub.id} · {sub.label} was stopped by the user]\nIt won't finish. Don't start it again unless they ask; "
                         "go on without it, or say what is left.")
             elif sub.status != "stopped" and callable(deliver):
-                deliver((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
+                report = ((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
                         f"{guard.result(sub.outside, sub.result[:6000])}"
                         + (f"\n[cut: the report has {len(sub.result)} characters. Ask it for the rest]" if len(sub.result) > 6000 else "")
                         + f"\n\n(To continue it: task id={sub.id} prompt=...)"))
+            if report:
+                try:
+                    failed = deliver(report)  # why not, when it couldn't be (app.deliver); empty: delivered
+                except Exception as e:  # noqa: BLE001 - said below, like a refusal
+                    failed = str(e)
+                if failed:
+                    _undelivered(ctx, sid, sub, report, failed)
         finally:
             sub.telling = False
             if callable(idle):
@@ -481,6 +490,13 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
 
     sub.thread = threading.Thread(target=run, daemon=True, name=f"alice-sub-{sub.id}")
     sub.thread.start()
+
+
+def _undelivered(ctx: ToolContext, sid: str, sub: Sub, report: str, why: str) -> None:
+    """A report that didn't get into its chat is said on screen, and goes with that chat's next message."""
+    ctx.emit(_("The report of subagent {label} could not be delivered: {why}", label=sub.label, why=why), "warn")
+    if str(ctx.state.get("session_id") or "") == sid:  # not into another chat this one has moved on to
+        ctx.state.setdefault("bg_notes", []).append(report)
 
 
 def wait(sub: Sub, cancelled: Callable[[], bool]) -> None:

@@ -3183,6 +3183,7 @@
  "The recovery key can't be used now. Try again tomorrow.": "Kurtarma kodu şu an kullanılamıyor. Yarın yeniden dene.",
  "The recovery key is wrong.": "Kurtarma kodu yanlış.",
  "The reply is ready.": "Cevap hazır.",
+"The report of subagent {label} could not be delivered: {why}": "{label} alt ajanının raporu iletilemedi: {why}",
  "The report wasn't sent, and it couldn't be saved here either: {error}": "Bildirim gönderilmedi, buraya da kaydedilemedi: {error}",
  "The report wasn't sent.": "Bildirim gönderilmedi.",
  "The report wasn't sent: {error}": "Bildirim gönderilmedi: {error}",

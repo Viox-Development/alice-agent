@@ -635,9 +635,12 @@ class LoginSync:
                                                   "by": self.side})
                 sent[name] = sha
                 report.env_sent.append(name)
-        cloud = items.read_json(io, [ENV + n for n in sorted(gone)], limit=16 * 1024) if gone else {}
+        listing = io.list() if gone else {}
+        cloud = items.read_json(io, [ENV + n for n in sorted(gone)], listing, limit=16 * 1024) if gone else {}
         for name in sorted(gone):
             there = cloud.get(ENV + name)
+            if there is None and ENV + name in listing:
+                continue  # in the vault but unreadable this pass: it may be another computer's, so ask again later
             if isinstance(there, dict) and there.get("by") not in (None, self.side) and not there.get("deleted"):
                 del sent[name]  # another computer of theirs put it there and still has it
                 continue
