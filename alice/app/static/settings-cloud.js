@@ -671,7 +671,7 @@ function sxCloudDevices(page, d, r, g, old) {
   if (r.account_fingerprint) devs.appendChild(sxLine(_("Account fingerprint"), r.account_fingerprint + " · " + _("the same on every device of this account")));
   if (g.ok) {
     const sub = !g.enabled ? _("Off. When on, your phone reaches this PC from anywhere, end-to-end encrypted. Every request is logged here.")
-      : g.connected ? _("On, connected to the account server") : _("On, not connected yet");
+      : g.connected ? _("On, connected to the account server") : g.running === false ? _("On, but nothing answers: turn on the phone link under Settings > Phone too") : _("On, not connected yet");
     devs.appendChild(sxLine(_("Use this PC from my other devices"), sub, sxSwitch(g.enabled, async (v) => { await acctAct("gateway_set", { on: v }); sxRedraw(); })));
     if ((g.recent || []).length) devs.appendChild(sxDisclose(_("Recent requests"), (b) => b.appendChild(sxCode(g.recent.join("\n")))));
   }

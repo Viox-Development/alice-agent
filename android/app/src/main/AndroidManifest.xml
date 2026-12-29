@@ -6,6 +6,8 @@
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Voice typing: the phone's speech recognition -->
     <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <!-- a call's audio mode (NativeMic): without it the echo canceller never runs, and Android says nothing about it -->
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
     <!-- Approval and alert notifications while the app is closed -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />

@@ -170,14 +170,25 @@ public class EventService extends Service {
     }
 
     /* ---------------------------------------------------------------- event stream */
+    /** What the stream listens to now: the cloud, or one of the ways to the computer. */
+    private String place() {
+        return Prefs.cloud(this) ? "cloud" : Prefs.viaAccount(this) + " " + Prefs.base(this);
+    }
+
     private void sseLoop() {
         long wait = 2000;
         while (running) {
+            if (!Prefs.configured(this)) {  // signed out: there is nothing to listen to
+                running = false;
+                stopSelf();
+                return;
+            }
             HttpURLConnection h = null;
             Tunnel.Response t = null;
             AccountClient.Stream cloud = null;
             try {
                 Prefs.pick(this);  // the right address if the network changed (home Wi-Fi / mobile data)
+                String at = place();
                 InputStream in;
                 if (Prefs.cloud(this)) {
                     cloud = AccountHome.client(this).open("GET", CloudWeb.EVENTS_PATH, null, 60_000);
@@ -205,6 +216,8 @@ public class EventService extends Service {
                     String line;
                     while (running && (line = r.readLine()) != null) {
                         if (line.startsWith("data:")) handle(line.substring(5).trim());
+                        // The app went from the computer to the cloud or back: a line comes at least every 15 s
+                        if (!at.equals(place())) break;
                     }
                 }
             } catch (Lan.NotProved e) {

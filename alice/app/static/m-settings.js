@@ -42,12 +42,15 @@ function thinkLabel() {
 }
 // The mode, the effort and the model are the open chat's, as the phone's own sheets set them (sid).
 async function setThinking(level) {
-  applyStatus(await api("/api/thinking", { level, sid: S.sid }));
+  const r = await api("/api/thinking", { level, sid: S.sid });
+  if (!r || r.ok === false) return toast((r && r.error) || _("Could not save"));
+  applyStatus(r);
   toast(_("Effort: {level}", { level: (thinkLabel() || [level])[0] }));
 }
 async function setMode(mode) { applyStatus(await api("/api/mode", { mode, sid: S.sid })); }
 async function pinModel(ref, role = "brain") {
-  await api("/api/model", { role, ref, sid: S.sid });
+  const r = await api("/api/model", { role, ref, sid: S.sid });
+  if (!r || r.ok === false) return toast((r && r.error) || _("Could not save"));
   applyStatus(await api(stateUrl()));
   toast(ref === "reset" ? _("Automatic model choice") : _("Model pinned: {model}", { model: shortModel(ref) }));
 }

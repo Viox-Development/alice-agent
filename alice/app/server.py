@@ -4149,7 +4149,8 @@ class AppState:
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
-        if chat is not None and not background:
+        aside = text.split(" ", 1)[0].lower() == "/btw"  # a side question is no turn: the waiting work still goes on by itself
+        if chat is not None and not background and not aside:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
             # and mode, the ones both devices show for it: before (#1058), a message from the phone copied the
             # computer's front chat's model and mode into the phone's chat, so a chat in full access dropped to

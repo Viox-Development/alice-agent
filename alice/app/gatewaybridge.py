@@ -36,13 +36,14 @@ from alice.app.relay import is_stream
 from alice.config import alice_home
 
 METHODS = ("GET", "HEAD", "POST", "PUT", "PATCH", "DELETE")
-CHUNK = 1024 * 1024  # answer bytes per envelope, well under envelope.MAX_BODY once in base64
+CHUNK = 400 * 1024  # answer bytes per envelope: twice in base64 they stay under the phone's limit (AccountCrypto.unb64, 1 MB)
 MAX_ANSWER = 64 * 1024 * 1024  # a plain answer longer than this is cut off
 STREAM_FLUSH = 0.3  # seconds an event stream gathers data before it goes out
 MAX_RUNNING = 16
 POLL_WAIT = 20.0
 IDLE = 15.0  # seconds between checks while off or signed out
-REQUEST_HEADERS = ("accept", "accept-language", "content-type", "if-none-match", "last-event-id", "range")
+REQUEST_HEADERS = ("accept", "accept-language", "content-type", "if-none-match", "last-event-id", "range",
+                   "x-alice-client")  # the phone's page says that it is one
 DROP_ANSWER_HEADERS = ("connection", "content-length", "set-cookie", "transfer-encoding", "keep-alive")
 
 Forward = Callable[[str, str, dict[str, str], bytes, bool], tuple[int, dict[str, str], Iterator[bytes]]]

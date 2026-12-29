@@ -203,7 +203,7 @@ async function dmLoadTasks() {
   const [d, w] = await Promise.all([api("/api/tasks"), api("/api/work")]);
   if (d && d.tasks) DM.tasks = d;
   if (w && Array.isArray(w.tasks)) DM.work = w;
-  if (S.tab === "bell" && !STACK.bell.length) renderBell();
+  if (S.tab === "bell" && !STACK.bell.length && !typingIn($("#v-bell"))) renderBell();
 }
 let dmWorkTimer = 0;
 handlers.work = () => { clearTimeout(dmWorkTimer); dmWorkTimer = setTimeout(() => { dmLoadTasks(); if (S.tab === "proj" && !STACK.proj.length) dmLoadCreated(); }, 400); };
@@ -225,7 +225,7 @@ renderBell = function () {
   if (!["all", "suggested", "scheduled", "pending"].includes(DM.tasksTab)) DM.tasksTab = "all";
   v.replaceChildren();
   dmHead(v, _("Focus"));
-  const waiting = S.pending.size + S.taskAsks.length;
+  const waiting = S.pending.size + S.taskAsks.length + S.projects.filter((p) => p.questions).length;  // as on the badge
   const sugg = (DM.work.suggested || []).length;
   v.appendChild(dmSeg([["all", _("All")], ["suggested", _("Suggested"), sugg], ["scheduled", _("Scheduled")], ["pending", _("Waiting"), waiting]],
     DM.tasksTab, (k) => { DM.tasksTab = k; renderBell(); }));
@@ -1144,8 +1144,13 @@ function dmTryCard(icon, k, small, title, body) {
 }
 // What "Show me" does on the phone, for every "go" in work.TOOLS_OF_DAY (#1178). Each one has to change something on
 // screen: "channels" used to show the chat tab the card already sits on, so the button looked dead.
+// Sends these words and leaves what is typed or attached in the box as it is.
+async function dmSay(text) {
+  const r = await api("/api/send", { text, sid: S.sid });
+  if (!r || !r.ok) toast((r && r.error) || _("Could not send"));
+}
 function dmToolGo(card) {
-  if (card.send) { $("#q").value = card.send; send(); return; }
+  if (card.send) return dmSay(card.send);
   if (card.go === "create") show("proj");
   else if (card.go === "channels") dmChannelSheet();
   else if (card.go === "phone") toast(ALICE_WEB ? _("You're already on your phone: the same chats, tasks and files are in every browser you sign in to")
@@ -1283,7 +1288,7 @@ cardNode = function (card) {
     const row = el("div", "lu-taps");
     row.setAttribute("role", "group");
     row.setAttribute("aria-label", _("Answer with one tap: {items}", { items: ev.items.join(", ") }));
-    for (const t of ev.items) row.appendChild(btn("", t, () => { dropPills(); $("#q").value = t; send(); }));
+    for (const t of ev.items) row.appendChild(btn("", t, () => { dropPills(); dmSay(t); }));
     addNode(row);
   };
   const _au = handlers.user;

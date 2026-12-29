@@ -188,10 +188,21 @@ function openSheet(build) {
   const sh = $("#sheet"), card = $(".sheet-card", sh);
   atStay(sh);  // opened again while the last one was still on its way out
   card.replaceChildren();
+  card.classList.remove("is-kept");
   build(card);
   sh.hidden = false;
   return new Promise((resolve) => { sheetClose = resolve; });
 }
+/* What is typed into a page that is drawn again by itself (a team, an agent, what waits) is still there afterwards. */
+const TYPED = {};
+function keepTyped(inp, key) {
+  if (TYPED[key]) inp.value = TYPED[key];
+  inp.addEventListener("input", () => { TYPED[key] = inp.value; });
+  return inp;
+}
+const typingIn = (box) => { const a = document.activeElement; return !!a && /^(INPUT|TEXTAREA)$/.test(a.tagName) && box.contains(a); };
+// A sheet with a form of its own (is-kept, web-files.js) is closed by its buttons: a tap beside it or Back would lose the text.
+const sheetKept = () => $("#sheet .sheet-card").classList.contains("is-kept");
 function closeSheet(v) {
   const sh = $("#sheet");
   // the answer goes back at once; only the picture lingers for its way out (unless another sheet opened meanwhile)
@@ -202,7 +213,7 @@ function closeSheet(v) {
   if (f) f(v);
 }
 let onSheetClosed = null;
-$("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet") closeSheet(null); });
+$("#sheet").addEventListener("click", (e) => { if (e.target.id === "sheet" && !sheetKept()) closeSheet(null); });
 function confirmSheet(title, text, okLabel, danger) {
   return openSheet((c) => {
     c.append(el("h3", "", title));
@@ -274,7 +285,11 @@ function pop(tab) {
 }
 function popAll(tab) { while (STACK[tab].length) pop(tab); }
 window.addEventListener("popstate", () => {
-  if (isShown($("#sheet"))) { closeSheet(null); history.pushState({}, ""); return; }
+  if (isShown($("#sheet"))) {
+    if (!sheetKept()) closeSheet(null);
+    history.pushState({}, "");
+    return;
+  }
   if (isShown($("#viewer"))) { closeViewer(); return; }
   if (overPage) { overPage(); return; }
   if (STACK[S.tab].length) pop(S.tab);
@@ -295,7 +310,7 @@ window.aliceBack = () => {
     if (isShown($("#sheet"))) closeSheet(null); else toast(_("Press Hang up to end the call"));
     return true;
   }
-  if (isShown($("#sheet"))) { closeSheet(null); return true; }
+  if (isShown($("#sheet"))) { if (!sheetKept()) closeSheet(null); return true; }
   if (isShown($("#viewer"))) { closeViewer(); return true; }
   if (STACK[S.tab].length) { pop(S.tab); return true; }
   if (S.tab !== "chat") { show("chat"); return true; }
@@ -387,6 +402,13 @@ const handlers = {
   ask_choice_done: (ev) => dropPending(ev.id),
   // The server says how a note reads (#1120): the phone keeps the ones that failed or stopped, whatever the language.
   info: (ev) => { if (S.chatBuilt && (ev.level === "err" || ev.level === "warn")) addNode(el("div", "note " + ev.level, ev.text)); },
+  btw: (ev) => {  // a side question: its answer comes beside the work
+    if (!S.chatBuilt) return;
+    if (!ev.pending) for (const n of $$("#msgs .note.btw")) if (n.dataset.q === ev.q) n.remove();
+    const n = el("div", "note btw", ev.pending ? ev.q + " …" : ev.q + "\n" + (ev.a || ""));
+    n.dataset.q = ev.q;
+    addNode(n);
+  },
   project_note: () => loadProjects(),
   team: () => loadProjects(),
   workflow: (ev) => onWorkflow(ev),
@@ -405,7 +427,7 @@ const handlers = {
   call_text: (ev) => callText(ev),
 };
 const CHAT_EVENTS = new Set(["user", "busy", "stream_start", "delta", "stream_reset", "stream_end", "tool_start", "tool_end",
-  "reply", "reaction"]);
+  "reply", "reaction", "thinking", "info", "btw"]);
 let es = null;
 /* The event stream only carries what happens while it is open: a reply that finished while the phone was offline never
    reaches the open chat as events. So when the stream opens again after it was cut, the open chat is read again from its
@@ -694,7 +716,8 @@ async function modelSheet(full) {
   const v = await pickSheet("Model", "", opts, all && all.pinned ? all.pinned : "reset");
   if (!v) return;
   if (v === "more") return modelSheet(true);
-  await api("/api/model", { role: "brain", ref: v, sid: S.sid });
+  const r = await api("/api/model", { role: "brain", ref: v, sid: S.sid });
+  if (!r || r.ok === false) return toast((r && r.error) || _("Could not save"));
   applyStatus(await api(stateUrl()));
   toast(v === "reset" ? _("Automatic choice") : _("Model: {name}", { name: shortModel(v) }));
 }
@@ -1665,7 +1688,7 @@ function askBox(pid, q) {
   const p = el("div");
   p.append(el("b", "", _("{name} asks: ", { name: q.member || "Alice" })), document.createTextNode(q.text));
   const row = el("div", "ans");
-  const inp = el("input");
+  const inp = keepTyped(el("input"), "project:" + pid + ":" + q.id);
   inp.placeholder = _("Your answer…");
   const go = el("button", "", _("Send"));
   const sendIt = async () => {
@@ -1757,7 +1780,7 @@ function openProject(p) {
     };
     entry.refresh = draw;
     draw();
-    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden) draw(); }, 6000);
+    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden && !typingIn(body)) draw(); }, 6000);
     entry.onClose = () => clearInterval(t);
   }, _("Projects"));
 }
@@ -1780,7 +1803,7 @@ function openMember(p, m) {
         const t = inp.value.trim();
         if (!t) return;
         inp.value = "";
-        await projAct(p.id, "send", m.name, t);
+        if (!(await projAct(p.id, "send", m.name, t)) && !inp.value) inp.value = t;
       }, "up");
       go.setAttribute("aria-label", _("Send"));
       inp.setAttribute("aria-label", inp.placeholder);
@@ -1791,16 +1814,18 @@ function openMember(p, m) {
     const draw = async () => {
       const d = await api(`/api/project?id=${encodeURIComponent(p.id)}&member=${encodeURIComponent(m.name)}`);
       if (!d || !d.id) return;
+      // At the end it follows what comes; further up something is being read, and it stays there.
+      const at = body.childElementCount && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
       body.replaceChildren();
       const mem = d.member || (d.members || []).find((x) => x.name === m.name) || m;
       if (mem.task) body.appendChild(el("p", "goal", mem.task));
       if (mem.status === "review") {
         const rv = el("div", "review");
         rv.appendChild(el("p", "", _("The work is done and awaiting review. Alice is reviewing too; you can make the call if you like.")));
-        const fb = el("textarea");
+        const fb = keepTyped(el("textarea"), "review:" + p.id + ":" + m.name);
         fb.placeholder = _("If you want changes, what's missing?");
         const row = el("div", "btns");
-        row.append(btn("btn", _("Request changes"), async () => { const t = fb.value.trim(); if (!t) { fb.focus(); return toast(_("Write what's missing first")); } projAct(p.id, "revise", m.name, t); }),
+        row.append(btn("btn", _("Request changes"), async () => { const t = fb.value.trim(); if (!t) { fb.focus(); return toast(_("Write what's missing first")); } if (await projAct(p.id, "revise", m.name, t)) delete TYPED["review:" + p.id + ":" + m.name]; }),
           btn("btn acc", _("Approve"), () => projAct(p.id, "approve", m.name)));
         rv.append(fb, row);
         body.appendChild(rv);
@@ -1818,11 +1843,11 @@ function openMember(p, m) {
         }
         body.appendChild(f);
       }
-      body.scrollTop = body.scrollHeight;
+      body.scrollTop = at < 0 ? body.scrollHeight : at;
     };
     entry.refresh = draw;
     draw();
-    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden) draw(); }, 5000);
+    const t = setInterval(() => { if (STACK.proj[STACK.proj.length - 1] === entry && !document.hidden && !typingIn(body)) draw(); }, 5000);
     entry.onClose = () => clearInterval(t);
   }, p.title && p.title.length < 18 ? p.title : _("Project"));
 }
@@ -1894,8 +1919,8 @@ function renderPc() {
     btn("", _("Lock"), () => remote("lock")),
     btn("", _("Sleep"), async () => { if (await confirmSheet(_("Put it to sleep?"), _("The computer sleeps, and so does ALICE."), _("Sleep"))) remote("sleep"); }),
     btn("", "HUD", () => remote("hud")),
-    btn("d", _("Close"), async () => {
-      if (await confirmSheet(_("Shut down the computer?"), _("It shuts down after 60 seconds; you can cancel in that time."), _("Close"), true) && await remote("shutdown")) banner.hidden = false;
+    btn("d", _("Shut down"), async () => {
+      if (await confirmSheet(_("Shut down the computer?"), _("It shuts down after 60 seconds; you can cancel in that time."), _("Shut down"), true) && await remote("shutdown")) banner.hidden = false;
     }),
   );
   body.append(hero, tele, np, wins, cmd, cacts, banner, power);
@@ -2173,7 +2198,7 @@ function drawTaskAsks(body) {
     const acts = el("div", "acts");
     acts.append(btn("go", _("Approve"), () => answer("approve")), btn("no", _("Deny"), () => answer("reject")));
     const ans = el("div", "ans");
-    const inp = el("input");
+    const inp = keepTyped(el("input"), "task:" + a.id);
     inp.placeholder = _("Write an answer or a change");
     const go = btn("", _("Send"), () => { const t = inp.value.trim(); if (t) answer("reply", t); });
     ans.append(inp, go);
@@ -2209,6 +2234,28 @@ function who(text, ts) {
   if (ts) w.appendChild(el("span", "t", rel(ts)));
   return w;
 }
+// The answers to a question of hers: one tap, or several picks and Send when it takes several.
+function choiceOpts(p, done) {
+  const opts = el("div", "opts" + (p.multi ? " many" : ""));  // of several, filled means picked
+  const picked = p.picked || (p.picked = new Set());
+  const say = async (answer) => {
+    if (done) done(true);
+    const r = await api("/api/choice", { id: p.id, answer });
+    if (!r || r.ok === false) { if (done) done(false); return toast((r && r.error) || _("Could not send")); }  // still to be answered
+    dropPending(p.id);
+  };
+  for (const o of p.options || []) {
+    const b = btn(picked.has(o) ? "on" : "", String(o).split(" — ")[0], () => {
+      if (!p.multi) return say(o);
+      picked.has(o) ? picked.delete(o) : picked.add(o);
+      b.classList.toggle("on", picked.has(o));
+      b.setAttribute("aria-pressed", String(picked.has(o)));
+    });
+    if (p.multi) b.setAttribute("aria-pressed", String(picked.has(o)));
+    opts.appendChild(b);
+  }
+  return { opts, send: (more) => { const t = [...picked, more || ""].filter(Boolean).join(", "); if (t) say(t); } };
+}
 async function drawPending(body) {
   drawTaskAsks(body);
   const items = [...S.pending.values()].sort((a, b) => b.at - a.at);
@@ -2216,15 +2263,11 @@ async function drawPending(body) {
     const box = el("div", "ask2");
     if (p.kind === "choice") {
       box.append(who(_("ALICE asks"), p.at), el("p", "", p.question));
-      const opts = el("div", "opts");
-      for (const o of p.options || []) {
-        const label = String(o).split(" — ")[0];
-        opts.appendChild(btn("", label, async () => { box.classList.add("done"); await api("/api/choice", { id: p.id, answer: o }); dropPending(p.id); }));
-      }
+      const { opts, send } = choiceOpts(p, (on) => box.classList.toggle("done", on));
       const ans = el("div", "ans");
-      const inp = el("input");
+      const inp = keepTyped(el("input"), "choice:" + p.id);
       inp.placeholder = _("Write another answer");
-      const go = btn("", _("Send"), async () => { const t = inp.value.trim(); if (!t) return; await api("/api/choice", { id: p.id, answer: t }); dropPending(p.id); });
+      const go = btn("", _("Send"), () => send(inp.value.trim()));
       ans.append(inp, go);
       box.append(opts, ans);
     } else {
@@ -2234,9 +2277,9 @@ async function drawPending(body) {
       txt.textContent = send ? _("I'll send this:") : (PERM_TEXT[p.name] || _("I want to do this:"));
       box.append(txt, el("code", "", p.summary || p.name));
       const acts = el("div", "acts");
-      const answer = async (a) => { box.classList.add("done"); const r = await api("/api/permission", { id: p.id, answer: a }); if (!r || r.ok === false) toast((r && r.error) || _("failed")); dropPending(p.id); };
+      const answer = async (a) => { box.classList.add("done"); const r = await api("/api/permission", { id: p.id, answer: a }); if (!r || r.ok === false) { box.classList.remove("done"); return toast((r && r.error) || _("failed")); } dropPending(p.id); };
       acts.append(btn("go", send ? _("Send") : _("Allow"), () => answer("y")), btn("no", _("Deny"), () => answer("n")));
-      if (!send && p.risk !== "danger") acts.appendChild(btn("more", _("Always in this session ›"), () => answer("a")));
+      if (!send && p.risk !== "danger" && !p.pill) acts.appendChild(btn("more", _("Always in this session ›"), () => answer("a")));
       box.appendChild(acts);
     }
     body.appendChild(box);
@@ -2248,7 +2291,7 @@ async function drawPending(body) {
       const box = el("div", "ask2");
       box.append(who(_("Project · {title}", { title: p.title || "" }), p.updated), el("p", "", (q.member ? _("{name} asks: ", { name: q.member }) : "") + q.text));
       const ans = el("div", "ans");
-      const inp = el("input");
+      const inp = keepTyped(el("input"), "project:" + p.id + ":" + q.id);
       inp.placeholder = _("Your answer…");
       const go = btn("", _("Send"), async () => {
         const t = inp.value.trim();
@@ -2333,7 +2376,7 @@ function drawCall() {
   orb.append(el("i", "r1"), el("i", "r2"), img);
   orb.addEventListener("click", () => { if (c.state === "active") { haptic(14); bargeIn(); } });
   const perm = [...S.pending.values()].find((p) => p.sid && p.sid === c.sid);
-  const mode = el("div", "c-mode", c.state === "ringing" ? "" : perm ? _("Waiting for your approval") : { listening: c.muted ? _("Microphone off") : _("Listening"), thinking: _("Thinking…"),
+  const mode = el("div", "c-mode", c.state === "ringing" ? "" : perm ? (perm.kind === "choice" ? _("ALICE asks") : _("Waiting for your approval")) : { listening: c.muted ? _("Microphone off") : _("Listening"), thinking: _("Thinking…"),
     speaking: _("Speaking · tap to interrupt"), idle: "" }[c.mode || "idle"] || "");
   const said = el("div", "c-said", c.caption || "");
   const heard = el("div", "c-heard", c.heard ? "“" + c.heard + "”" : "");
@@ -2363,6 +2406,12 @@ function callBtn(icon, label, cls, fn) {
 function callPermission(p) {
   const box = el("div", "c-perm");
   box.append(el("small", "", PERM_TEXT[p.name] || _("Asks for permission")), el("code", "", p.summary || p.question || ""));
+  if (p.kind === "choice") {  // a question, not a permission: "y" was sent as its answer
+    const { opts, send } = choiceOpts(p);
+    box.appendChild(opts);
+    if (p.multi) box.appendChild(btn("btn p", _("Send"), () => send()));
+    return box;
+  }
   const row = el("div", "btns");
   row.append(btn("btn", _("Deny"), () => api("/api/permission", { id: p.id, answer: "n" }).then(() => dropPending(p.id))),
     btn("btn p", _("Allow"), () => api("/api/permission", { id: p.id, answer: "y" }).then(() => dropPending(p.id))));

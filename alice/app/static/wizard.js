@@ -210,8 +210,7 @@ function wzModel() {
       head.appendChild(a);
     }
     row.appendChild(head);
-    if (!k.set && row.dataset.open) row.appendChild(wzKeyForm(k));
-    else if (!k.set) {
+    if (!k.set) {
       head.addEventListener("click", (e) => {
         if (e.target.closest("button")) return;
         if (!row.querySelector(".wz-form")) row.appendChild(wzKeyForm(k));
@@ -254,6 +253,7 @@ function wzModel() {
     skip,
     next,
   ], 1);
+  WZ.ready = () => { next.disabled = false; skip.hidden = true; };  // a key that works, with a warning, is enough to go on
   // A subscription signed in through the proxy card doesn't redraw the wizard: check now and then, without redrawing
   // (that would reset the card in the middle of a sign-in).
   WZ.timer = setInterval(async () => {
@@ -293,7 +293,7 @@ function wzKeyForm(k) {
       } else {
         status.className = "wz-status " + (res.status === "warn" ? "warn" : "bad");
         status.textContent = `${res.status === "warn" ? wt("works") + " · " : wt("failed") + ": "}${res.detail || t.error || ""}`;
-        if (res.status === "warn") { WZ.data = d; WZ.data.has_model = true; }
+        if (res.status === "warn") { WZ.data = d; WZ.data.has_model = true; if (WZ.ready) WZ.ready(); }
       }
     }, 1200);
   }, true);
