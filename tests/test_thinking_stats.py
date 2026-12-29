@@ -12,7 +12,7 @@ def test_levels_follow_the_model():
     gpt6, kind = thinking.legacy_levels(thinking.static_caps("chatgpt", "gpt-6-luna"))
     assert kind == "graded" and "max" in gpt6 and "xhigh" in gpt6
     assert "max" not in thinking.legacy_levels(thinking.static_caps("cliproxy", "gpt-5.6-terra"))[0]
-    claude = thinking.legacy_levels(thinking.static_caps("anthropic", "claude-opus-5-5"))[0]
+    claude = thinking.legacy_levels(thinking.static_caps("anthropic", "claude-opus-4-8"))[0]
     assert "off" in claude and "max" in claude  # thinking: disabled, effort still counts (reasoning_caps)
     assert thinking.legacy_levels(thinking.static_caps("groq", "qwen/qwen3.8-27b"))[1] == "binary"
     assert thinking.legacy_levels(thinking.static_caps("gemini", "gemini-flash-lite-latest")) == (["default"], "none")

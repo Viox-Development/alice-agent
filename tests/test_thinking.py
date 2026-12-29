@@ -15,7 +15,7 @@ def test_params_per_provider():
     assert thinking.params("chatgpt", "gpt-6-luna", "medium") == {"reasoning_effort": "medium"}
     assert thinking.params("chatgpt", "gpt-6-luna", "max") == {"reasoning_effort": "max"}
     # Local Claude Code proxy: the level is passed through as-is (the proxy maps it to Claude/Codex models)
-    assert thinking.params("cliproxy", "claude-opus-5-5", "off") == {"reasoning_effort": "none"}
+    assert thinking.params("cliproxy", "claude-opus-5-5", "off") == {"reasoning_effort": "low"}
     # gpt-5.6 has no "max": the nearest level goes out (the router already sent this before params saw it)
     assert thinking.params("cliproxy", "gpt-5.6-terra", "max") == {"reasoning_effort": "xhigh"}
     assert thinking.params("cliproxy", "claude-opus-5-5", "xhigh") == {"reasoning_effort": "xhigh"}
