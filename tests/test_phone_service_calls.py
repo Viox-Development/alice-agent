@@ -20,3 +20,9 @@ def test_the_questions_seen_outlive_the_service():
     assert "Prefs.seenQuestions(this)" in poll and "Prefs.setSeenQuestions(this, open);" in poll
     assert "putStringSet(\"seen_questions\"" in read("Prefs.java")
     assert "Set<String> seenQuestions" not in read("EventService.java")
+
+
+def test_a_closed_stream_no_longer_says_connected():
+    loop = method("EventService.java", "private void sseLoop() {")
+    after = loop.split('handle(line.substring(5).trim());')[1].split("} catch")[0]
+    assert "setStatus(getString(R.string.connecting));" in after

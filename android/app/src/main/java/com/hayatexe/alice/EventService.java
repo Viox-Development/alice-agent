@@ -243,6 +243,7 @@ public class EventService extends Service {
                         if (!at.equals(place())) break;
                         if (line.startsWith("data:")) handle(line.substring(5).trim());
                     }
+                    if (running) setStatus(getString(R.string.connecting));  // closed: not connected until it opens again
                 }
             } catch (Lan.NotProved e) {
                 if (running) setStatus(getString(e.why == LanProof.Answer.NONE ? R.string.status_unreachable : R.string.status_not_proved));
