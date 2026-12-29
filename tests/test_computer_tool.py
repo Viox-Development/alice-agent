@@ -464,7 +464,7 @@ def fake_agent_mod(monkeypatch):
         def __init__(self, screen, ask, emit, stop, hear=None):
             rec["screen"], rec["ask"], rec["emit"], rec["stop"] = screen, ask, emit, stop
 
-        def run(self, goal, max_steps):
+        def run(self, goal, max_steps, max_seconds=180.0):
             rec["goal"], rec["max_steps"] = goal, max_steps
             rec["emit"]("adım 1")
             if rec["status"] == "raise":
@@ -513,7 +513,7 @@ def test_computer_task_shows_progress_on_hud(ctx, fake_agent_mod, monkeypatch):
         def __init__(self, screen, ask, emit, stop, hear=None):
             self.emit = emit
 
-        def run(self, goal, max_steps):
+        def run(self, goal, max_steps, max_seconds=180.0):
             self.emit("1. [{\"action\": \"click\"}] -> click (10,10)")
             return _FakeRes("done")
 

@@ -193,7 +193,7 @@ def canned_reply(text: str) -> bool:
 THINK_DECL = {
     "name": "think",
     "description": ("Has a stronger model (ALICE's brain) think through a hard or knowledge-heavy question: it searches "
-                    "the web if needed, looks at memory and projects, and returns a short spoken answer in Turkish. "
+                    "the web if needed, looks at memory and projects, and returns a short spoken answer. "
                     "For information, explanations, advice, calculations, code, plans, current information and any "
                     "question you aren't sure about."),
     "parameters": {"type": "OBJECT", "properties": {
@@ -210,7 +210,7 @@ THINK_PROMPT = """You are thinking as the brain of a voice assistant. The user a
 model handed it to you and will read your answer to the user.
 Check current information, or information you aren't sure of, with web_search/web_fetch; if it is about the user, look \
 at memory and projects.
-The answer is read aloud directly: in Turkish, in spoken language, usually 2-5 sentences. No Markdown, lists, tables, \
+The answer is read aloud directly: in {lang}, in spoken language, usually 2-5 sentences. No Markdown, lists, tables, \
 code or URLs; write numbers and units so they can be read aloud. The first sentence is the direct answer, then a short \
 reason or suggestion if needed. If you don't know, don't make it up; say you don't know.{screen}
 {history}
@@ -1878,7 +1878,7 @@ class LiveSession(CutIn):
         child.tool_specs = lambda: [t.spec() for t in tools]  # no group filter: all are read-only tools
         child.role = self._think_role(parent.router, question)
         history = self.history_text()
-        prompt = THINK_PROMPT.format(history=("\nRecent conversation:\n" + history + "\n") if history else "",
+        prompt = THINK_PROMPT.format(lang=speech_language_name(), history=("\nRecent conversation:\n" + history + "\n") if history else "",
                                      question=question, context=f"\nExtra context: {context}" if context else "",
                                      screen=self._screen_rule())
         answer = self._shows((child.run_turn(prompt, max_steps=self.think_steps) or "").strip())

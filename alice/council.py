@@ -29,7 +29,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from alice.i18n import _
+from alice.i18n import _, language_name
 from alice.tools.base import ToolContext, full_spec
 
 VOTES = ("approve", "conditional", "reject")
@@ -484,7 +484,7 @@ honestly:
 - major: it seriously misses the goal (a missing page/feature, a broken flow, a design that looks like a template).
 - minor: improvements and details (code style, small edge cases, micro-optimizations). A small detail doesn't stop the
   work.
-Write all texts (title, evidence, fix, condition, reason) in Turkish, the user's language, even if the material is in
+Write all texts (title, evidence, fix, condition, reason) in {language_name()}, the user's language, even if the material is in
 English. Don't repeat the same thing in other words; if it is the same as another member's finding, don't open a new
 one.
 Always end your last message with the requested JSON block inside ```json ... ```.""" + (

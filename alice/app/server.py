@@ -45,7 +45,7 @@ from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answe
 from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
 from alice.decider import Decider
-from alice.i18n import _, pick
+from alice.i18n import _, pick, speech_tag
 from alice.i18n import language as ui_language
 from alice.notes import level_of
 from alice.localhttp import LocalThreadingHTTPServer
@@ -2466,6 +2466,7 @@ class AppState:
             "branch": git_branch(self.ctx.cwd),
             "busy": a.busy or self._queued,
             "session": self.sid,
+            "speech_tag": speech_tag(self.cfg.data.get("voice", {}).get("language", "auto")),  # the phone's own voice reads in it
             **moves.marks(sid if sid and self._SID_RX.fullmatch(sid) else self.sid),
             "started": self.chat.started,
             "running": self.running(),

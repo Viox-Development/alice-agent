@@ -22,6 +22,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice.i18n import language_name
 from alice.reflex.close_up import Region
 from alice.telemetry import request
 from alice.telemetry.clocks import (SixClocksTracker, estimate_messages_tokens, estimate_text_tokens,
@@ -47,8 +48,8 @@ Actions:
 - zoom: {"point": [y, x], "size": 80-500} a sharp close-up of the part round that point (size in the same 0-1000 units,
   250 if left out). It costs a whole step, so only when the target has no element number and is too small or too blurred
   to tell from what is next to it. It clicks nothing: you get the close-up and then choose, with points IN THE CLOSE-UP
-- done: {"summary": "<what was achieved, in Turkish, one sentence>"} when the GOAL is visibly achieved
-- fail: {"summary": "<why it cannot be done, in Turkish>"} if impossible or it needs the user (login, payment...)
+- done: {"summary": "<what was achieved, in USER_LANGUAGE, one sentence>"} when the GOAL is visibly achieved
+- fail: {"summary": "<why it cannot be done, in USER_LANGUAGE>"} if impossible or it needs the user (login, payment...)
 Rules: prefer element ids over points. Prefer keyboard shortcuts when reliable. Check the screenshot to verify
 the previous action worked before continuing; if it did not, try a different way. Never enter passwords or pay.
 Do not close or delete the user's things unless the GOAL says so."""
@@ -620,7 +621,7 @@ class ComputerAgent:
                     f"DONE SO FAR:\n{chr(10).join(steps[-10:]) or '(nothing yet)'}\n"
                     f"ELEMENTS:\n{elems or '(none: use points)'}\nNext action JSON:")
             note = ""
-            messages = [{"role": "system", "content": SYSTEM},
+            messages = [{"role": "system", "content": SYSTEM.replace("USER_LANGUAGE", language_name())},
                         {"role": "user", "content": [{"type": "text", "text": text}, {"type": "image_url", "image_url": {
                             "url": f"data:image/jpeg;base64,{shot.png_b64}"}}]}]
             try:

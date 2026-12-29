@@ -55,10 +55,10 @@ def test_describe_trigger_corners():
     assert describe_trigger({"type": "schedule", "cron": "not a cron"}) == "not a cron"
     assert "/tmp/dl" in describe_trigger({"type": "folder", "path": "/tmp/dl"})
     assert describe_trigger({"type": "metric", "metric": "m", "op": ">", "threshold": 3, "duration": 120}).endswith(
-        "2 dk boyunca"
+        ", for 2 min"
     )
-    assert describe_trigger({"type": "github", "repo": "a/b", "what": "pulls"}) == "a/b deposunda yeni PR"
-    assert describe_trigger({"type": "manual"}) == "elle"
+    assert describe_trigger({"type": "github", "repo": "a/b", "what": "pulls"}) == "new PR in a/b"
+    assert describe_trigger({"type": "manual"}) == "by hand"
 
 
 # ------------------------------------------------------------------ book

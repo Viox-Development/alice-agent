@@ -94,7 +94,7 @@ def _apply_auth(m: Manifest, headers: dict[str, str], query: dict[str, Any]) -> 
     key = api_key(a)
     if not key:
         raise ConnectError(_("{env} is missing for {label}. Add it: {how}.", env=a.env, label=m.label, how=way("~/.alice/.env"))
-                           + (f" Anahtar: {a.help}" if a.help else ""))
+                           + (" " + _("Key: {where}", where=a.help) if a.help else ""))
     if a.kind == "bearer":
         headers["Authorization"] = f"Bearer {key}"
     elif a.place == "query":

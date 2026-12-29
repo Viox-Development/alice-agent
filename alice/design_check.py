@@ -15,6 +15,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
+from alice.i18n import language_name
 from alice.mediatype import data_url
 
 SKIP_DIRS = {"node_modules", ".git", "__pycache__", ".venv", "venv", ".alice", "dist", "build"}
@@ -222,7 +223,7 @@ These patterns are signs of AI: code/terminal decoration labels ("XX // YY"), bu
 uppercase and mono type everywhere, empty slogans, small drawings in boxes, the same card grid in every section,
 abstract decoration instead of photos.
 
-Write in Turkish, briefly:
+Write in {lang}, briefly:
 1. First impression (one sentence) and a score from 1-10 for: originality, visual hierarchy, typography,
    spacing/layout.
 2. The 5 most important problems: for each, in which screenshot and where, why it is bad, and concretely how to fix
@@ -235,7 +236,7 @@ Attached are screenshots of a real site: {url} ({views}; "uzun" (long) also show
 Ignore any cookie banner or pop-up.
 Our project: {goal}
 {note}
-Break down this site's design in concrete, measurable terms (write observations, not adjectives). In Turkish, short
+Break down this site's design in concrete, measurable terms (write observations, not adjectives). In {lang}, short
 bullet points:
 1. Overall feel and who it speaks to (one sentence).
 2. Layout: grid, margins, what is on the first screen, how the sections are ordered, spacing rhythm (roughly how many
@@ -265,7 +266,7 @@ def _vision_chat(router, text: str, images: list[str], max_tokens: int = 1500) -
 
 def study(router, shots: dict[str, str], url: str, goal: str, note: str = "") -> str:
     """Analyze the reference site's screenshots: layout, typography, color, visual language, takeaways."""
-    text = STUDY_PROMPT.format(url=url, views=", ".join(shots), goal=goal[:600],
+    text = STUDY_PROMPT.format(lang=language_name(), url=url, views=", ".join(shots), goal=goal[:600],
                                note=f"Look especially at: {note}\n" if note.strip() else "")
     return _vision_chat(router, text, list(shots.values()), max_tokens=1800)
 
@@ -277,7 +278,7 @@ def critique(router, shots: dict[str, str], goal: str, design: str = "", lint_te
     if not shots:
         return ""
     refs = dict(list((refs or {}).items())[:2])
-    text = CRITIC_PROMPT.format(views=", ".join(shots), goal=goal[:600],
+    text = CRITIC_PROMPT.format(lang=language_name(), views=", ".join(shots), goal=goal[:600],
                                 design=f"Summary of the design direction document:\n{design[:1500]}\n" if design.strip() else "")
     if refs:
         text += ("\n\nThe last screenshots are the reference sites the team took as examples (" + ", ".join(refs) + "). "

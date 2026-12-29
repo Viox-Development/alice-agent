@@ -95,7 +95,7 @@ def test_prompt_lists_elements_values_and_placeholders():
     ComputerAgent(s, ask, settle=0).run("hedef")
     text = ask.seen[0][1]["content"][0]["text"]
     assert "GOAL: hedef" in text and "FOREGROUND WINDOW: ?" in text and "(nothing yet)" in text
-    assert "[2] Edit 'Ara' value='abc'" in text and ask.seen[0][0]["content"] == ca.SYSTEM
+    assert "[2] Edit 'Ara' value='abc'" in text and ask.seen[0][0]["content"] == ca.SYSTEM.replace("USER_LANGUAGE", "English")
     s.elements = []
     ask2 = scripted('{"action": "fail", "summary": "giriş gerekli"}')
     res = ComputerAgent(s, ask2, settle=0).run("x")

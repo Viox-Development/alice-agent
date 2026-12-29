@@ -2539,7 +2539,11 @@ function playNext() {
 function speakText(text, done) {
   if (NATIVE && NATIVE.speak) {
     window.aliceSpoke = () => { window.aliceSpoke = null; done(); };
-    try { NATIVE.speak(text); return; } catch (e) { /* yok */ }
+    try {
+      if (NATIVE.voiceLanguage) NATIVE.voiceLanguage(S.status.speech_tag || ALICE_LOCALE);
+      NATIVE.speak(text);
+      return;
+    } catch (e) { /* yok */ }
   }
   if (ALICE_WEB && webSpeak(text, done)) return;
   setTimeout(done, Math.min(8000, 600 + text.length * 55));

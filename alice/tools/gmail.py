@@ -27,6 +27,7 @@ from email.message import EmailMessage
 from email.utils import getaddresses
 from typing import Any
 
+from alice.i18n import _
 from alice.places import way
 from alice.tools.base import READ, SEND, WRITE, Tool, ToolContext, ToolError, ToolResult, obj
 
@@ -169,7 +170,7 @@ def line(account: str, msg: dict[str, Any]) -> str:
     h = _headers(msg)
     unread = "● " if "UNREAD" in (msg.get("labelIds") or []) else ""
     return (f"[{account}] id={msg.get('id')} | {_when(msg)} | {unread}{_short_from(h.get('from', ''))} | "
-            f"{h.get('subject', '(konusuz)')[:90]} | {html.unescape(msg.get('snippet', ''))[:140]}")
+            f"{(h.get('subject') or _('(no subject)'))[:90]} | {html.unescape(msg.get('snippet', ''))[:140]}")
 
 
 def _decode(data: str) -> str:
@@ -232,7 +233,7 @@ def important_unread(cfg=None, limit: int = 5, query: str = "is:unread is:import
         try:
             for msg in search(acc, query, limit, client):
                 h = _headers(msg)
-                out.append(f"{acc}: {_short_from(h.get('from', ''))} — {h.get('subject', '(konusuz)')[:80]}")
+                out.append(f"{acc}: {_short_from(h.get('from', ''))} — {(h.get('subject') or _('(no subject)'))[:80]}")
         except Exception:  # noqa: BLE001 - if one account fails, the others still run
             continue
     return out[:limit * 2]
@@ -431,7 +432,7 @@ class Gmail(Tool):
         act = args.get("action", "")
         if act in ("draft", "send"):
             cc = f" (cc: {_addresses(args['cc'])})" if args.get("cc") else ""
-            return (f"{act} [{args.get('account') or '?'}] → {_addresses(args.get('to') or '') or '(cevap)'}{cc}: "
+            return (f"{act} [{args.get('account') or '?'}] → {_addresses(args.get('to') or '') or _('(reply)')}{cc}: "
                     f"{args.get('subject') or ''}")
         return f"{act} [{args.get('account') or 'all'}] {args.get('query') or args.get('id') or ''}".strip()
 
@@ -554,7 +555,7 @@ def new_important(cfg=None, client: Any = None) -> list[str]:
         for m in msgs:
             if not first and m.get("id") not in known:
                 h = _headers(m)
-                fresh.append(f"{acc}: {_short_from(h.get('from', ''))} — {h.get('subject', '(konusuz)')[:80]}")
+                fresh.append(f"{acc}: {_short_from(h.get('from', ''))} — {(h.get('subject') or _('(no subject)'))[:80]}")
         seen[acc] = (list(known) + [m["id"] for m in msgs if m.get("id") not in known])[-200:]
     try:
         seen_path().parent.mkdir(parents=True, exist_ok=True)

@@ -1,0 +1,14 @@
+{
+  "about": {
+    "message": "Lets ALICE use the browser in your own tabs, without remote debugging or a permission window."
+  },
+  "status": {
+    "message": "Status:"
+  },
+  "on": {
+    "message": "connected"
+  },
+  "off": {
+    "message": "not connected (is ALICE running?)"
+  }
+}

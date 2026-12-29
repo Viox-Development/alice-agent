@@ -38,7 +38,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from alice.i18n import _
+from alice.i18n import _, language_name
 from alice.config import alice_home
 from alice.tools.base import READ, Tool, ToolContext, ToolResult, obj
 
@@ -136,15 +136,15 @@ def describe_trigger(t: dict[str, Any]) -> str:
     if kind == "metric":
         dur = float(t.get("duration") or 0)
         return f"{t.get('metric')} {t.get('op')} {float(t.get('threshold', 0)):g}" + (
-            f", {int(dur // 60)} dk boyunca" if dur >= 60 else "")
+            _(", for {n} min", n=int(dur // 60)) if dur >= 60 else "")
     if kind == "event":
         parts = [str(t[k]) for k in ("kind", "topic", "match") if t.get(k)]
-        return "olay: " + " · ".join(parts)
+        return _("event: {what}", what=" · ".join(parts))
     if kind == "github":
-        return f"{t.get('repo')} deposunda yeni {'PR' if t.get('what') == 'pulls' else 'issue'}"
+        return _("new {what} in {repo}", repo=t.get("repo"), what="PR" if t.get("what") == "pulls" else "issue")
     if kind == "folder":
         return _("new file in {path}", path=t.get("path"))
-    return "elle"
+    return _("by hand")
 
 
 @dataclass
@@ -523,7 +523,7 @@ class TaskAsk(Tool):
                    "of doing it yourself for every irreversible or outgoing step (writing a comment, sending a "
                    "message, deleting a file, buying something). title: a short question. body: everything the "
                    "user needs to see to decide (draft text included). action: exactly what to do if approved "
-                   "(an instruction to yourself, detailed). Write title and body in Turkish.")
+                   "(an instruction to yourself, detailed). Write title and body in the user's language.")
     parameters = obj({"title": {"type": "string"}, "body": {"type": "string"}, "action": {"type": "string"}},
                      ["title", "action"])
     risk = READ
@@ -572,7 +572,7 @@ Responsibility: {responsibility}
 - For anything that needs the user's decision, is irreversible or goes outside, ask for approval with `task_ask`
   (title, a detailed body, the action to take if approved). Preparing a draft is fine; sending it needs approval.
 - Save what you need to know on the next run with `task_note` (so you don't do the same thing twice).
-- If there is nothing to do, do nothing. When done, write the result in 1-3 short sentences in Turkish; if you did
+- If there is nothing to do, do nothing. When done, write the result in 1-3 short sentences in {lang}; if you did
   nothing, write only "sessiz"."""
 
 FOLLOWUP = """The user answered for the background task "{name}". Time: {now}.
@@ -585,7 +585,7 @@ The job you proposed: {action}
 The user's answer: {answer}
 
 {todo}
-When done, write what you did in 1-3 short sentences in Turkish.
+When done, write what you did in 1-3 short sentences in {lang}.
 
 # The task's memory
 {memory}"""
@@ -735,7 +735,7 @@ class TaskRunner:
 
         # Titles and texts of issues, mails, files: whoever wrote them is not the user
         items = ("\nNew items:\n" + guard.wrap("task trigger", "\n\n".join(f"* {i}" for i in fire.items[:15])) + "\n") if fire.items else ""
-        prompt = PROMPT.format(now=datetime.now().strftime("%A %d.%m.%Y %H:%M"), name=task.name,
+        prompt = PROMPT.format(lang=language_name(), now=datetime.now().strftime("%A %d.%m.%Y %H:%M"), name=task.name,
                                responsibility=task.responsibility, reason=fire.reason, items=items, memory=mem,
                                recent=recent, permission=PERMISSION_TEXT[task.permission])
         mode, approve = LEVELS[task.permission]
@@ -787,7 +787,7 @@ class TaskRunner:
             todo = ("Carry on according to the answer. If a new decision or an irreversible step is needed, ask with "
                     "`task_ask` again.")
             mode, approve = LEVELS[task.permission]
-        prompt = FOLLOWUP.format(name=task.name, now=datetime.now().strftime("%A %d.%m.%Y %H:%M"),
+        prompt = FOLLOWUP.format(lang=language_name(), name=task.name, now=datetime.now().strftime("%A %d.%m.%Y %H:%M"),
                                  responsibility=task.responsibility, title=a.title, body=a.body, action=a.action,
                                  answer=answer, todo=todo, memory=mem)
         self._execute(task, prompt, mode, approve, approval=a)

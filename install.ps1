@@ -95,7 +95,7 @@ if ($LASTEXITCODE -ne 0) {
 
 if ($All) {
     # Everything at once (scripts, developers). Normally the app's setup wizard installs only what you pick.
-    & .\.venv\Scripts\python.exe -m pip install -e ".[computer,browser,core,voice,home,voice-local]"
+    & .\.venv\Scripts\python.exe -m pip install -e ".[computer,browser,core,voice,home,claude,timeline]"  # as [all] in pyproject.toml; app is in already
     if ($LASTEXITCODE -ne 0) { Write-Host "Some optional packages failed; ALICE still runs without them." -ForegroundColor Yellow }
     $chrome = Test-Path "$env:ProgramFiles\Google\Chrome\Application\chrome.exe"
     $edge = Test-Path "${env:ProgramFiles(x86)}\Microsoft\Edge\Application\msedge.exe"

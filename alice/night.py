@@ -462,7 +462,7 @@ def maybe_tell(send: Callable[[str, str], bool], now: float | None = None) -> bo
     if not text:
         _save_state(told=day)
         return False
-    if send("Gece raporu", text):
+    if send(_("Night report"), text):
         _save_state(told=day)
         return True
     return False
@@ -475,5 +475,5 @@ def night_cmd(argv: list[str]) -> int:
     with Store() as st:
         r = run(st)
     print(render(r))
-    print(f"(rapor: {r['path']})")
+    print(_("(report: {path})", path=r["path"]))
     return 0

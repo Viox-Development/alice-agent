@@ -1075,7 +1075,7 @@ class Browser(Tool):
 
             loc = b.locator(element_id)
             loc.scroll_into_view_if_needed(timeout=5000)
-            label = str(text or "burada").strip()[:40] or "burada"
+            label = str(text or "").strip()[:40] or _("here")
             if mark_on_hud(b, loc, label, ttl=views.SHOW_TTL):
                 return ToolResult(f"shown: [{element_id}] framed on screen")
             if getattr(b, "headless", False):

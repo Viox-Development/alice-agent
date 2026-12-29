@@ -906,7 +906,7 @@ function councilCard(c, target, latest) {
     if (changed) box.querySelector(".vote").textContent = `${VOTE_TR2[v.first]} → ${VOTE_TR2[v.last]}`;
     votes.appendChild(box);
   }
-  if (c.user_vote) votes.appendChild(voteBox("sen", "", c.user_vote.vote, 3, c.user_vote.note, ""));
+  if (c.user_vote) votes.appendChild(voteBox(_("you"), "", c.user_vote.vote, 3, c.user_vote.note, ""));
   if (votes.childNodes.length) card.appendChild(votes);
 
   // findings: verified and uncertain ones are shown, refuted ones closed; details on click

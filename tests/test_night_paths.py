@@ -165,4 +165,4 @@ def test_maybe_tell_without_report_or_text(tmp_path):
 def test_night_cmd_writes_the_report(monkeypatch, capsys):
     monkeypatch.setattr(night, "run", lambda st: {"date": "2026-10-01", "findings": [], "insights": [], "path": "r"})
     assert night.night_cmd([]) == 0
-    assert "(rapor: r)" in capsys.readouterr().out
+    assert "(report: r)" in capsys.readouterr().out

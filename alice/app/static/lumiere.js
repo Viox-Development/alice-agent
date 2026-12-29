@@ -2107,12 +2107,15 @@ document.addEventListener("DOMContentLoaded", () => {
 // its tooltip; × hides it.
 const LU_QUOTA = [];
 function luQuotaShort(text) {
-  // "Quota warning: the Claude (Pro / Max) account x@y used 100% of its 5 hours quota, resets 13.12 18:30. Another…"
-  const m = /the (.+?) account \S+ used (\d+)% of its (.+?) quota(?:, resets ([^.]+(?:\.\d+)?[^.]*))?\./i.exec(text || "");
+  // The server's sentences (alice/quota_watch.py) in the interface language: each {name} of theirs is a part of the line.
+  const read = (sentence) => new RegExp(sentence.replace(/[.*+?^$()|[\]\\]/g, "\\$&").replace(/\{(\w+)\}/g, (_all, n) => `(?<${n}>${n === "account" ? "\\S+" : n === "pct" ? "\\d+" : ".*?"})`) + "(?=\\s|$)")
+    .exec(text || "");
+  const m = read(_("Quota warning: the {service} account {account} used {pct}% of its {window} quota{when}."));
   if (!m) return (text || "").split(". ")[0];
-  const parts = [m[1].replace(/\s*\(.*?\)/, ""), _("{pct}% of the {window} limit used", { pct: m[2], window: m[3] })];
-  if (m[4]) parts.push(_("resets {when}", { when: m[4].trim() }));
-  if (/Another .* account is ready/i.test(text)) parts.push(_("switched to another account"));
+  const g = m.groups, when = read(_(", resets {when}").replace("{when}", "{when}."));
+  const parts = [g.service.replace(/\s*\(.*?\)/, ""), _("{pct}% of the {window} limit used", { pct: g.pct, window: g.window })];
+  if (g.when && when) parts.push(_("resets {when}", { when: when.groups.when.trim() }));
+  if (read(_(" Another {service} account is ready; requests move to it when this one is full."))) parts.push(_("switched to another account"));
   return parts.join(" · ");
 }
 function luQuotaDraw() {

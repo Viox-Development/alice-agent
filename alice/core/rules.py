@@ -24,7 +24,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from alice.config import alice_home
-from alice.i18n import _
+from alice.i18n import _, language_name
 from alice.core.notify import Notification, Notifier
 from alice.core.store import Store
 
@@ -382,9 +382,9 @@ Reply ONLY with JSON:
   "duration": <seconds the condition must hold, 0 if instant>, "cooldown": <seconds before repeating, default 1800>,
   "severity": "info|warn|critical", "topic": "pc|flight|health|other",
   "modes": [<subset of "normal","dev","flight","quiet"; empty = always>],
-  "message": "<short Turkish alert, may use {{value}}, {{match}}>",
+  "message": "<short alert in {lang}, may use {{value}}, {{match}}>",
   "confirm": "<optional yes/no question for a fast classifier when the rule alone could false-alarm, else empty>",
-  "action": "notify|agent", "prompt": "<if agent: what ALICE should investigate, in Turkish>"}}
+  "action": "notify|agent", "prompt": "<if agent: what ALICE should investigate, in {lang}>"}}
 User request: {text}"""
 
 
@@ -392,7 +392,7 @@ def parse_rule(text: str, router, store: Store | None = None) -> Rule:
     from alice.decider import extract_json
 
     keys = ", ".join(store.keys(since=time.time() - 86400)[:80]) if store else "(no data yet)"
-    msgs = [{"role": "user", "content": PARSE_PROMPT.format(keys=keys or "(no data yet)", text=text)}]
+    msgs = [{"role": "user", "content": PARSE_PROMPT.format(lang=language_name(), keys=keys or "(no data yet)", text=text)}]
     res = router.chat("fast", msgs, temperature=0, max_tokens=800)
     data = extract_json(res.text)
     if not isinstance(data, dict):
