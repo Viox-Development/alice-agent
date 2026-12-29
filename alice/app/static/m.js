@@ -2793,6 +2793,7 @@ function callPcm(ev) {
   if (!c || ev.id !== c.id) return;
   const ctx = liveAudio(c);
   if (!ctx) return;
+  if (c.nativeMic) stopCallListening();  // the recognizer would take her voice for yours; liveMode listens again
   if (ctx.state === "suspended") ctx.resume();
   const bin = atob(ev.pcm || "");
   const n = bin.length >> 1;
