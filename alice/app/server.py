@@ -40,7 +40,6 @@ from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app import chat_pictures, once
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.app.pc_keys import PcKeys
-from alice.app.web_notes import WebNotes
 from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answer
 from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
@@ -1613,7 +1612,11 @@ class AppState:
                 self.router.role_overrides[role] = [pin]
         self.decider = Decider.from_config(cfg, self.router)
         self.pc_keys = PcKeys(self._keys_changed)  # on the web: the keys of the person's own computer
-        self.web_notes = WebNotes(cfg)  # and the memory they share with it
+        if hosts.place() == hosts.WEB:  # and the memory they share with it
+            # here only: the sync modules bring the cryptography library, which a computer's start doesn't need
+            from alice.app.web_notes import WebNotes
+
+            self.web_notes = WebNotes(cfg)
         from alice.prompts import prune_scratch
 
         threading.Thread(target=prune_scratch, daemon=True, name="alice-scratch").start()  # model's old throwaway files
