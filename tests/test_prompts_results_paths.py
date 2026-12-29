@@ -191,12 +191,15 @@ def test_prune_scratch_keeps_no_list_of_the_files():
         (root / f"copy{d}").mkdir(parents=True)
         for n in range(100):
             (root / f"copy{d}" / f"a_file_with_quite_a_long_name_{n}.py").touch()
-    tracemalloc.start()
-    try:
-        assert prompts.prune_scratch() == 0
-        assert tracemalloc.get_traced_memory()[1] < 200_000  # the list of these 2000 took more than 1 MB
-    finally:
-        tracemalloc.stop()
+    peaks = []
+    for _ in range(3):  # what other threads use at that moment is counted as well: once it was 218,000. A list is there each time
+        tracemalloc.start()
+        try:
+            assert prompts.prune_scratch() == 0
+            peaks.append(tracemalloc.get_traced_memory()[1])
+        finally:
+            tracemalloc.stop()
+    assert min(peaks) < 200_000, peaks  # the list of these 2000 took more than 1 MB
 
 
 def test_prune_scratch_does_not_follow_a_link(tmp_path):
