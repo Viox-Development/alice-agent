@@ -124,6 +124,13 @@ public class EventService extends Service {
                 .build();
     }
 
+    // The status line says which way the phone is connected.
+    private String connectedText() {
+        return getString(Prefs.cloud(this) ? R.string.status_connected_cloud
+                : Prefs.viaAccount(this) ? R.string.status_connected_account
+                : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected);
+    }
+
     private void setStatus(String text) {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(ID_STATUS, statusNotification(text));
@@ -209,9 +216,7 @@ public class EventService extends Service {
                     in = h.getInputStream();
                 }
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                    setStatus(getString(Prefs.cloud(this) ? R.string.status_connected_cloud
-                            : Prefs.viaAccount(this) ? R.string.status_connected_account
-                            : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
+                    setStatus(connectedText());
                     wait = 2000;
                     String line;
                     while (running && (line = r.readLine()) != null) {
@@ -292,7 +297,7 @@ public class EventService extends Service {
                 else Calls.cancel(this);
             } else if ("permission_done".equals(type) || "ask_choice_done".equals(type)) {
                 cancel(this, "perm-" + ev.optString("id"));
-                setStatus(getString(R.string.status_connected));
+                setStatus(connectedText());
             }
         } catch (Exception ignored) {
         }

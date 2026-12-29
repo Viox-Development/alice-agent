@@ -520,6 +520,17 @@ function setSid(sid) {
   if (changed) wfReset();  // another chat has other workflows
   if (changed && S.sid) refreshOwnState();  // and its own model and mode
   try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
+  if (changed) takeRefused();
+}
+// A message refused after another chat was opened waits for its own chat (send()), ahead of what is in the box.
+function takeRefused() {
+  const d = S.refused && S.refused.get(S.sid), ta = $("#q");
+  if (!d) return;
+  S.refused.delete(S.sid);
+  ta.value = [d.text, ta.value].filter(Boolean).join("\n");
+  S.images = d.images.concat(S.images);
+  S.files = d.files.concat(S.files);
+  autosize(ta); drawAttachments(); updateComposer();
 }
 // The state as the chat open here sees it: its model, mode and effort are its own (#1207, #1213).
 function stateUrl() { return "/api/state" + (S.sid ? "?sid=" + encodeURIComponent(S.sid) : ""); }
@@ -749,6 +760,7 @@ async function clearChat() {
   return true;
 }
 function showCleared() {
+  allHistoryItems = [];
   $("#msgs").replaceChildren();
   emptyChat();
 }
@@ -896,7 +908,12 @@ let historyGen = 0, historyShown = "";
 /* What was sent shows at once, and is one bubble also when the stream, or the history, brings it as well. An ALICE of this
    version names the message (mid); of an older one it is known by its words. */
 const echoHere = (e) => !e.sid || e.sid === S.sid;
-const echoRows = (e) => $$(".turn-user", $("#msgs")).filter((r) => !r.dataset.queued && (r.dataset.say === e.say || (e.files && String(r.dataset.say || "").startsWith(e.say))));
+const echoSays = (e, say) => say === e.say || (e.files && String(say || "").startsWith(e.say));
+const echoRows = (e) => $$(".turn-user", $("#msgs")).filter((r) => !r.dataset.queued && echoSays(e, r.dataset.say));
+// How often the whole chat says it: the bubbles on screen and the older messages that are not drawn. The screen alone
+// holds the last 80, where a new "ok" can push an old one out and the number stays the same.
+const echoCount = (e) => echoRows(e).length + (historyShown.startsWith((S.sid || "") + "[")
+  ? allHistoryItems.slice(0, -historyRenderCount).filter((i) => i.type === "user" && echoSays(e, i.text)).length : 0);
 function echoShow(e) {
   addUser(e.say, e.images);
   e.row = $$(".turn-user", $("#msgs")).pop();
@@ -904,7 +921,7 @@ function echoShow(e) {
 function echoSend(mid, sid, text, images, files) {
   if (!S.chatBuilt || !mid || text.startsWith("/")) return;
   const e = { mid, sid, say: text || files.map((f) => f.name || _("File")).join(", "), images, files: files.length, sent: 0, at: Date.now() };
-  e.seen = echoRows(e).length;
+  e.seen = echoCount(e);
   echoShow(e);
   if (e.row) e.row.classList.add("at-in");
   S.echoes.push(e);
@@ -943,7 +960,8 @@ function echoIsHere(ev) {
 function echoAgain() {
   for (const e of S.echoes.slice()) {
     if (!echoHere(e)) continue;
-    if (echoRows(e).length > e.seen || (e.sent && Date.now() - e.sent > 60000)) {
+    const named = allHistoryItems.some((i) => i.client_message_id === e.mid || (i.rids || []).includes(e.mid));
+    if (named || echoCount(e) > e.seen || (e.sent && Date.now() - e.sent > 60000)) {
       echoForget(e.mid);
       echoDone.push(e.mid);
       if (echoDone.length > 50) echoDone.shift();
@@ -1309,24 +1327,29 @@ async function send() {
       drawAttachments();
       updateComposer();
     }
-    const giveBack = () => {
-      if (!early) return;
+    const giveBack = () => {  // the words to say, when it went back to a chat that is not the open one
+      if (!early) return "";
       echoRefused(mid);
       if (S.sid === sid || !sid) {
         ta.value = ta.value ? draft + "\n" + ta.value : draft;
         S.images = images.concat(S.images);
         S.files = held.concat(S.files);
         autosize(ta); drawAttachments(); updateComposer();
-      } else { try { navigator.clipboard.writeText(draft); } catch (e) { /* no clipboard */ } }
+        return "";
+      }
+      if (!S.refused) S.refused = new Map();
+      const d = S.refused.get(sid) || { text: "", images: [], files: [] };
+      S.refused.set(sid, { text: [d.text, draft].filter(Boolean).join("\n"), images: d.images.concat(images), files: d.files.concat(held) });
+      return _("Not sent. Your message is waiting in the chat you wrote it in.");
     };
     if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
     if (r && r.unreachable && OB && mid) {
       try { await OB.add({ id: mid, sid, draftId, text, seq }); }
-      catch (e) { giveBack(); toast(_("Could not save this message on the phone; the draft was kept")); return; }
+      catch (e) { const away = giveBack(); toast(away || _("Could not save this message on the phone; the draft was kept")); return; }
       if (early) echoRefused(mid);  // it stands among the queued ones now
       if (waiting) OB.kick();
       else toast(_("Queued: it goes out when the connection is back"));
-    } else if (!r || !r.ok) { giveBack(); toast((r && r.error) || _("could not send")); return; }
+    } else if (!r || !r.ok) { const away = giveBack(); toast(away || (r && r.error) || _("could not send")); return; }
     else if (early) echoTaken(mid, r.sid);
     // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
     if (!early && ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }

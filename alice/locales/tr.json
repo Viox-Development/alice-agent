@@ -2091,6 +2091,7 @@
  "Not running": "Çalışmıyor",
  "Not saved": "Kaydedilmedi",
  "Not saved yet. Press again to leave without saving.": "Henüz kaydedilmedi. Kaydetmeden çıkmak için yeniden bas.",
+ "Not sent. Your message is waiting in the chat you wrote it in.": "Gönderilmedi. Mesajın, yazdığın sohbette bekliyor.",
  "Not sent: {error}": "Gönderilemedi: {error}",
  "Not signed in to Cloudflare. First run this and allow it on the page that opens:\n": "Cloudflare'e giriş yapılmamış. Önce şunu çalıştır ve açılan sayfada izin ver:\n",
  "Not used while the one live model is on": "Tek canlı model açıkken kullanılmaz",
