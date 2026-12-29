@@ -18,6 +18,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
         Updater.listener = (json) -> js("aliceUpdate", json);
         askNotificationPermission();
         EventService.start(this);
+        if (!getIntent().hasExtra("call_id")) offerFullScreenCalls();  // not over a call that is coming in
         load(getIntent());
     }
 
@@ -460,6 +462,21 @@ public class MainActivity extends Activity {
         }
         fileCb.onReceiveValue(out);
         fileCb = null;
+    }
+
+    /** Android 14 on may keep full-screen calls from an app until the user allows them in its settings: offered once. */
+    private void offerFullScreenCalls() {
+        if (Build.VERSION.SDK_INT < 34 || Prefs.cloud(this) || Prefs.fullScreenOffered(this)) return;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null || nm.canUseFullScreenIntent()) return;
+        Prefs.setFullScreenOffered(this);
+        Views.ask(this, getString(R.string.fsi_title), getString(R.string.fsi_text), R.string.fsi_open, () -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {
+                // a phone without that settings page: the call still rings as a notification
+            }
+        }, null);
     }
 
     private void askNotificationPermission() {

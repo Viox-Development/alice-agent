@@ -57,3 +57,14 @@ def test_a_notification_button_finishes_in_time_and_keeps_a_failed_answer():
     assert java.count("finishOnce(goAsync())") == 2 and java.count("pr.finish()") == 1
     assert java.count("if (ok && nm != null) nm.cancel(notif);") == 2
     assert 'optBoolean("ok", true)' not in java
+
+
+def test_full_screen_calls_are_offered_once_where_android_withholds_them():
+    offer = method("MainActivity.java", "private void offerFullScreenCalls() {")
+    assert offer.index("SDK_INT < 34") < offer.index("canUseFullScreenIntent()")
+    assert "Prefs.fullScreenOffered(this)" in offer and "Prefs.setFullScreenOffered(this);" in offer
+    assert "ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT" in offer
+    res = APP.parents[3] / "res"
+    for lang in ("values", "values-tr"):
+        text = (res / lang / "strings.xml").read_text(encoding="utf-8")
+        assert all(f'name="{key}"' in text for key in ("fsi_title", "fsi_text", "fsi_open")), lang

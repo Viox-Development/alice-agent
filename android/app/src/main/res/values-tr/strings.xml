@@ -261,4 +261,7 @@
     <string name="lan_old_text" formatted="true">%1$s adresindeki bilgisayar senin olduğunu gösteremedi. ALICE 0.10.0 ve öncesi bunu yapamaz, başkasının bilgisayarı da yapamaz. Yalnız evdeysen, bilgisayarının kendi ağındaysan devam et: ALICE\'inin anahtarı ona gider. Bilgisayardaki ALICE güncellenince bu bir daha sorulmaz.</string>
     <string name="lan_other_title">Senin bilgisayarın değil</string>
     <string name="lan_other_text" formatted="true">%1$s adresinde başka bir şey cevap veriyor ya da ALICE\'inin anahtarı yenilendi. Telefon ona ne anahtarı ne de bir mesajı verdi. Evdeysen bilgisayarındaki kareyi yeniden okut.</string>
+    <string name="fsi_title">Tam ekran arama</string>
+    <string name="fsi_text">Android henüz ALICE\'in aramayı tam ekran göstermesine izin vermiyor; ALICE aradığında yalnızca bildirim görürsün. Ayarlardan izin verebilirsin.</string>
+    <string name="fsi_open">Ayarları aç</string>
 </resources>
