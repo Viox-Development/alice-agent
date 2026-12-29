@@ -207,7 +207,11 @@ class MCPServer:
         with self._life:
             self.last_used = time.monotonic()
             if self.asleep and not self._closed.is_set():
-                self.start()
+                try:
+                    self.start()
+                except BaseException:
+                    self._stop()  # still asleep: the next call must not leave this one running beside its own
+                    raise
                 self.asleep = False
 
     def close(self) -> None:

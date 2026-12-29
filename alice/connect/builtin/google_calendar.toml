@@ -26,11 +26,11 @@ extra_authorize = { access_type = "offline", prompt = "consent" }   # get a refr
 help = "console.cloud.google.com → Calendar API → OAuth client (Desktop app; Web application for ALICE in a browser): GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET"
 
 [actions.upcoming]
-summary = "Events in a time range (in order). timeMin/timeMax are RFC3339, e.g. 2026-10-22T00:00:00+03:00"
+summary = "Events in a time range (in order). timeMin/timeMax are RFC3339, e.g. 2026-10-22T00:00:00+03:00. For a whole-day event end.date is the day AFTER its last day"
 path = "/calendars/{calendarId}/events"
 query = { singleEvents = "true", orderBy = "startTime" }
 pick = "items"
-fields = ["summary", "start.dateTime", "start.date", "end.dateTime", "location", "id"]
+fields = ["summary", "start.dateTime", "start.date", "end.dateTime", "end.date", "location", "id"]
 limit = 25
 [actions.upcoming.params.calendarId]
 type = "string"

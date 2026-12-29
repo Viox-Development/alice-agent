@@ -292,6 +292,9 @@ def pick(data: Any, path: str) -> Any:
 
 def render(data: Any, act: Action, limit_chars: int = 12000) -> str:
     """Text to be read by the model: selected fields line-by-line if list, tidy JSON otherwise."""
+    # One page of the service's answer: without saying so, the model takes it for everything there is
+    cut = "\n… there are more results than these (narrow the search or ask for more)" \
+        if act.pick and isinstance(data, dict) and data.get("nextPageToken") else ""
     if act.pick:
         data = pick(data, act.pick)
     if data is None:
@@ -308,7 +311,7 @@ def render(data: Any, act: Action, limit_chars: int = 12000) -> str:
             else:
                 out.append(f"{i}. {_short(row, 300)}")
         more = len(data) - len(rows)
-        return "\n".join(out) + (f"\n… {more} more results" if more > 0 else "")
+        return "\n".join(out) + (f"\n… {more} more results" if more > 0 else "") + cut
     if isinstance(data, dict) and act.fields:
         parts = [f"{f}: {_short(pick(data, f))}" for f in act.fields if pick(data, f) is not None]
         if parts:

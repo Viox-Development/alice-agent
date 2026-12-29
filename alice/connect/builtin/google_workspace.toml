@@ -29,7 +29,7 @@ help = "The same Google OAuth client as Calendar; enable the Drive, Docs and She
 [actions.drive_search]
 summary = "Search Drive files; q is Drive's query language, e.g. name contains 'report'"
 path = "/drive/v3/files"
-query = { fields = "files(id,name,mimeType,modifiedTime,webViewLink)", orderBy = "modifiedTime desc" }
+query = { fields = "nextPageToken,files(id,name,mimeType,modifiedTime,webViewLink)", orderBy = "modifiedTime desc" }
 pick = "files"
 fields = ["name", "id", "mimeType", "modifiedTime", "webViewLink"]
 limit = 25
