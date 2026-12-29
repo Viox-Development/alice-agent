@@ -713,6 +713,7 @@ class Computer(Tool):
         x, y, to_x, to_y = (None if v is None else as_number(v, n) for v, n in
                             ((x, "x"), (y, "y"), (to_x, "to_x"), (to_y, "to_y")))
         from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
+        from alice.safety import asked
 
         end = None
         if action == "drag" and to_x is not None and to_y is not None:
@@ -786,6 +787,9 @@ class Computer(Tool):
                     # Down is positive for the model, as in hands and browser; for the wheel it is negative.
                     pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * notch())
                 msg = f"{action} ({x:.0f},{y:.0f})"
+        from alice import actionlog
+
+        actionlog.log_screen("computer", asked.take_sends())  # the input is in: a later error must not lose the send
         # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
         # the caller never reads a plain "click (10,20)" as success.

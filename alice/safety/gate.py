@@ -99,6 +99,8 @@ _MESSAGE_FIELD = re.compile(
     r"(?<![\w])(?:mesaj|ileti\b|yanıt|cevap|yorum|istem|prompt|message|reply|comment|chat with|ask (?!before)|write to|talk to|send a|"
     r"sohbet|(?:bir )?şey(?:ler)? sor|soru sor)|göndereceğiniz|(?:'|’)[ae] (?:yaz|sor)\b", re.I)
 _LOOKS_FOR = re.compile(r"(?<![\w])(?:ara(?:ma|yın|t)?\b|bul\b|search|find\b|filter|filtre)", re.I)
+# Says outright that a message is written there, whatever the name of who gets it: "Message Ara Güler", "Message #search"
+_TO_SOMEONE = re.compile(r"^\s*(?i:message|reply to|chat with|write to|talk to)\s+[#@A-ZÇĞİÖŞÜ]|(?i:mesaj (?:yaz|gönder)\W*$)")
 _ASKS_SOMEONE = re.compile(r"(?<![\w])(?:ask\b|sor\b)", re.I)  # "Ask or search anything"
 _NO_MESSAGE = re.compile(r"(?<![\w])(?:adres|address|url|konu\b|subject|kime\b|to\b|rename|dosya adı|file name)", re.I)
 _CHAT_WINDOW = re.compile(r"(?<![\w])(?:whatsapp|telegram|discord|slack|messenger|signal|claude|chatgpt|gemini|copilot|microsoft teams)(?![\w])"
@@ -213,6 +215,8 @@ def _word_end(text: str, at: int) -> int:
 def sends_on_enter(name: str, role: str = "", window: str = "") -> bool:
     """Is this the field a message is written in, so that Enter there does what its Send button does? `window`: the title of its
     window, for an app that gives the field no name."""
+    if _TO_SOMEONE.search(name):
+        return True
     if _LOOKS_FOR.search(name) and not _ASKS_SOMEONE.search(name):
         return False
     if _MESSAGE_FIELD.search(name):
@@ -221,6 +225,14 @@ def sends_on_enter(name: str, role: str = "", window: str = "") -> bool:
         return False
     kind = (role or "").strip().lower().replace(" ", "")
     return bool(_CHAT_WINDOW.search(window)) and kind in (*FIELD_ROLES, "", "document", "group", "pane")
+
+
+_MENUS = frozenset({"menu", "menuitem", "menubar", "menubaritem", "axmenuitem", "axmenubaritem", "axmenubutton"})
+
+
+def formats_text(label: str, role: str) -> bool:
+    """A menu called just "Format" holds text styles. "Format…", "Format disk" and a dialog's Format button still ask."""
+    return label.strip().lower() == "format" and role.strip().lower().replace(" ", "") in _MENUS
 
 
 def commits_nothing(label: str, category: str) -> bool:
@@ -287,7 +299,7 @@ class SafetyGate:
             if a.role.strip().lower().replace(" ", "") in FIELD_ROLES and verb != "submit":
                 return GateVerdict(ALLOW, "it puts the caret in a field", 1)
             category = irreversible_category(a.label)
-            if category and commits_nothing(a.label, category):
+            if category and (commits_nothing(a.label, category) or formats_text(a.label, a.role)):
                 return GateVerdict(ALLOW, "it changes only what is shown, or answers a cookie banner", 1)
             if category:
                 return GateVerdict(CONFIRM, f"'{a.label[:60]}' may {_VERB_TEXT[category]}", 1, category)

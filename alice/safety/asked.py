@@ -35,6 +35,7 @@ _ORDER = {
 _HOLDS = re.compile(
     r"\b(gönder|yolla|paylaş|yayınla|tweetle|at|bas)m[ae]\w*|\b(sakın|değil|hayır|dur|bekle|taslak|taslağ\w*|hazırla\w*|eğer|deme|"
     r"önce (bana|bi|bir|sor|göster|bak)|bana (sor|göster)|onay\w*|haber ver\w*|"
+    r"çalışm[ıi]yor\w*|çalışmadı\w*|bozuk|bozuldu|broken|doesn'?t work|isn'?t working|stopped working|"
     r"do not|don'?t|not|never|without|wait|draft|ask me|show me|before|unless|if|until|let me|"
     r"nerede|nasıl|neden|niye|ne zaman|where|how|why|what|which|when|did|does)\b", re.I)
 # A limit for more than the message it stands in: "never send without asking me", "ben bakmadan gönderme"
@@ -44,6 +45,10 @@ _LASTING = re.compile(
 _LIFTED = re.compile(r"\b(sormadan (gönder|yolla|paylaş)\w*|sormana gerek yok|artık sorma|sorma artık|(don'?t|no need to) ask|"
                      r"without asking( me)? (again|any ?more)|stop asking)\b", re.I)
 _POLITE = re.compile(r"\bm[ıi]s[ıi]n\b|\b(can|could|would|will) you\b", re.I)
+# The word naming a button or a feature ("the send button", "Gönder tuşu") orders nothing, unless the button is to be pressed
+_NAMES = re.compile(
+    r"(?P<press>\b(press|click|hit|tap)( on)? )?(\b(the|a|an) )?['\"]?\b(gönder|yolla|paylaş|yayınla|send|publish|post|share)\b['\"]?"
+    r" (button|key|icon|menu|option|function|feature|tuş|buton|düğme|simge|ikon|menü|özelli|seçene)\w*(?P<then> (bas|tıkla)\w*)?", re.I)
 _PASTED = re.compile(r"<pasted_content>.*?(</pasted_content>|\Z)", re.S)
 
 
@@ -51,6 +56,7 @@ def ordered(words: str, category: str) -> bool:
     """Do these words order it?"""
     rx = _ORDER.get(category)
     text = " ".join(_PASTED.sub(" ", words or "").replace("İ", "i").split())
+    text = _NAMES.sub(lambda m: m[0] if m["press"] or m["then"] else " ", text)
     if rx is None or not text or not rx.search(text) or _HOLDS.search(text):
         return False
     return "?" not in text or bool(_POLITE.search(text))

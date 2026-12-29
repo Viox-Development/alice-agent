@@ -789,6 +789,14 @@ def unseen(ctx: ToolContext, action: str) -> str:
             "(do: scroll, at the place) or reflex.")
 
 
+def _sent() -> None:
+    """The input has gone in: a send the gate noted for it is recorded now, whatever fails afterwards."""
+    from alice import actionlog
+    from alice.safety import asked
+
+    actionlog.log_screen("browser", asked.take_sends())
+
+
 # What pressing this element would do, in the words on it. "" for a link to another page: reading a page about "deleting
 # files" is not deleting them.
 BUTTON_JS = """el => {
@@ -796,7 +804,9 @@ BUTTON_JS = """el => {
   if (b.tagName === 'A' && b.getAttribute('role') !== 'button' && /^(https?:|\\/|\\?|[\\w.-]+\\/)/i.test(b.getAttribute('href') || '')) return ['', ''];
   if (b.tagName === 'INPUT' && !['submit', 'button', 'image'].includes(b.type)) return ['', ''];
   const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || b.alt || '').trim();
-  return [t.length > 80 ? '' : t, 'button'];
+  // a long label is cut, not dropped; a long text that is no button at all says nothing about the click
+  const menu = (b.getAttribute('aria-haspopup') || 'false') !== 'false';
+  return [t.length > 80 && !b.matches('button,[role=button],[role=menuitem],input,a') ? '' : t.slice(0, 200), menu ? 'menu' : 'button'];
 }"""
 FIELD_JS = """el => [(el.getAttribute('aria-label') || el.placeholder || el.name || '').slice(0, 80),
   (el.type || '').toLowerCase() === 'password' ? 'password' : 'edit']"""
@@ -806,7 +816,7 @@ SUBMIT_JS = """el => {
   const b = own || (el.tagName !== 'TEXTAREA' && el.form && el.form.querySelector('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]'));
   if (!b) return ['', ''];
   const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || '').trim();
-  return [t.length > 80 ? '' : t, 'button'];
+  return [t.slice(0, 200), 'button'];
 }"""
 
 
@@ -1111,6 +1121,7 @@ class Browser(Tool):
             before = _dom_signature(b)
             views.rest(shown, drive.speed(ctx.config).preview)
             loc.click(timeout=8000)
+            _sent()
             _settle(page, 600)
             # Verified only when the URL or DOM really changed; no readable state means no verdict claimed here
             # (the snapshot below still shows the page as it is).
@@ -1148,6 +1159,7 @@ class Browser(Tool):
             ctx.state["last_outcome"] = outcome
             if submit:
                 loc.press("Enter")
+                _sent()
                 _settle(page, 1000)
             return snap(f"typed: [{element_id}]", outcome)
         if action == "select":
@@ -1176,6 +1188,7 @@ class Browser(Tool):
                 _ask_first(ctx, "click", page.locator(":focus").first, BUTTON_JS)
             before = _dom_signature(b)
             page.keyboard.press(keys)
+            _sent()
             _settle(page, 500)
             outcome = None
             after = _dom_signature(b) if before is not None else None
