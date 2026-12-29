@@ -817,7 +817,11 @@ def _apply_packaged(info: UpdateInfo, root: Path, say: Callable[[str], None]) ->
         if err or release.get("tag") != info.tag:
             return False, err or _("the release changed while updating; try again")
     work = alice_home() / "tmp" / "update"
-    outcome, msg = pkgupdate.apply(root, release, work, smoke_test, say)
+
+    def swapped(tag: str) -> None:  # before the smoke test, as for a git install
+        write_state(update_from=info.local, update_to=tag, pending_health=tag, bad_boots=0)
+
+    outcome, msg = pkgupdate.apply(root, release, work, smoke_test, say, swapped=swapped)
     if outcome == "setup":
         info.handoff = True
         write_state(update_from=info.local, update_to=info.tag, last_update=time.time(), changes=info.commits, announced_app=False,
@@ -826,6 +830,8 @@ def _apply_packaged(info: UpdateInfo, root: Path, say: Callable[[str], None]) ->
     if outcome == "rolled":
         bads = [b for b in (read_state().get("bad") or []) if b != info.tag][-20:] + [info.tag]
         write_state(bad=bads)
+        if local_commit(root) == info.local:
+            write_state(pending_health="", bad_boots=0)
         return False, _("the new version could not start; went back to the previous version") + f": {msg}"
     if outcome != "updated":
         return False, msg

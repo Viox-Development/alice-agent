@@ -269,8 +269,8 @@ def run_setup(exe: Path) -> None:
 
 
 def apply(root: Path, release: dict[str, Any], work: Path, smoke: Callable[[Path], str],
-          say: Callable[[str], None] = lambda _m: None, start_setup: Callable[[Path], None] = run_setup
-          ) -> tuple[str, str]:
+          say: Callable[[str], None] = lambda _m: None, start_setup: Callable[[Path], None] = run_setup,
+          swapped: Callable[[str], None] = lambda _tag: None) -> tuple[str, str]:
     """Install `release` into `root`. Returns (outcome, message): outcome is "updated" (source swapped, restart
     to use it), "setup" (the installer is running and will reopen ALICE), "rolled" (the new source failed its smoke
     test, the old one is back) or "" (nothing changed)."""
@@ -308,9 +308,13 @@ def apply(root: Path, release: dict[str, Any], work: Path, smoke: Callable[[Path
         return "", _("could not unpack the update: {error}", error=str(e)[:200])
     finally:
         zpath.unlink(missing_ok=True)
+    # From here the new code is what starts next: a quit during the test below must find it named, with the way back.
+    before = str(stamp(root).get("tag") or "")
+    _write_stamp(root, tag=tag)
+    swapped(tag)
     problem = smoke(root)
     if problem:
-        restore(root)
+        if restore(root):
+            _write_stamp(root, tag=before)
         return "rolled", problem
-    _write_stamp(root, tag=tag)
     return "updated", tag
