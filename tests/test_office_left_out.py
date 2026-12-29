@@ -46,3 +46,21 @@ def test_sheet_rows_and_columns_left_out_are_said(tmp_path, monkeypatch):
     assert docread.extract(_book(tmp_path / "rows.xlsx", row * 3), 10_000).cut
     assert docread.extract(_book(tmp_path / "cols.xlsx", "<row>" + "<c><v>1</v></c>" * 3 + "</row>"), 10_000).cut
     assert not docread.extract(_book(tmp_path / "all.xlsx", row * 2), 10_000).cut
+
+
+def test_slides_come_in_the_order_of_the_presentation(tmp_path):
+    ns = 'xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"'
+    a = 'xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"'
+
+    def slide(t):
+        return f"<p:sld {ns} {a}><a:p><a:r><a:t>{t}</a:t></a:r></a:p></p:sld>"
+
+    f = _zip(tmp_path / "a.pptx", {
+        "ppt/presentation.xml": f'<p:presentation {ns} {R}><p:sldIdLst><p:sldId id="256" r:id="b"/>'
+                                '<p:sldId id="257" r:id="a"/></p:sldIdLst></p:presentation>',
+        "ppt/_rels/presentation.xml.rels": '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">'
+                                           '<Relationship Id="a" Target="slides/slide1.xml"/>'
+                                           '<Relationship Id="b" Target="slides/slide2.xml"/></Relationships>',
+        "ppt/slides/slide1.xml": slide("Closing"), "ppt/slides/slide2.xml": slide("Opening")})
+    text = docread.extract(f, 10_000).text
+    assert text.index("Opening") < text.index("Closing")

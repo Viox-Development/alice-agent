@@ -23,6 +23,7 @@ W = "{http://schemas.openxmlformats.org/wordprocessingml/2006/main}"
 A = "{http://schemas.openxmlformats.org/drawingml/2006/main}"
 S = "{http://schemas.openxmlformats.org/spreadsheetml/2006/main}"
 R = "{http://schemas.openxmlformats.org/officeDocument/2006/relationships}"
+P = "{http://schemas.openxmlformats.org/presentationml/2006/main}"
 PR = "{http://schemas.openxmlformats.org/package/2006/relationships}"
 
 
@@ -276,11 +277,23 @@ def xlsx_html(z: zipfile.ZipFile, max_rows: int = MAX_ROWS, max_cols: int = MAX_
 
 
 # ----------------------------------------------------------------------- PowerPoint
+def _slide_order(z: zipfile.ZipFile, names: list[str]) -> list[str]:
+    """The slides as the presentation shows them: moving one there does not rename its file."""
+    root, rels = _part(z, "ppt/presentation.xml"), _part(z, "ppt/_rels/presentation.xml.rels")
+    if root is None or rels is None:
+        return names
+    targets = {r.get("Id"): r.get("Target", "") for r in rels}
+    listed = [targets.get(s.get(R + "id"), "") for s in root.iter(P + "sldId")]
+    order = [t.lstrip("/") if t.startswith("/") else "ppt/" + t for t in listed]
+    order = [n for n in order if n in names]
+    return order or names
+
+
 def pptx_html(z: zipfile.ZipFile, slide_label: str = "Slide") -> str:
     names = sorted((n for n in z.namelist() if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)),
                    key=lambda n: int(re.search(r"(\d+)", n.rsplit("/", 1)[1]).group(1)))  # type: ignore[union-attr]
     out = []
-    for i, n in enumerate(names, 1):
+    for i, n in enumerate(_slide_order(z, names), 1):
         root = _part(z, n)
         if root is None:
             continue
