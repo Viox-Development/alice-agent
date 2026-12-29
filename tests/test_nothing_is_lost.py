@@ -73,7 +73,7 @@ def test_a_review_that_nobody_wrote_is_no_clean_review(monkeypatch, tmp_path):
 
 
 def test_a_deep_review_says_which_part_is_missing(monkeypatch, tmp_path):
-    def one(_cfg, _router, _cwd, _title, _diff, focus):
+    def one(_cfg, _router, _cwd, _title, _diff, focus, _live=None):
         if focus == review.DEEP[0]:
             raise review.NoAnswer("x")
         return []

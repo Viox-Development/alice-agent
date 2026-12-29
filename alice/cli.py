@@ -93,6 +93,10 @@ HELP = """[bold]Commands[/]
   /status, /context           this chat's model, mode, folder / how full the context is
   /diff                       the files ALICE changed in this chat
   /recap                      a short summary of where this chat is
+  /review, /security-review   look over the changes for mistakes / for security holes
+  /verify                     check that the last change really works
+  /deep-research <topic>      research on the web with several helpers
+  /writing-style              learn or change how ALICE writes for you
   /simplify [scope]           clean up the changed code (it edits the files; /review only reports)
   /doctor, /config            check the setup / where the settings file is
   /free                       give back the memory ALICE isn't using, before a game or a local model
@@ -1246,7 +1250,11 @@ def app_cmd(argv: list[str]) -> int:
     if added:
         state.ui.info(_("New key fields arrived: {names}. You can enter them in Connections → Model keys and accounts.", names=", ".join(added)))
     rb = updater.consume_rollback("app")
-    if rb:
+    if rb and rb.get("ok") is False:
+        state.ui.info(_("The last update ({old}) didn't start, and going back to the previous version didn't work completely. "
+                        "Install ALICE again over this one; your chats and settings stay. Reason: {reason}", old=str(rb.get("from"))[:7],
+                        reason=rb.get("reason")))
+    elif rb:
         state.ui.info(_("The last update ({old}) didn't start, so it went back to the previous version ({new}). "
                         "Reason: {reason}. It will update by itself when a fix arrives.", old=str(rb.get("from"))[:7],
                         new=str(rb.get("to"))[:7], reason=rb.get("reason")))

@@ -570,8 +570,11 @@ def announce_update(core, updater) -> None:
 
     rb = updater.consume_rollback("core")
     if rb:
-        core.notifier.send(Notification(_("ALICE update rolled back"),
-                                        _("The new version could not start; went back to the previous version ({reason}).", reason=rb.get("reason")),
+        back = _("The new version could not start; went back to the previous version ({reason}).", reason=rb.get("reason")) \
+            if rb.get("ok") is not False else \
+            _("The new version could not start, and going back didn't work completely ({reason}). Install ALICE again over this one.",
+              reason=rb.get("reason"))
+        core.notifier.send(Notification(_("ALICE update rolled back") if rb.get("ok") is not False else _("ALICE needs your help"), back,
                                         "warn", "core", kind="info"))
     ann = updater.consume_announcement("core")
     if not ann:

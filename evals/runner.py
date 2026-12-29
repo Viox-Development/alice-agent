@@ -175,7 +175,7 @@ def _dated(pattern: str, chk: dict[str, Any], now: datetime | None = None) -> st
     now = now or (datetime.now(timezone(timedelta(hours=float(chk["utc"])))) if "utc" in chk else datetime.now())
     day = now + timedelta(days=int(chk.get("days", 0)))
     ago = [now - timedelta(minutes=m) for m in range(CLOCK_MINUTES + 1)]
-    times = [rf"0?{t.hour}[:.]{t.minute:02}" for t in ago]
+    times = [rf"0?{t.hour}[:.]{t.minute:02}(?!\s*[ap]\.?m)" for t in ago]
     times += [rf"0?{t.hour % 12 or 12}[:.]{t.minute:02}\s*{'p' if t.hour >= 12 else 'a'}\.?m" for t in ago]
     return (pattern.replace("{time}", rf"(?<!\d)(?:{'|'.join(times)})(?!\d)")
             .replace("{weekday}", rf"\b(?:{WEEKDAYS[day.weekday()]})").replace("{day}", rf"(?<!\d)0?{day.day}(?!\d)"))

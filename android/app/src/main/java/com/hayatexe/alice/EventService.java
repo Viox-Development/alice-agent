@@ -57,7 +57,7 @@ public class EventService extends Service {
     private final Set<String> seenReminders = java.util.Collections.synchronizedSet(new HashSet<>());  // shown from the stream: not again from the poll
 
     static void start(Context c) {
-        if (!Prefs.configured(c) || !Prefs.notifications(c)) return;
+        if (!Prefs.configured(c)) return;
         if (Build.VERSION.SDK_INT >= 33 && c.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) return;
         try {
             c.startForegroundService(new Intent(c, EventService.class));

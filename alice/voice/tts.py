@@ -838,13 +838,13 @@ class TTSRouter:
 
         if self.cache is None:
             return False
-        text = normalize(text)
+        text = normalize(text) if speech_language() == "tr" else text
         return any(self.cache._file(e.name, emotion, text).exists() for e in self.order())
 
     def synth(self, text: str, emotion: str = "calm") -> Audio:
         from alice.voice.spoken_numbers import normalize
 
-        text = normalize(text)
+        text = normalize(text) if speech_language() == "tr" else text
         errors = []
         now = time.monotonic()
         order = self.order()

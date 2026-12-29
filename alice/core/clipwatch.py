@@ -29,7 +29,9 @@ def history_path() -> Path:
 
 def looks_secret(text: str) -> bool:
     t = text.strip()
-    if _TOKEN.match(t):
+    from alice.tools.github import SECRET_RX
+
+    if _TOKEN.match(t) or SECRET_RX.search(t):
         return True
     if " " in t or not (8 <= len(t) <= 64) or t.startswith(("http://", "https://", "www.")):
         return False

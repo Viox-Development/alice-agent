@@ -137,7 +137,9 @@ def test_claude_thinking_off_keeps_the_effort():
         "thinking": {"type": "disabled"}, "reasoning_effort": "high"}
     assert thinking.params("anthropic", "claude-opus-5-5", "high") == {"reasoning_effort": "high"}
     assert thinking.params("anthropic", "claude-opus-5-5", "default") == {}
-    assert thinking.params("anthropic", "claude-haiku-5", "xhigh") == {"reasoning_effort": "high"}
+    assert thinking.params("anthropic", "claude-opus-4-6", "xhigh") == {"reasoning_effort": "high"}
+    assert thinking.params("anthropic", "claude-haiku-5-5", "xhigh") == {"reasoning_effort": "xhigh"}
+    assert thinking.params("anthropic", "claude-haiku-4-5", "high") == {}  # takes no effort at all
 
 
 def test_one_knob_apis_map_off_to_none_and_on_to_an_effort():

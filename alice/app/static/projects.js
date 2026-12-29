@@ -240,11 +240,12 @@ async function refreshProject() {
     if (!d0 || d0.ok === false || !d0.id) { toast((d0 && d0.error) || _("Could not open the project")); closeProject(); loadProjects(); return; }
     pr.sel = pickThread(d0);
   }
+  const mine = pr.asked = (pr.asked || 0) + 1;
   const sel = pr.sel !== "__log" ? pr.sel : "";  // "__council": project councils, "__preview": site preview
   const q = `/api/project?id=${encodeURIComponent(pr.id)}` + (sel ? `&member=${encodeURIComponent(sel)}` : "");
   const [d, df] = await Promise.all([api(q),
     pr.tab === "diff" && sel && !["alice", "__council", "__timeline", "__preview"].includes(sel) ? api(`/api/project/diff?id=${encodeURIComponent(pr.id)}&member=${encodeURIComponent(sel)}`) : null]);
-  if (S.proj !== pr) return;
+  if (S.proj !== pr || mine !== pr.asked) return;  // a newer one is on its way, for the thread that is open now
   if (!d || d.ok === false || !d.id) { toast((d && d.error) || _("Could not open the project")); closeProject(); loadProjects(); return; }
   pr.data = d;
   pr.diff = df ? df.diff || "" : null;
@@ -916,7 +917,7 @@ function councilCard(c, target, latest) {
   const live = fs.filter((f) => f.status !== "refuted"), dead = fs.filter((f) => f.status === "refuted");
   if (fs.length) {
     const n = (st) => fs.filter((f) => f.status === st).length;
-    card.appendChild(el("div", "cc-sub", [_("Findings"), n("confirmed") ? _("{n} verified", { n: n("confirmed") }) : "", n("unclear") ? `${n("unclear")} belirsiz` : "",
+    card.appendChild(el("div", "cc-sub", [_("Findings"), n("confirmed") ? _("{n} verified", { n: n("confirmed") }) : "", n("unclear") ? _("{n} unclear", { n: n("unclear") }) : "",
       dead.length ? _("{n} refuted", { n: dead.length }) : ""].filter(Boolean).join(" · ")));
     const box = el("div", "cc-findings");
     for (const f of live) box.appendChild(findingRow(f));

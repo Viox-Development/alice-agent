@@ -405,6 +405,8 @@ class Triggers:
         from alice.core.schedule import Cron
 
         base = st.get("last_fire") or st.get("armed") or task.created
+        if base > now + 86400:
+            base = now  # written while the clock was ahead
         if not st.get("armed"):
             self.book.set_state(task.id, armed=now)
         nxt = Cron(str(t["cron"])).next_after(datetime.fromtimestamp(base)).timestamp()
@@ -676,9 +678,9 @@ class TaskRunner:
         for a in self.book.answered():
             self._start(f"ap:{a.id}", self._followup, a)
         for task in self.book.list():
-            if not task.enabled or task.id in self.running:
-                continue
-            if now - float(self.book.state(task.id).get("last_fire") or 0) < MIN_GAP:
+            if task.id in self.running or not task.enabled and not self.book.state(task.id).get("run_now"):
+                continue  # a task that is switched off runs all the same when the user presses "Run now"
+            if 0 <= now - float(self.book.state(task.id).get("last_fire") or 0) < MIN_GAP:
                 continue
             try:
                 fire = self.triggers.check(task, now)
@@ -814,8 +816,8 @@ TEMPLATES: list[dict[str, Any]] = [
                        "note: one thing that went well, the single most important thing to fix (with concrete numbers: "
                        "G, speed, fuel, landing) and one exercise for the next flight. Look at your earlier notes and "
                        "tell me about progress; save what you learn from each flight with `task_note`.",
-     # the flight debrief event's title, which the core writes in Turkish
-     "trigger": {"type": "event", "kind": "flight", "match": "Uçuş değerlendirmesi"},
+     # the flight debrief event's title, which the core writes in the language it speaks
+     "trigger": {"type": "event", "kind": "flight", "match": "Uçuş değerlendirmesi|Flight debrief"},
      "tools": ["flight", "now"], "permission": "read", "role": "brain"},
 ]
 

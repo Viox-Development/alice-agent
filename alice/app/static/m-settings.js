@@ -77,7 +77,7 @@ function openSettings() {
     body.appendChild(el("p", "mx-lead", ALICE_WEB ? _("A change here counts in every browser you sign in to.") : _("The same settings as on the computer. A change here is a change there.")));
     for (const [group, pages] of SX_PAGES) {
       const sec = mxSec(body, group);
-      for (const [tab, label] of pages) mxGo(sec, label, "", () => sxPhoneOpen(tab));
+      for (const [tab, label] of pages) if (tab !== "keys") mxGo(sec, label, "", () => sxPhoneOpen(tab));
     }
   }, _("More"));
 }

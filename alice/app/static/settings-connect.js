@@ -69,7 +69,7 @@ SX_DRAW.connect = async () => {
       s.appendChild(sxKey(parts, what && !parts.every((p) => p.set) ? { sub: what() } : {}));
     }
   }
-  sxNewService(page);
+  if (!SX_PHONE) sxNewService(page);  // it opens a file on the computer
   return page;
 };
 /* A service of your own (#1158, item 7: it used to be a command line): ALICE writes an empty

@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import re
 
-from alice.i18n import speech_language
+from alice.i18n import speech_language, spoken
 from alice.voice.spoken_numbers import normalize as normalize_numbers
 from alice.voice.spoken_numbers import say_ordinal
 
@@ -126,7 +126,7 @@ class SentenceSplitter:
         self.buf += delta
         out = []
         while self.buf.count("```") % 2 == 0:  # do not split before the code block is closed
-            self.buf = re.sub(r"```.*?```", "Kodu ekrana yazdım.\n", self.buf, flags=re.S)
+            self.buf = re.sub(r"```.*?```", lambda _m: spoken("I wrote the code on the screen.") + "\n", self.buf, flags=re.S)
             cut = next((m.end() for m in _END.finditer(self.buf)
                         if (m.end() >= self.min_chars or "\n" in m.group(0)) and not _holds(self.buf, m)), None)
             if cut is None:

@@ -169,13 +169,15 @@ RULES: tuple[_Rule, ...] = (
     _Rule(("cliproxy",), _c("off on", "low medium high xhigh max", "effort_none"), prefixes=_GPT, contains=("gpt-6",)),
     _Rule(("cliproxy",), _c("off on", "low medium high xhigh", "effort_none"), prefixes=_GPT),
     # Claude API: thinking adaptive or disabled (forced "enabled" needs a token budget, deprecated on adaptive
-    # models) and a separate output_config.effort, which also counts with thinking off. Haiku has no xhigh. The newer ones
+    # models) and a separate output_config.effort, which also counts with thinking off. 4.6 has no xhigh. The newer ones
     # always think and answer "disabled" with a 400 (platform.claude.com, thinking configuration, 2026-12): for them the
     # nearest to "off" is the lowest effort.
     _Rule(("anthropic",), _c("auto", "low medium high xhigh max", "anthropic", default_mode="auto"), contains=ALWAYS_THINK),
     _Rule(("cliproxy",), _c("auto", "low medium high xhigh max", "effort_none"), prefixes=("claude-",), contains=ALWAYS_THINK),
+    # No effort and no adaptive thinking there (platform.claude.com, effort, 2026-12): nothing to choose, nothing is sent.
+    _Rule(("anthropic",), _c("", "", "none"), contains=("claude-3", "haiku-4", "sonnet-4-5", "sonnet-4-2", "opus-4-1", "opus-4-2")),
     _Rule(("anthropic",), _c("off auto", "low medium high max", "anthropic", default_mode="auto",
-                             effort_when_off=True), contains=("haiku",)),
+                             effort_when_off=True), contains=("opus-4-6", "sonnet-4-6")),
     _Rule(("anthropic",), _c("off auto", "low medium high xhigh max", "anthropic", default_mode="auto",
                              effort_when_off=True)),
     # CLIProxy's OpenAI-compatible endpoint turns reasoning_effort into Claude's adaptive thinking; "none" = off.

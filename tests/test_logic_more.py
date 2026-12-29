@@ -642,6 +642,9 @@ def test_council_tool_reads_paths_and_review_rules(monkeypatch, tmp_path):
         def run(self):
             return {"karar": "kabul"}
 
+        def stop(self):
+            pass
+
     monkeypatch.setattr(council, "Council", FakeCouncil)
     monkeypatch.setattr(council, "report", lambda snap: f"rapor: {snap['karar']}")
     (tmp_path / "a.py").write_text("print('a')", encoding="utf-8")

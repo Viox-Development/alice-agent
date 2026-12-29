@@ -1007,6 +1007,10 @@ def watch_health(delay: float = HEALTHY_AFTER) -> None:
 
     if not read_state().get("pending_health"):
         return
+    import atexit
+
+    # Closed by the user before that: no bad start. A crash leaves its exception behind.
+    atexit.register(lambda: None if getattr(sys, "last_type", None) else ended_well())
     t = threading.Timer(delay, boot_healthy)
     t.daemon = True
     t.start()

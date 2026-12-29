@@ -1663,7 +1663,7 @@ class AppState:
                                on_done=self._resume_done)
         self._update_waits = (10.0, 60.0)  # initial check, subsequent rounds (s)
         self._stt = None
-        self._stt_keys = 0
+        self._stt_keys: int | None = None  # what the transcriber was made for; None: nobody made it here
         # MCP servers (npx launched ones can be slow) should not block the UI. Servers belong to the app, not chat:
         # a closing chat should not terminate them; their tools should pass to subsequent chats as well.
         self.run_in_worker(self._attach_mcp)
@@ -2106,6 +2106,7 @@ class AppState:
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
+        self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
         return {"ok": True}
 
     def clear_session(self, sid: str = "") -> dict[str, Any]:
@@ -3151,7 +3152,10 @@ class AppState:
     def assistant_values(self) -> dict[str, Any]:
         """The config.toml values the Settings window may change, as "section.key": value. Pages that show only these
         read them here, without the health checks and lists /api/assistant also builds."""
-        return {f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS}
+        from alice import timeline
+
+        return {**{f"{sec}.{key}": (self.cfg.data.get(sec) or {}).get(key) for sec, key in self.ASSISTANT_SETTINGS},
+                "timeline.supported": timeline.recording_supported()}
 
     def assistant(self) -> dict[str, Any]:
         from alice.connect import oauth, store
@@ -5162,7 +5166,7 @@ class AppState:
         # Another language counts at once too: English was written down as Turkish until ALICE was started again.
         keys = hash((*(sorted(os.environ.items()) if hosts.place() == hosts.WEB else ()), ui_language(),
                      str(self.cfg.data.get("voice", {}).get("language", "auto"))))
-        if self._stt is None or keys != self._stt_keys:
+        if self._stt is None or self._stt_keys not in (None, keys):
             self._stt, self._stt_keys = make_stt(self.cfg), keys
 
         text = self._stt.transcribe_file(data, filename)
@@ -6934,6 +6938,7 @@ def make_handler(state: AppState):
                                 continue
                             if ref == "reset":
                                 c.router.role_overrides.pop(role, None)
+                                c.pending_model = None  # a pick that waited for the turn's end put the model back
                             else:
                                 c.router.role_overrides[role] = [ref]
                             state.keep_pick(c)

@@ -1220,6 +1220,11 @@ class Team:
         """An agent of this project knows whether outside content was read, by whichever of them."""
         if self.outside:
             guard.mark(ctx, self.outside)
+        from alice.modes.policy import PARENT_KEY
+
+        chat = getattr(self.parent_ctx, "state", None)
+        if isinstance(chat, dict) and ctx is not None:
+            ctx.state[PARENT_KEY] = chat.get(PARENT_KEY) or chat  # and works in the mode the chat is in now
 
     def _make_agent(self, m: Member):
         from alice.agent import Agent

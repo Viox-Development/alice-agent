@@ -1407,7 +1407,7 @@ function sessionMenu(anchor, s) {
       if (!(await confirmDialog(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete")))) return;
       const r = await api("/api/session/delete", { id: s.id });
       if (r && r.ok === false) return toast(r.error || _("Could not delete"));
-      if (s.id === S.status.session) newChat();
+      leaveDeleted(s.id);
       loadSessions();
     });
   }, "right", true);
@@ -1539,6 +1539,15 @@ async function clearChat_() {
   if (typeof leaveCloud === "function") leaveCloud();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
   return true;
+}
+// The chat in front was deleted, here or on the phone: what is written on in it would not be kept. Both the answer and the event say so.
+let LEFT = "";
+async function leaveDeleted(id) {
+  if (id !== S.status.session || LEFT === id) return false;
+  LEFT = id;
+  const ok = await newChat();
+  if (!ok) LEFT = "";
+  return ok;
 }
 async function newChat() {
   if (S.proj) closeProject();

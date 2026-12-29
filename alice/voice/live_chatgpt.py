@@ -23,7 +23,7 @@ from alice import tool_results
 from alice.i18n import _, speech_language
 from alice.tools.base import ToolResult
 from alice.voice import on_screen
-from alice.voice.live import AudioOut, CutIn, LiveError, LiveUI, NoAnswer, ProxyDown, sanitize_schema, tool_names
+from alice.voice.live import DENIED, AudioOut, CutIn, LiveError, LiveUI, NoAnswer, ProxyDown, sanitize_schema, tool_names
 
 REALTIME_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
@@ -1034,6 +1034,8 @@ class RealtimeSession(CutIn):
             res = self._run_tool(call)
             text = res.text if isinstance(res, ToolResult) else str(res)
             name = call.get("function", {}).get("name") or ""
+            if getattr(res, "is_error", False) and any(w in text for w in DENIED):
+                text = "approval needed: ask the user briefly; if they say yes, repeat the same call."  # else a yes changed nothing
             if name == "think" and not getattr(res, "is_error", False):
                 thought = text
             outputs.append({"type": "function_call_output", "call_id": call["id"],

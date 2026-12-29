@@ -253,6 +253,7 @@ class TaskRunner:
     def _agent(self, verify: bool = False):
         from alice.agent import Agent
         from alice.permissions import Permissions
+        from alice.prompts import for_helper
 
         parent = self.ctx.state.get("agent")
         if parent is None or self.ctx.router is None:
@@ -260,7 +261,7 @@ class TaskRunner:
         tools = [t for n, t in parent.tools.items() if n not in HIDDEN]
         perms = Permissions("plan") if verify else parent.permissions
         child = Agent(parent.config, parent.router, tools, self.ctx, perms, _TaskUI(self), parent.decider,
-                      system_prompt=parent.messages[0]["content"], is_child=True)
+                      system_prompt=for_helper(parent.messages[0]["content"]), is_child=True)
         child.stream = False
         child.role = "brain"
         run_tool = self.hooks.get("run_tool")

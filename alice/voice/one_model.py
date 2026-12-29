@@ -940,7 +940,7 @@ class OneModelSession(ScreenSession):
         from alice.voice.live import monitor_layout
 
         out = super()._setup(model, extras)
-        voice = live_mind.VOICE.format(language=speech_language_name(self.cfg.data.get("voice", {}).get("language", "auto")),
+        voice = live_mind.voice_part(getattr(self, "think", True) is not False).format(language=speech_language_name(self.cfg.data.get("voice", {}).get("language", "auto")),
                                        names=", ".join(self.names()), monitors=monitor_layout())
         # Not today's instructions with these behind them: the two said the opposite of each other about the screen (live_mind.py)
         out["setup"]["systemInstruction"]["parts"][0]["text"] = live_mind.instructions(

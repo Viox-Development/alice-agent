@@ -177,7 +177,7 @@ pip_quiet -e "." || die "Package install failed (above; full log: $LOG)."
 if [ "$ALL" = 1 ]; then
     # Everything at once (scripts, developers). Normally the app's setup wizard installs only what you pick.
     say "Installing every optional feature ..."
-    pip_quiet -e ".[computer,browser,core,voice,home,claude,timeline]" ||
+    pip_quiet -e ".[app,computer,browser,core,voice,home,claude,timeline]" ||
         warn "Some optional packages failed; ALICE still runs without them."
     # Voice's microphone package (sounddevice) needs the PortAudio system library on Linux, which pip can't install:
     # without it voice failed later, after a "successful" install (#1189).

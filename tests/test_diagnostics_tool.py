@@ -127,17 +127,17 @@ def test_app_state_processes_section_says_when_none(ctx, state):
     assert "No active background processes." not in AppState().run(ctx).text
 
 
-def test_app_state_config_prefers_a_brain_list(tmp_path, state, monkeypatch):
+def test_app_state_names_the_models_of_the_brain_chain(tmp_path, state, monkeypatch):
     monkeypatch.setenv("ALICE_HOME", str(tmp_path / "home"))
-    cfg = SimpleNamespace(brain=["chain-first", "chain-second"], roles={"brain": "ignored"})
+    cfg = SimpleNamespace(roles={"brain": ["chain-first", "chain-second"]})
     text = AppState().run(ToolContext(cwd=tmp_path, config=cfg), section="config").text
-    assert "Model: chain-first" in text
+    assert "Model: chain-first, chain-second" in text
     assert f"Working folder: {tmp_path}" in text
     assert f"ALICE Home: {tmp_path / 'home'}" in text
 
 
-@pytest.mark.parametrize("cfg", [SimpleNamespace(brain=[], roles=None), SimpleNamespace(roles={}),
-                                 SimpleNamespace(brain="not-a-list", roles={"brain": None})])
+@pytest.mark.parametrize("cfg", [SimpleNamespace(roles=None), SimpleNamespace(roles={}),
+                                 SimpleNamespace(roles={"brain": None})])
 def test_app_state_config_falls_back_to_default_model(tmp_path, state, cfg):
     text = AppState().run(ToolContext(cwd=tmp_path, config=cfg), section="config").text
     assert "Model: default" in text

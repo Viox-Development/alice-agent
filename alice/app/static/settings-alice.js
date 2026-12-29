@@ -31,8 +31,7 @@ SX_DRAW.general = async () => {
         sxSwitch(!!PREFS.panel, (on) => (on ? openPanel() : closePanel()))));
   }
   // the little companion beside the chat box: it is how ALICE looks, so it is here and not with the safety settings
-  const buddy = sxSection(page, "BUDDY");
-  buddy.append(
+  if (!SX_PHONE) sxSection(page, "BUDDY").append(
     sxLine("BUDDY", _("The little companion next to the chat box; talking feeds it, petting cheers it up"),
       sxSwitch(v["buddy.enabled"] !== false && !(window.buddyHidden && window.buddyHidden()), async (on) => {
         const ok = await sxSet("buddy", "enabled", on, "BUDDY");

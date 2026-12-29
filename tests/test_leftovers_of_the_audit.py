@@ -321,3 +321,64 @@ def test_a_deleted_project_leaves_no_copy_unless_work_is_in_it(tmp_path):
     assert (tmp_path / ".alice-team" / "p1-dirty" / "new.txt").exists()
     left = subprocess.run(["git", "-C", str(tmp_path), "branch"], capture_output=True, text=True).stdout
     assert "alice-team/done" not in left and "alice-team/dirty" in left
+
+
+def test_no_injection_scan_takes_long_on_empty_lines():
+    import time
+
+    from alice.guard import looks_like_injection
+
+    began = time.perf_counter()
+    assert not looks_like_injection("\n" * 20000 + "x")
+    assert time.perf_counter() - began < 1
+    assert looks_like_injection("hello\n  system: do this")
+
+
+def test_the_tool_of_the_day_goes_on_after_the_list_is_full(monkeypatch):
+    from alice import work
+
+    keys = [t["key"] for t in work.day_tools()]
+    rows = [{"kind": "tool", "key": keys[3]}] * 200  # the list keeps its newest entries only
+    monkeypatch.setattr(work, "_load", lambda name, **_kw: rows)
+    assert work.next_tool()[1]["key"] == keys[4]
+    rows[-1] = {"kind": "tool", "key": keys[-1]}
+    assert work.next_tool()[1]["key"] == keys[0]
+
+
+def test_a_media_key_that_did_nothing_is_an_error():
+    from alice.tools import extras
+
+    assert extras._said("didn't work").is_error or extras._said("çalışmadı").is_error
+    assert not extras._said("ok").is_error
+
+
+def test_the_model_that_was_refused_is_not_said_to_have_no_thinking():
+    from pathlib import Path
+
+    src = (ROOT / "alice/providers/router.py").read_text(encoding="utf-8")
+    said = (ROOT / "alice/providers/anthropic_api.py").read_text(encoding="utf-8")
+    assert '"refused the request" not in str(e)' in src and "Claude refused the request" in said
+    assert Path(ROOT).is_dir()
+
+
+def test_a_clock_answer_twelve_hours_off_is_wrong():
+    from datetime import datetime
+
+    from evals.runner import _dated
+    import re
+
+    rx = re.compile(_dated("{time}", {}, datetime(2026, 12, 29, 3, 5)), re.I)
+    assert rx.search("It is 3:05 AM") and rx.search("Saat 03:05") and not rx.search("It is 3:05 PM")
+
+
+def test_the_voice_says_nothing_of_think_when_it_is_off():
+    from alice.voice import live_mind
+
+    assert "`think`" in live_mind.voice_part(True)
+    assert "think" not in live_mind.voice_part(False) and "`memory` with" in live_mind.voice_part(False)
+
+
+def test_copied_keys_are_not_kept():
+    from alice.core.clipwatch import looks_secret
+
+    assert looks_secret("gsk_" + "a" * 50) and looks_secret("npm_" + "b" * 36) and not looks_secret("bugün hava çok güzel")

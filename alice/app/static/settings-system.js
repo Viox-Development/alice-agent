@@ -177,6 +177,7 @@ function sxCoreParts(parts, v) {
     sxLine(_("Next view"), _("Goes through what it shows"), sxHotkey(v, "hud", "mode_hotkey", _("Next view"))),
     sxLine(_("Missed notifications"), _("Shows the last ones it didn't show"), sxHotkey(v, "hud", "history_hotkey", _("Missed notifications"))));
   pcOnly(hud, "desktop");
+  if (v["timeline.supported"] === false) return;  // only Windows says which window is in front and where it is
   const tl = sxSection(parts, _("Screen text timeline"), _("Keeps the text on your screen, encrypted, so you can ask \"find the link shared on Discord last week\". No pictures are kept; nothing in games, password managers and private browser windows.") + " " + restart);
   tl.append(
     sxLine(_("Keep a timeline"), "", sxOnOff(v, "timeline", "enabled", _("Keep a timeline"))),

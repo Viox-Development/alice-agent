@@ -264,11 +264,12 @@ def test_paused_task_and_min_gap(book):
     t = book.save(Task("A", "b", enabled=False))
     agent = FakeAgent()
     r, _ = runner(book, agent)
-    book.set_state(t.id, run_now=True)
     assert r.tick() == []
+    book.set_state(t.id, run_now=True)
+    assert r.tick() == [t.id]  # "Run now" runs a paused one too, and it stays paused
+    assert book.get(t.id).enabled is False
     t.enabled = True
     book.save(t)
-    assert r.tick() == [t.id]
     book.set_state(t.id, run_now=True)
     assert r.tick() == []  # ran less than a minute ago
 

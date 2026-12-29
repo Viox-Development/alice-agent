@@ -471,7 +471,9 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
                         "go on without it, or say what is left.")
             elif sub.status != "stopped" and callable(deliver):
                 deliver((f"[Subagent {sub.id} · {sub.label} {'finished' if sub.status == 'done' else 'failed'}]\n"
-                        f"{guard.result(sub.outside, sub.result[:6000])}\n\n(To continue it: task id={sub.id} prompt=...)"))
+                        f"{guard.result(sub.outside, sub.result[:6000])}"
+                        + (f"\n[cut: the report has {len(sub.result)} characters. Ask it for the rest]" if len(sub.result) > 6000 else "")
+                        + f"\n\n(To continue it: task id={sub.id} prompt=...)"))
         finally:
             sub.telling = False
             if callable(idle):

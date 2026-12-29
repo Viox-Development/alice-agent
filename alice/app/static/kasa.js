@@ -965,7 +965,8 @@ async function kasaFlush(tab) {
 }
 
 async function kasaSave(tab) {
-  if (!tab || !tab.note || tab.draft == null || tab.saving) return;
+  if (!tab || !tab.note || tab.draft == null) return;
+  if (tab.saving) { tab.again = true; return; }  // what is typed meanwhile is saved right after
   const text = tab.draft;
   if (text === tab.note.content) { tab.dirty = false; return; }
   tab.saving = true;
@@ -982,6 +983,8 @@ async function kasaSave(tab) {
   if (fresh && fresh.ok) { tab.note = fresh; }
   tab.dirty = tab.draft !== tab.note.content;
   if (!tab.dirty) tab.draft = null;
+  else if (tab.again) { clearTimeout(tab.timer); tab.timer = setTimeout(() => kasaSave(tab), 300); }
+  tab.again = false;
   tab.savedAt = Date.now();
   if (r.created || tab.note.isNew) await kasaLoad();
   KASA.graphData = null;

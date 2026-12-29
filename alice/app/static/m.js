@@ -1684,7 +1684,7 @@ async function loadProjects() {
   b.textContent = waiting;
   if (S.tab === "proj" && !STACK.proj.length) drawProjects();
   const top = STACK.proj[STACK.proj.length - 1];
-  if (S.tab === "proj" && top && top.refresh) top.refresh();
+  if (S.tab === "proj" && top && top.refresh && !typingIn(document.body)) top.refresh();
   updateBellBadge();
 }
 function renderProjects() {}  // dm-create.js has it
@@ -2418,9 +2418,14 @@ function callPermission(p) {
     if (p.multi) box.appendChild(btn("btn p", _("Send"), () => send()));
     return box;
   }
+  const say = async (answer) => {  // it stays until the answer has arrived
+    const r = await api("/api/permission", { id: p.id, answer });
+    if (!r || r.ok === false) return toast((r && r.error) || _("failed"));
+    dropPending(p.id);
+  };
   const row = el("div", "btns");
-  row.append(btn("btn", _("Deny"), () => api("/api/permission", { id: p.id, answer: "n" }).then(() => dropPending(p.id))),
-    btn("btn p", _("Allow"), () => api("/api/permission", { id: p.id, answer: "y" }).then(() => dropPending(p.id))));
+  row.append(btn("btn", _("Deny"), () => say("n")),
+    btn("btn p", _("Allow"), () => say("y")));
   box.appendChild(row);
   return box;
 }

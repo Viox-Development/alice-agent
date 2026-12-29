@@ -1547,7 +1547,7 @@ class Router:
                     except ProviderError as e:
                         if emitted[0]:
                             raise
-                        if think and e.kind == "bad_request":
+                        if think and e.kind == "bad_request" and "refused the request" not in str(e):  # a refusal is about the words
                             # Provider rejected the thinking parameter: don't send it again, retry without it.
                             refused = (list(think), str(e).removeprefix(f"[{e.kind}] "))
                             self._log(f"{ref} rejected the thinking setting ({e}); retrying without it")

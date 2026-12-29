@@ -291,7 +291,11 @@ def confirm_pill(summary: str, seconds_left: float, target: dict | None = None) 
 
 
 def confirm_pill_clear() -> bool:
-    return client.clear(PILL_ID) if client.active else False
+    if not client.active:
+        return False
+    client.clear("browser")  # the box round what it was about, and the orange light: they stayed up to 11 s after the answer
+    client.clear(FRAME_ID)
+    return client.clear(PILL_ID)
 
 
 # ALICE Live (#1538): a soft light of the mode's tint round the screen's edge while ALICE works on it. Drive blue while

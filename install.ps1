@@ -9,7 +9,7 @@ Set-Location -LiteralPath $PSScriptRoot  # the installer may start it from anoth
 trap {
     Write-Host ""
     Write-Host "Setup could not finish: $_" -ForegroundColor Red
-    if ($FromInstaller) { Read-Host "Press Enter to close" | Out-Null }
+    # No question here: the installer runs this in a hidden window, and it waited for ever. The setup's log has the reason.
     exit 1
 }
 

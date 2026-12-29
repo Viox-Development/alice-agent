@@ -256,7 +256,7 @@ Feature: [Welcome back](../FEATURES.md#welcome-back)
 enabled = true
 away_minutes = 90
 min_gap_hours = 3
-quiet_hours = "00:30-07:00"
+quiet_hours = "00:30-08:00"  # as for the notifications: a greeting made before that was never shown
 ```
 
 ## permissions
@@ -878,10 +878,11 @@ Feature: [Models, router and providers](../FEATURES.md#models-router-and-provide
 # System One (fast decision) engine, tried from left to right:
 #   "jev"            = TypeSafe Jev API (TYPESAFE_API_KEY)
 #   "jev-openrouter" = the same Jev through OpenRouter (OPENROUTER_API_KEY + credit on the account is needed,
-#                      without credit it gets 402 and is skipped for 1 hour)
+#                      without credit it gets 402 and is skipped for 1 hour). It costs money, so it is only used when
+#                      you add it to the chain yourself.
 #   "llm:<role>"     = a fallback that imitates the Jev format with that role's free models
 [decider]
-chain = ["jev", "jev-openrouter", "llm:fast"]
+chain = ["jev", "llm:fast"]
 jev_url = "https://api.typesafe.ai/v1/systemone"
 jev_model = "jev-latest"
 jev_api_key_env = "TYPESAFE_API_KEY"

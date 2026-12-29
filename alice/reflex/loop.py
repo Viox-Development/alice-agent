@@ -349,7 +349,7 @@ class ReflexLoop:
                     return ReflexResult("needs_help", step - 1, "clicking the same place again and again",
                                         log, ob.title, ob.location)
                 try:
-                    self.before("click", "", "")
+                    self.before("click", goal, "")  # nothing names the place: what is wanted there does
                     self.obs.click_at(fx, fy)
                     log.append(f"{step}. clicked on screen ({fx:.2f}, {fy:.2f}) there? {seen:.2f}")
                 except Refused as e:

@@ -258,6 +258,10 @@ def looks_internal(text: str) -> bool:
 _LIMIT_HINTS = ("rate limit", "billing", "quota", "resource_exhausted", "exhausted", "429", "credits are depleted", "spending cap")
 
 
+# What the agent says of a call that was refused only because the user has to be asked aloud first
+DENIED = ("The user denied this call", "approval needed (ask before each step", "reddetti")
+
+
 class LiveError(Exception):
     @property
     def limited(self) -> bool:
@@ -1524,7 +1528,9 @@ class LiveSession(CutIn):
     _DONE_RX = re.compile(
         r"\b(yapt[ıi]m|g[öo]nderdim|ba[şs]latt[ıi]m|indirdim|kurdum|a[çc]t[ıi]m|kapatt[ıi]m|de[ğg]i[şs]tirdim|"
         r"ekledim|kaydettim|ayarlad[ıi]m|not (ettim|ald[ıi]m)|yazd[ıi]m|sildim|tamamlad[ıi]m|kayd[ıi]rd[ıi]m|"
-        r"g[öo]nderildi|kuruldu|indirildi|tamamland[ıi]|t[ıi]klad[ıi]m|bast[ıi]m|se[çc]tim|[çc]izdim|oynad[ıi]m|ge[çc]tim)\b", re.I)
+        r"g[öo]nderildi|kuruldu|indirildi|tamamland[ıi]|t[ıi]klad[ıi]m|bast[ıi]m|se[çc]tim|[çc]izdim|oynad[ıi]m|ge[çc]tim)\b|"
+        r"\bi(?:'ve| have)?\s+(?:just\s+|now\s+)?(?:sent|started|downloaded|installed|opened|closed|changed|added|saved|set|written|"
+        r"deleted|clicked|pressed|selected|finished)\b|\bit(?:'s| is| has been)\s+(?:sent|installed|downloaded|saved|deleted)\b", re.I)
 
     def _check_claim(self, ws, state: dict[str, Any], send: bool = True) -> None:
         """The answer claims a task was done, but no tool that did the work succeeded in this request:
@@ -1594,7 +1600,7 @@ class LiveSession(CutIn):
                 "the right window first (windows action=switch_tab/focus), then try again; if unsure, ask the user."))
 
     # the agent's refusal, step_confirm.gate's question, and the refusal of old builds (Turkish)
-    DENIED = ("The user denied this call", "approval needed (ask before each step", "reddetti")
+    DENIED = DENIED
     TOOL_TIMEOUT = 25.0  # sec: if a tool hangs, return an error to the model so the conversation doesn't freeze
     LONG_TOOLS = {"hands": 75.0, "sketch": 125.0, "play": 260.0}  # these may take that long by their own limit, and Stop ends them at once
     BACKGROUND = {"computer_task", "run_plan"}  # can take minutes: runs in background, result goes to chat when done
@@ -1725,7 +1731,7 @@ class LiveSession(CutIn):
             try:
                 self.agent._enable_groups_for(tool_names=(name,))
                 res: ToolResult = self.agent._execute_calls([call])[0]
-                text = res.text[:3000]
+                text = ("" if not res.is_error or res.text.startswith("ERROR") else "ERROR ") + res.text[:3000]
             except Exception as e:  # noqa: BLE001
                 text = f"ERROR {type(e).__name__}: {e}"
             self.log(f"live background job finished: {name}: {text[:300]}")
@@ -1749,7 +1755,7 @@ class LiveSession(CutIn):
                 turn["ok"] = turn.get("ok", 0) + 1
             try:
                 ws.send(json.dumps({"clientContent": {"turns": [{"role": "user", "parts": [{"text": (
-                    f"[{name} finished, tell the user the result briefly] {text}")}]}], "turnComplete": True}}))
+                    f"[{name} {'did NOT work: say so, and why' if text.startswith(('ERROR', 'HATA')) else 'finished, tell the user the result briefly'}] {text}")}]}], "turnComplete": True}}))
                 return
             except Exception:  # noqa: BLE001 - closed at that very moment
                 pass

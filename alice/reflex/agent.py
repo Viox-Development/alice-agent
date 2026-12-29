@@ -1803,8 +1803,14 @@ def _step_confirm(agent: "ScreenAgent", choice: str, item: Item | None, a: Any) 
             text = str(a["text"].value)
         except (KeyError, TypeError, AttributeError):
             text = ""
+    keys = ""
+    if choice in ("press_key", "hold_key"):
+        try:
+            keys = str(a["key"].value)
+        except (KeyError, TypeError, AttributeError):
+            pass
     return step_confirm.gate(ctx, "reflex", choice, target=getattr(item, "label", "") if item is not None else "",
-                             text=text) or ""
+                             text=text, keys=keys) or ""
 
 
 def for_context(ctx: Any, observer: Any, emit: Callable[[str], None] | None = None,
