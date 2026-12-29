@@ -28,7 +28,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from alice.config import alice_home
-from alice.i18n import _
+from alice.i18n import _, spoken
 from alice.session import is_stopped
 
 NIGHT_HOURS = (3, 7)        # between these hours, once per night
@@ -121,7 +121,7 @@ def noisy_callouts(events: list[Any]) -> list[Finding]:
     times: dict[str, list[float]] = defaultdict(list)
     text: dict[str, str] = {}
     for e in events:
-        if e.kind != "flight" or not e.body or e.title != "Uçuş":
+        if e.kind != "flight" or not e.body or e.title not in ("Uçuş", "Flight", spoken("Flight")):
             continue
         key = _pattern(e.body)
         times[key].append(e.ts)

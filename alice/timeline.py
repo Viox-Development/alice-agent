@@ -33,6 +33,7 @@ from typing import Any, Callable
 
 from alice.config import alice_home
 from alice.i18n import _
+from alice.textkit import plain
 
 DEFAULTS: dict[str, Any] = {"enabled": False, "every": 30, "keep_days": 30, "exclude": []}
 EXCLUDE_APPS = {"keepass.exe", "keepassxc.exe", "1password.exe", "bitwarden.exe", "lastpass.exe", "dashlane.exe",
@@ -164,7 +165,7 @@ class Timeline:
     def search(self, query: str, days: float = 30, limit: int = 10, now: float | None = None) -> list[dict[str, Any]]:
         """Case-insensitive; all words must match. Newest first."""
         now = time.time() if now is None else now
-        words = [w for w in query.casefold().split() if w]
+        words = [w for w in plain(query).split() if w]
         with self._lock:
             rows = self._db.execute("SELECT ts, app, title, text FROM shots WHERE ts >= ? ORDER BY ts DESC",
                                     (now - days * 86400,)).fetchall()
@@ -174,7 +175,7 @@ class Timeline:
                 title, text = self.dec(title_b).decode("utf-8"), self.dec(text_b).decode("utf-8")
             except Exception:  # noqa: BLE001 - row written under another account, or corrupted
                 continue
-            hay = f"{title}\n{text}".casefold()
+            hay = plain(f"{title}\n{text}")
             if all(w in hay for w in words):
                 out.append({"ts": ts, "app": app, "title": title, "snippet": snippet(text, words)})
                 if len(out) >= limit:
@@ -213,7 +214,7 @@ class Timeline:
 
 def snippet(text: str, words: list[str], width: int = 160) -> str:
     flat = " ".join(text.split())
-    i = flat.casefold().find(words[0]) if words else 0
+    i = plain(flat).find(words[0]) if words else 0
     i = max(0, i)
     start = max(0, i - width // 3)
     out = flat[start:start + width]

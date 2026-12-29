@@ -2122,10 +2122,9 @@ class AppState:
             if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)):
                 return {"ok": False, "error": _("stop the current job first")}
             if chat is not None:
-                if chat.live:
-                    from alice.app import live as live_bar
+                from alice.app import live as live_bar
 
-                    live_bar.guide_control(chat, "stop")
+                live_bar.guide_control(chat, "stop")
                 agent = chat.agent
                 agent.reset()
                 agent.stats = {k: 0 for k in agent.stats}
@@ -2256,10 +2255,9 @@ class AppState:
             # Before the wait is stopped: a turn that ends in between sees the Stop and plans no resume (#1284).
             chat.stopped_turn = chat.turn_no
             chat.agent.stop()
-            if chat.live:
-                from alice.app import live as live_bar
+            from alice.app import live as live_bar
 
-                live_bar.guide_control(chat, "stop")
+            live_bar.guide_control(chat, "stop")  # the guide tool runs in any chat, and its marks came back after Stop
         waited = self.stop_wait(sid or (chat.sid if chat is not None else ""))
         if chat is None:
             return waited

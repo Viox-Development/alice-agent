@@ -50,8 +50,8 @@ back. Such a rule tells her how to act; it doesn't switch off an approval or the
 
 - **Esc twice** within a second stops everything on the screen and lets go of every key and button.
 - **Stop** in the app, **Ctrl+C** in the terminal.
-- **Your mouse**: in [Drive](live.md#choose-how-she-works), move it and she lets go. Pushed into the top left corner, it
-  stops her as well.
+- **Your mouse**: on Windows she has a pointer of her own and yours never stops her. Where she has to use yours, in
+  [Drive](live.md#choose-how-she-works), moving it makes her let go, and so does pushing it into the top left corner.
 
 ## Before something that can't be undone
 

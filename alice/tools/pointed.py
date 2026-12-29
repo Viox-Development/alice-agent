@@ -726,6 +726,9 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
 
         if norm(title) not in norm(foreground_title()):
             focus_window(title)
+            seen = stale.seen_by(ctx)
+            if seen is not None:
+                seen.front = stale.front_window()  # brought forward by this very call
     # The point is of the picture it was chosen in; without one it is about the window it goes to
     screen, monitor = hands.pictured(ctx) if at not in (None, [], "") else hands.the_screen()
     tool, planned = hands.Hands(), dry_run.active(ctx)

@@ -11,8 +11,8 @@ için: `alice hud --demo`.
 ## Neler gösterir
 
 * **ALICE'in imleci**, tıklayacağı yere giderken; yanında da söylediği
-* **Rehber işaretleri:** nereye tıklayacağını gösteren daireler, kutular, oklar, notlar. Kaydırsan ya da pencereyi
-  taşısan da o şeyin üstünde kalırlar. "Çizimleri temizle" ya da iki kez Esc siler.
+* **Rehber işaretleri:** nereye tıklayacağını gösteren daireler, kutular, oklar, notlar. Windows'ta kaydırsan
+  ya da pencereyi taşısan da o şeyin üstünde kalırlar. "Çizimleri temizle" ya da iki kez Esc siler.
 * **Bildirimler**, köşede kart olarak
 * **Uçuş tehditleri**, geldikleri kenarda ([DCS ve War Thunder](sims.md))
 * **Ses:** dinliyor mu, düşünüyor mu, konuşuyor mu

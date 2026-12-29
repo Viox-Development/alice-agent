@@ -123,7 +123,7 @@ const METHODS = {
   // Download the file directly: no "where to save" dialog opens (with that setting on in Opera, ALICE got stuck in
   // Save As), it lands in Downloads. Waits until it finishes (or the time runs out) and returns the last state.
   async download({url, timeout}) {
-    const name = decodeURIComponent(url.split("?")[0].split("/").pop() || "").replace(/[^\w.\- ]/g, "_");
+    const name = decodeURIComponent(url.split("?")[0].split("/").pop() || "").replace(/[\\/:*?"<>|~\x00-\x1f]/g, "_").replace(/^[. ]+|[. ]+$/g, "");  // letters of any language stay
     const opts = {url, saveAs: false, conflictAction: "uniquify"};
     if (name) opts.filename = name;
     const id = await chrome.downloads.download(opts);
@@ -134,7 +134,7 @@ const METHODS = {
       if (!d || d.state !== "in_progress") break;
       await new Promise((r) => setTimeout(r, 500));
     }
-    if (!d) throw new Error("indirme kayboldu");
+    if (!d) throw new Error("the download is gone");
     return {file: d.filename, url: d.finalUrl || d.url, state: d.state, error: d.error || "",
             bytes: d.bytesReceived, total: d.totalBytes, started: d.startTime};
   },
@@ -153,10 +153,10 @@ const METHODS = {
   async eval({tabId, code}) {
     const [r] = await chrome.scripting.executeScript({
       target: {tabId}, world: "MAIN",
-      func: (c) => { try { return {v: JSON.parse(JSON.stringify((0, eval)(c) ?? null))}; } catch (e) { return {e: String(e)}; } },
+      func: async (c) => { try { let v = (0, eval)(c); if (typeof v === "function") v = v(); return {v: JSON.parse(JSON.stringify((await v) ?? null))}; } catch (e) { return {e: String(e)}; } },
       args: [code]});
     if (!r || !r.result) return null;
-    if (r.result.e) throw new Error("sayfa eval'e izin vermedi ya da hata verdi: " + r.result.e);
+    if (r.result.e) throw new Error("the page did not allow eval, or it failed: " + r.result.e);
     return r.result.v;
   },
 };
@@ -284,13 +284,16 @@ const PAGE = {
     return opt.text;
   },
   // Key while the window is in the background: keyboard events to the focused element; Enter submits the form if in one
-  key: function (key) {
+  key: function (key, held) {
+    const has = (...n) => (held || []).some((h) => n.includes(h));
     const el = document.activeElement || document.body;
-    const o = {key, code: key, bubbles: true, cancelable: true, composed: true};
+    const o = {key, code: key, bubbles: true, cancelable: true, composed: true, shiftKey: has("shift"),
+               ctrlKey: has("ctrl", "control", "controlormeta"), altKey: has("alt"), metaKey: has("meta", "cmd")};
     const go = el.dispatchEvent(new KeyboardEvent('keydown', o));
     el.dispatchEvent(new KeyboardEvent('keypress', o));
     el.dispatchEvent(new KeyboardEvent('keyup', o));
-    if (go && key === 'Enter' && el.form) {
+    if (go && key === 'Enter' && (held || []).length && has("shift") && (el.isContentEditable || el.tagName === 'TEXTAREA')) document.execCommand('insertLineBreak');
+    else if (go && key === 'Enter' && !(held || []).length && el.form) {
       if (el.form.requestSubmit) el.form.requestSubmit(); else el.form.submit();
     }
     return true;

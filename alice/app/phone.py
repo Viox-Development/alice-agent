@@ -327,7 +327,9 @@ def print_qr(console, text: str) -> None:
         for row in qr.get_matrix():
             console.print("".join("██" if c else "  " for c in row))
     except ImportError:
-        pass  # no qrcode package: the link printed above is enough
+        from alice.deps import install_line
+
+        console.print(_("(no QR code here: the qrcode package is missing. Open the link above on the phone, or: {how})", how=install_line("app")))
 
 
 def phone_cmd(argv: list[str]) -> int:

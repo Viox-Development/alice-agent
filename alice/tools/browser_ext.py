@@ -263,7 +263,8 @@ class ExtKeyboard:
             with self.page.real_input():
                 press_keys(_os_keys(keys))
         else:
-            self.page.run("key", keys.split("+")[-1])
+            *held, key = [k.strip() for k in keys.split("+")] if keys != "+" else ["+"]
+            self.page.run("key", key, *([[k.lower() for k in held]] if held else []))  # Shift+Enter is a new line, not a message sent
 
     def type(self, text: str, delay: float = 0) -> None:
         if not self.page.os_focus():

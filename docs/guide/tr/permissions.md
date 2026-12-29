@@ -50,7 +50,8 @@ kural ona nasıl davranacağını söyler; onayı ya da aşağıdaki denetimi ka
 
 * Bir saniye içinde **iki kez Esc** ekrandaki her şeyi durdurur, basılı tuş ve düğmeleri bırakır.
 * Uygulamada **Durdur**, terminalde **Ctrl+C**.
-* **Faren**: [Sür](live.md#nasıl-çalışacağını-seç) modunda oynatınca bırakır. Sol üst köşeye itince de durur.
+* **Faren**: Windows'ta onun kendi imleci var, senin faren onu hiç durdurmaz. Senin fareni kullanmak zorunda olduğu
+  yerlerde, [Sür](live.md#nasıl-çalışacağını-seç) modunda, oynatınca ya da sol üst köşeye itince bırakır.
 
 ## Geri alınamayacak bir şeyden önce
 

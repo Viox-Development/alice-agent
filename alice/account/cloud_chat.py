@@ -83,9 +83,8 @@ MODE = "auto"  # nobody is at the PC to answer a permission card; steps that wou
 MAX_LIVE = 8  # chats kept open in memory; others are loaded from their file when they get a message
 MAX_STREAMS = 16  # event streams per account; one more ends the oldest
 MAX_QUEUED = 32  # messages waiting per account
-NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answer this. Your provider sign-ins and "
-            "keys will come over from your PC with the account's settings sync; until then this account's model has "
-            "to be set up on the server. Send the message again once it is.")
+NO_MODEL = ("No AI model is set up for your cloud ALICE yet, so I couldn't answer this. Send it one from your PC: "
+            "Settings, Cloud and phone, and tick the sign-ins and keys it may use. Then send the message again.")
 INTERRUPTED = "This message was cut off when the server restarted; send it again."
 
 

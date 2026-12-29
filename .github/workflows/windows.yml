@@ -52,7 +52,7 @@ jobs:
           & installer\bundle.ps1 -Out dist\app -Tag $tag
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           # The update package: the same source, without Python and packages.
-          git archive --format=zip -o dist\alice-src.zip HEAD -- . ":!tests" ":!android" ":!evals/tasks" ":!relay" ":!.github" ":!.claude"
+          git archive --format=zip -o dist\alice-src.zip HEAD -- . ":!tests" ":!android" ":!evals/tasks" ":!docs/media" ":!.github" ":!.claude"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
       - name: Build (Inno Setup)
         shell: pwsh
@@ -89,6 +89,3 @@ jobs:
         run: |
           gh release upload $env:TAG dist\ALICE-Setup.exe dist\alice-src.zip dist\alice-update.json --repo $env:GITHUB_REPOSITORY --clobber
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          # The old rolling "windows" release built from main is replaced by the installers on vX.Y.Z releases.
-          gh release delete windows --repo $env:GITHUB_REPOSITORY --yes --cleanup-tag 2>$null
-          exit 0

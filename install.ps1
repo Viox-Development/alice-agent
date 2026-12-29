@@ -103,7 +103,8 @@ if ($All) {
     if ($Autostart) { & .\.venv\Scripts\alice.exe core install }
 } else {
     # The app opens the setup wizard on first start: language, a model, and the features you want.
-    & .\.venv\Scripts\python.exe -c "from alice.features import set_wizard_state; set_wizard_state(wizard='pending')"
+    # Run again over an ALICE that is set up, it changes nothing about that.
+    & .\.venv\Scripts\python.exe -c "from alice.features import set_wizard_state, wizard_state; wizard_state().get('wizard') == 'done' or set_wizard_state(wizard='pending')"
 }
 
 Write-Host ""

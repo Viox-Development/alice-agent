@@ -80,4 +80,5 @@ She then remembers nothing beyond the chat. Your notes stay where they are.
 
 - The engine behind it is [beyin](../../alice/beyin/README.md), which comes with ALICE. The notes are ordinary files, so
   Obsidian and other editors can open them too. The names of its folders are Turkish; the app shows them translated.
-- If you use an [ALICE account](phone.md#away-from-home), the memory goes to the server only after you press **Upload**.
+- If you use an [ALICE account](phone.md#away-from-home), the memory goes to the server only when you tick it
+  on the **Cloud and phone** page.

@@ -905,7 +905,10 @@ def _apply_locked(info: UpdateInfo, repo: Path, say: Callable[[str], None]) -> t
         write_state(local=new, remote=info.remote)
         return False, _("you're already on the latest version")
     if _pip_needed(repo, info.local, new):
-        install_deps(repo, say)
+        if not install_deps(repo, say):  # the code may still start and miss a package later: that is no update
+            rolled = rollback(repo, info.local, new, _("its packages could not be installed"))
+            return False, _("the new version's packages could not be installed; went back to the previous version") if rolled else \
+                _("the new version's packages could not be installed, and it could not be rolled back")
     problem = smoke_test(repo)
     if problem:
         say(_("the new version can't start, rolling back: {problem}", problem=problem))

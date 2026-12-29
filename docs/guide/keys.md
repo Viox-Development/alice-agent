@@ -71,7 +71,8 @@ Start with Gemini, and add one or two others so that she has somewhere to go whe
 | [Anthropic](https://console.anthropic.com/settings/keys) | `ANTHROPIC_API_KEY` | paid, only used when you pick it |
 | [Vercel AI Gateway](https://vercel.com/ai-gateway) | `AI_GATEWAY_API_KEY` | paid from credit, only used when you pick it |
 
-A key can also go into `~/.alice/.env` by hand, one `NAME=value` per line. That file never leaves your computer.
+A key can also go into `~/.alice/.env` by hand, one `NAME=value` per line. The file stays on your computer; keys go to your
+[ALICE account](phone.md#away-from-home) only when you tick them there.
 
 These are not for models but live in the same place: `ELEVENLABS_API_KEY` (a voice), `GITHUB_TOKEN` (GitHub),
 `BRAVE_SEARCH_API_KEY` (web search) and `TYPESAFE_API_KEY` (a fast [decision model](architecture.md#decisions-in-a-moment)).
