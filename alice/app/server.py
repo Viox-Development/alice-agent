@@ -327,7 +327,7 @@ class AppUI:
         return ans
 
     def ask_confirm(self, summary: str, seconds: float, target: dict[str, Any] | None = None) -> str:
-        """The safety gate's confirmation pill (#1379): "now" | "cancel" | "timeout". Always the user's answer, never a
+        """The safety gate's confirmation pill (#1379): "now" | "cancel" | "timeout" | "stopped" (the job ended first). Always the user's answer, never a
         parent agent's (an irreversible step is not the parent's to approve), and the countdown running out is a
         cancel. The card is a permission card with only Now and Cancel, so every screen that shows permissions can
         answer it; the desktop shows the countdown."""
@@ -346,7 +346,7 @@ class AppUI:
         result = "timeout"
         while not ev.wait(0.25):
             if self.agent is not None and self.agent.cancel.is_set():
-                result = "cancel"
+                result = "stopped"  # not a no of theirs: told so, the model gave up on what they still wanted
                 break
             if time.monotonic() >= end:
                 break

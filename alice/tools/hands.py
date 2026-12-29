@@ -160,6 +160,8 @@ def read_step(raw: Any, n: int, screen: Region, pressed: list[str] | None = None
     if not isinstance(raw, dict):
         raise ToolError(f"step {n} must be an object with `do`")
     do = str(raw.get("do") or "").strip().lower()
+    if do == "press" and raw.get("hold") and raw.get("keys"):  # ctrl held for this step and a: a combination. As a press it left a down
+        raw, do = {**raw, "do": "key"}, "key"
     if do not in DOES:
         raise ToolError(f"step {n}: do is one of {', '.join(DOES)}, not '{do}'")
     step = Step(do)
@@ -177,7 +179,7 @@ def read_step(raw: Any, n: int, screen: Region, pressed: list[str] | None = None
             raise ToolError(f"step {n}: by is [down, right], each in thousandths of the picture; a minus is up or left")
         down, right = (_number(v, "by", -FAR, FAR) for v in by)
         step.by = round(right / 1000 * screen.width), round(down / 1000 * screen.height)
-    step.here = raw.get("here") is True and do in CLICKS and not step.points
+    step.here = raw.get("here") is True and do in (*CLICKS, "scroll") and not step.points
     step.sideways = raw.get("sideways") is True and do == "scroll"
     step.on, step.to, step.see = (" ".join(str(raw.get(k) or "").split())[:200] for k in ("on", "to", "see"))
     step.on, step.to = _bare(step.on), _bare(step.to)
@@ -382,14 +384,28 @@ def needs_the_real_mouse(plan: list[Step]) -> str:
     return ""
 
 
+def check_key(ctx: ToolContext, keys: str) -> Any:
+    """The safety gate's word on a key. Enter may send what is written, so it is told which field and which window have the keyboard."""
+    from alice.safety.gate import SafetyGate
+
+    if "enter" not in keys.lower() and "return" not in keys.lower():
+        return SafetyGate().check("key", keys=keys)
+    from alice.modes import own
+    from alice.reflex.observers import foreground_title
+
+    hand = own.hand_for(ctx)
+    name, role = typing_into() if hand is None else typing_into(hand)
+    return SafetyGate().check("key", keys=keys, label=name, role=role, context=foreground_title() if hand is None else "")
+
+
 def _gate(ctx: ToolContext, step: Step) -> None:
     """Sending, paying, deleting, a password field: the user's yes first, as for every other click and key."""
     from alice.safety import asked
     from alice.safety.gate import SafetyGate
 
     if step.do == "key":
-        keys = [k for k in step.hold if not held.button(k)]
-        verdict = SafetyGate().check("key", keys="+".join([*keys, step.keys[0]]))
+        keys = "+".join([*(k for k in step.hold if not held.button(k)), step.keys[0]])
+        verdict = check_key(ctx, keys)
     elif step.do in CLICKS or step.do == "drag":
         name, role = under(*step.points[-1])  # of a drag, what it is dropped on
         verdict = SafetyGate().check(step.do, label=name, role=role)
@@ -401,6 +417,8 @@ def _gate(ctx: ToolContext, step: Step) -> None:
         if role == "password":  # before the question: it may stay open until the call is given up and logged
             ctx.state[why.SECRET] = True
         verdict = SafetyGate().check("type", label=name, role=role)
+        if verdict.allowed and step.text.endswith("\n"):  # the line break at the end is Enter, and that may send it
+            verdict = check_key(ctx, "enter")
     else:
         return
     asked.must_pass(ctx, verdict)
@@ -415,7 +433,8 @@ def _off_limits(ctx: ToolContext, step: Step, hand: Any = None) -> None:
     if sys.platform == "win32" and hand is None and not readiness._win_is_admin():  # her own hand is told by the window itself
         title, elevated = readiness._win_foreground_elevated()
         if elevated:
-            raise ToolError(f"'{title}' runs as administrator, and Windows lets no input of ALICE's reach it. Tell the user.")
+            raise ToolError(f"'{title}' runs as administrator, and Windows lets no input of ALICE's reach it, whichever "
+                            "tool or key you try. Tell the user so, once, and don't try again while it is in front.")
 
 
 def kept_away(ctx: ToolContext, step: Step, hand: Any = None) -> None:
@@ -1238,7 +1257,7 @@ class Hands(Tool):
                                                              "plain click or key. wait, watch, follow: how long."},
                 "by": {"type": "array", "items": {"type": "number"}, "description": "For move without points: [down, right] from where the pointer is, in "
                        "thousandths of the picture, a minus is up or left. For games and 3D programs that catch the pointer to look round."},
-                "here": {"type": "boolean", "description": "For a click without points: where the pointer is, without moving it."},
+                "here": {"type": "boolean", "description": "For a click or a scroll without points: where the pointer is, without moving it."},
                 "amount": {"type": "integer", "description": "For scroll: notches, positive down, negative up. Default 5."},
                 "sideways": {"type": "boolean", "description": "For scroll: to the right, with a minus to the left. To zoom: hold ctrl."},
                 "button": {"type": "string", "enum": list(BUTTONS), "description": "For drag and click. back and forward are the buttons at the side."},

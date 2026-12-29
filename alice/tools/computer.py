@@ -609,7 +609,7 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
     if action not in ("screenshot", "wait", "cursor_position"):  # an app the user keeps from her is black in the picture
         hands.kept_away(ctx, hands.Step(action, [] if at is None or action in ("key", "type") else [tuple(at)]))
     if action == "key":
-        verdict = SafetyGate().check("key", keys=keys)
+        verdict = hands.check_key(ctx, keys)
     elif action == "type":
         if not name and not role:
             name, role = hands.typing_into()

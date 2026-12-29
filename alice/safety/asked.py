@@ -19,13 +19,14 @@ from typing import Any
 
 _ORDER = {
     "send": re.compile(r"\b(gönder(ir misin|ebilir misin|iver|in|elim)?|yolla(r mısın|yabilir misin|yıver)?|"
-                       r"(mesaj|mail|e-?posta) at(ar mısın|abilir misin|ıver)?|send)\b", re.I),
+                       r"(mesaj|mail|e-?posta) at(ar mısın|abilir misin|ıver)?|send|"
+                       r"enter['’]?(a|e)? bas(ar mısın|ıver)?|enter['’]?la|(press|hit) enter)\b", re.I),
     "publish": re.compile(r"\b(paylaş(ır mısın|abilir misin|ıver)?|yayınla(r mısın|yabilir misin|yıver)?|tweetle|publish|"
                           r"post (it|this|that)|share (it|this|that))\b", re.I),
 }
 # Anything that holds the order back, or makes it no order at all
 _HOLDS = re.compile(
-    r"\b(gönder|yolla|paylaş|yayınla|tweetle|at)m[ae]\w*|\b(sakın|değil|hayır|dur|bekle|taslak|taslağ\w*|hazırla\w*|eğer|deme|"
+    r"\b(gönder|yolla|paylaş|yayınla|tweetle|at|bas)m[ae]\w*|\b(sakın|değil|hayır|dur|bekle|taslak|taslağ\w*|hazırla\w*|eğer|deme|"
     r"önce (bana|bi|bir|sor|göster|bak)|bana (sor|göster)|onay\w*|haber ver\w*|"
     r"do not|don'?t|not|never|without|wait|draft|ask me|show me|before|unless|if|until|let me|"
     r"nerede|nasıl|neden|niye|ne zaman|where|how|why|what|which|when|did|does)\b", re.I)

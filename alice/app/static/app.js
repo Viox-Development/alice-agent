@@ -987,7 +987,7 @@ function onPermissionDone(ev) {
   const card = S.perms.get(ev.id);
   if (!card) return;
   if (card._tick) clearInterval(card._tick);
-  const pill = { now: _("Going ahead"), cancel: _("Cancelled"), timeout: _("Cancelled: no answer in time") }[ev.pill];
+  const pill = { now: _("Going ahead"), cancel: _("Cancelled"), stopped: _("Cancelled"), timeout: _("Cancelled: no answer in time") }[ev.pill];
   const txt = pill || { y: _("Allowed"), a: _("This tool is always allowed in this session"),
     p: _("Allowed permanently in this project (.alice/permissions.toml)"), n: _("Denied") }[ev.answer] || ev.answer;
   card._acts.replaceWith(el("div", "perm-done " + (ev.answer === "n" ? "no" : "yes"), txt));

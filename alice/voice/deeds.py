@@ -18,6 +18,7 @@ user saw. These rules are read from the words at once:
 
 from __future__ import annotations
 
+import json
 import re
 
 from alice.modes.interject import _QUESTION, _words
@@ -56,7 +57,7 @@ NOTHING_DONE = ("[A note, not the user: you said \"{said}\", but you called no t
 IT_FAILED = ("[A note, not the user: you said \"{said}\", but the last step's result says: {result}\nLook at the newest picture, it decides. "
              "If it shows what they asked for, it is done: say so, and don't do it again. If it isn't there, do it another way now, with a "
              "tool call and no words. If it can't be done, say so plainly.]")
-LOOK_OVER = ("[A note, not the user: you said \"{said}\". They asked: \"{asked}\". {left}Hold the newest picture against their words, part by "
+LOOK_OVER = ("[A note, not the user: you said \"{said}\". They asked: \"{asked}\". {left}{made}Hold the newest picture against their words, part by "
              "part. If anything they asked for is not there yet, it is not done: take the next step now, a tool call and no words. If all of it "
              "is there, say so again in one short sentence. If a part of it can't be done, say which.]")
 LOOK_AGAIN = ("[A note, not the user: you said \"{said}\", but your steps worked, as far as can be told; the last one: {result}\nThey asked: \"{asked}\". "
@@ -90,6 +91,12 @@ def says_it_acts(text: str, asked: str = "") -> bool:
     if _WITH_NOUN.search(text) or _EN_STATE.search(text) and not _NO.search(text) or (_EN.search(text) and not _NO_DEED_EN.search(text)):
         return True
     return any(not _NO_DEED.match(m.group(0)) for rx in (_DID, _DOES) for m in rx.finditer(text))
+
+
+def says_it_did(text: str) -> bool:
+    """"Sildim", "Deleted it": told as done, not as what comes now ("siliyorum")."""
+    text = " ".join((text or "").split())
+    return any(not _NO_DEED.match(m.group(0)) for m in _DID.finditer(text)) or bool(re.search(r"\bi'?ve\b|\bdone\b", text, re.I) or _EN_STATE.match(text))
 
 
 _OVER = re.compile(r"(^|[.,!] ?)((hepsi|i[şs]te|evet|tamam|bu da) )?oldu( bile| art[ıi]k)?\s*([.,!]|$)", re.I)
@@ -149,6 +156,7 @@ ON_SCREEN = ("reflex", "hands", "play", "sketch", "ui_act", "computer_task")  # 
 
 # Words of a request that name no part of it
 _ASIDE = frozenset("ve veya sonra once ondan ardindan ayrica gibi diye icin ile artik daha geri butun tum hepsi hepsini kanka abi reis pls lutfen gitsin "
+                   "gec gecis gecir yap yapma tik tus basi bir bi "
                    "and or then also too this that these those all some any anything just from into onto out off back please got get let have need want "
                    "your some little bit there here".split())
 _AND = re.compile(r"\b(ve|sonra|ard[ıi]ndan|bir de|and|then|also)\b", re.I)
@@ -169,7 +177,7 @@ def loose_ends(asked: str, steps: list[tuple[str, str, str]], left: str = "") ->
     named = {t for m in re.finditer(r"(?<=[\w,] )[A-ZÇĞİÖŞÜ][\w']*|[\"“][^\"”]+[\"”]|\b\d[\d.,:]*\b", asked) for t in tokens(m.group(0))}
     wanted = [w for w in dict.fromkeys([*meant_words(asked), *(t for t in tokens(asked) if t.isdigit())])
               if w in named or not (_ORDER.fullmatch(w) or w in _ASIDE or _WHERE.match(w) or any(rx.match(w) for _kind, rx in _KINDS))]
-    open_ = [w for w in wanted if not any(same_word(w, t) or same_word(t, w) for t in touched)]
+    open_ = [w for w in wanted if not any(same_word(w, t) or same_word(t, w) or _same_stem(w, t) for t in touched)]
     orders = [m.group(1) for m in _ORDER.finditer(_words(asked)) if not set(tokens(m.group(1))) & touched]  # ("Kaydet'e bas": one is a name)
     rest = ", ".join(open_[:8]) or _short(asked, 200)
     if len(orders) > len(steps) or len(steps) == 1 and open_ and _AND.search(_words(asked)):
@@ -181,8 +189,27 @@ def loose_ends(asked: str, steps: list[tuple[str, str, str]], left: str = "") ->
     return rest if len(open_) > 1 or open_ and (len(steps) > 1 or open_[0] in named) else ""
 
 
-def look_over(said: str, asked: str, left: str) -> str:
-    return LOOK_OVER.format(said=_short(said, 160), asked=_short(asked, 400),
+def _same_stem(a: str, b: str) -> bool:
+    """"plana" and "planı": one word with two endings."""
+    short = min(len(a), len(b))
+    return short >= 5 and max(len(a), len(b)) - short <= 3 and a[:short - 1] == b[:short - 1]
+
+
+def made(steps: list[tuple[str, str, str]]) -> str:
+    """The steps that worked, for a model that is asked to look once more: it began again from the first of them."""
+    out = []
+    for name, given, _came in steps[-6:]:
+        try:
+            args = json.loads(given)
+        except ValueError:
+            args = {}
+        goal = str(args.get("goal") or args.get("action") or "") if isinstance(args, dict) else ""
+        out.append(_short(goal or name, 80))
+    return f"These steps worked, never do one of them again: {'; '.join(out)}. " if out else ""
+
+
+def look_over(said: str, asked: str, left: str, steps: list[tuple[str, str, str]] | None = None) -> str:
+    return LOOK_OVER.format(said=_short(said, 160), asked=_short(asked, 400), made=made(steps or []),
                             left=f"None of your steps was about this yet, as far as can be told: {_short(left, 200)}. " if left else "")
 
 

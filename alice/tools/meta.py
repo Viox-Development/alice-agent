@@ -453,6 +453,7 @@ class Reflex(Tool):
 
         keys = [keys] if isinstance(keys, str) else keys
         press_first = [press_first] if isinstance(press_first, str) else press_first
+        keys, press_first = (pointed.combined(k) if isinstance(k, list) else k for k in (keys, press_first))
         sees = isinstance((getattr(ctx, "state", None) or {}).get("close_looks"), list)  # a live model that is shown the screen
         if sees and not url:
             target = "desktop"  # the screen the user and the model look at

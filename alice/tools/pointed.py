@@ -700,6 +700,49 @@ def _unclear_again(ctx: ToolContext, screen: Any, x: int, y: int) -> ToolResult 
                       + "If what they asked for is so, it is done. Only if it isn't, send the call once more.")
 
 
+_DOWN_WITH = frozenset({"ctrl", "control", "shift", "alt", "win", "windows", "cmd", "command", "option", "meta"})
+_ERASES = re.compile(r"\b(sil(in)?|temizle\w*|bosalt\w*|delete|clear|erase|empty|remove)\b")
+STILL_THERE = ("NOT CONFIRMED: the text still stands in the field, nothing of it was deleted. Click into the text itself and do it once more, or "
+               "tell the user that it is still there.")
+EMPTY_NOW = "the field is empty now: it was read after the keys."
+
+
+def combined(keys: list[str] | None) -> list[str]:
+    """["ctrl", "a"] is ctrl+a: pressed one after the other nothing is selected, and an "a" is typed."""
+    out: list[str] = []
+    held: list[str] = []
+    for key in (str(k).strip() for k in keys or []):
+        if not key:
+            continue
+        if key.lower() in _DOWN_WITH:
+            held.append(key)
+            continue
+        out.append("+".join([*held, key]))
+        held = []
+    return [*out, *held]
+
+
+def _all_chosen(press_first: list[str]) -> bool:
+    return any(k.lower().replace(" ", "").replace("control", "ctrl").replace("command", "ctrl").replace("cmd", "ctrl") == "ctrl+a" for k in press_first)
+
+
+def _emptied(before: list[str], most: float = 0.6) -> str:
+    """After the keys that delete all of a field: what stands in it, read. "" where the program doesn't tell."""
+    if not any(have.strip() for have in before):
+        return ""
+    end = time.monotonic() + most
+    while True:
+        f = typed.focus()
+        now = typed.stood(f, " " * 60) if f is not None else []
+        if not now:
+            return ""
+        if not any(have.strip() for have in now):
+            return EMPTY_NOW
+        if time.monotonic() >= end:
+            return STILL_THERE if now == before else ""
+        time.sleep(0.05)
+
+
 def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[str] | None = None,
         press_first: list[str] | None = None, hold_seconds: float | None = None, title: str = "", expect: str = "", place: str = "screen") -> ToolResult:
     """`expect`: what the model says will be seen if it works. `place`: the picture `at`
@@ -711,6 +754,14 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
     from alice.modes.background import quiet
     from alice.modes.policy import current_mode, guard
     from alice.reflex.observers import user_windows
+
+    keys, press_first = combined(keys), combined(press_first)
+    if at not in (None, [], "") and _RIGHT.search(norm(goal)) and [k.lower() for k in keys] == ["right"]:
+        keys = []  # the button of the mouse, not the arrow key: in a menu that arrow opens what the caret is on
+    erases = _all_chosen(press_first) and not text and (
+        bool(keys) and keys[-1].lower() in ("backspace", "delete", "del") or not keys and _ERASES.search(norm(goal)) is not None)
+    if erases and not keys:
+        keys = ["backspace"]  # "delete what is in the field", text "": all of it was chosen and nothing deleted
 
     if at in (None, [], "") and not text and not press_first and (sent := quiet.media_keys(ctx, "reflex", quiet.only_media(keys))) is not None:
         return sent
@@ -866,6 +917,7 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             typed.wait_for_field(spot)
         elif not planned:
             earlier, before = picture(monitor), picture(monitor)
+        held_text = typed.stood(typed.focus(), " " * 60) if erases and hand is None and not planned else []
         res = tool._run(ctx, rest, screen, monitor, judge=False, looked=spot is not None, clicked=spot)
         if planned or not res.text.startswith("done:"):
             return res
@@ -874,6 +926,8 @@ def run(ctx: ToolContext, goal: str, at: Any = None, text: str = "", keys: list[
             told = next(line for line in res.text.splitlines() if typed.LANDED in line)
             return ToolResult("\n".join(["done: " + ", then ".join(did), f"RESULT: {told} {hands.expected(expect)}".rstrip()]))
         notes += [line for line in res.text.splitlines()[1:] if line.strip()]
+        if erases and held_text and (stands := _emptied(held_text)):
+            return ToolResult("\n".join(["done: " + ", then ".join(did), f"RESULT: {stands} {hands.expected(expect) if stands == EMPTY_NOW else ''}".rstrip()]))
     quick = spot is None and hands.plays(rest)
     changed = what_changed(monitor, earlier, before, hands.REACT_KEYS if quick else REACT,
                            places(screen, [Step("click", [spot])]) if spot is not None else (), hands.REST_PLAY if quick else hands.REST,

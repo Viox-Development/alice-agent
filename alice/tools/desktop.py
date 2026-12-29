@@ -1282,6 +1282,7 @@ class Windows(Tool):
                 return ToolResult(f"switched to tab: {found}. These are only search results for it, not '{target}' itself: no tab with that is open")
             return ToolResult(f"switched to tab: {found}" if found else
                               f"no open tab has '{target}' in its title; you can open it with navigate")
+        title = title or target  # which window is meant is plain either way
         if not title:
             raise ToolError(f"{action} needs title")
         if action == "focus":

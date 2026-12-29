@@ -415,7 +415,7 @@ class ReflexLoop:
         elif key == "back":
             self.obs.back()
         elif key == "press_enter":
-            self.before("key", "", "")
+            self.before("key", *self._into)  # what was typed into last: Enter sends in a message field
             self.obs.press_enter()
         elif key.startswith("click_"):
             self.before("click", by_key[key].label, getattr(by_key[key], "role", ""))
@@ -425,6 +425,7 @@ class ReflexLoop:
             text = self._text_for(el, goal, inputs)
             self.before("type", el.label, getattr(el, "role", ""))
             self.obs.type(el.id, text, submit=False)
+            self._into = (el.label, getattr(el, "role", ""))
             typed.add(el.id)
             return f"{options[key]} <- '{text}'"
         return options.get(key, key)

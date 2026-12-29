@@ -90,6 +90,7 @@ def gate(ctx: Any, tool: str, verb: str, **details: Any) -> str | None:
         return (f"approval needed (ask before each step is on): {what}. Ask the user aloud, in one short sentence, whether to do "
                 "it; if they say yes, repeat the same call.")
     why = {"cancel": "the user pressed Skip", "timeout": "the user did not answer in time",
+           "stopped": "the job was ended while the question was open; the user did not answer it",
            "unavailable": "no one can allow it in this interface"}.get(answer, "it was not allowed")
     return (f"SKIPPED (ask before each step is on): {what} was not done, because {why}. Don't repeat the same step; "
             "go on another way if there is one, or tell the user what is left.")
