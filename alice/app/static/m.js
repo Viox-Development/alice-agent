@@ -2409,7 +2409,10 @@ function callPermission(p) {
     return box;
   }
   const say = async (answer) => {  // it stays until the answer has arrived
+    if (p.answering) return;  // one answer per question; kept on the question, as a redraw makes new buttons
+    p.answering = true;
     const r = await api("/api/permission", { id: p.id, answer });
+    p.answering = false;
     if (!r || r.ok === false) return toast((r && r.error) || _("failed"));
     dropPending(p.id);
   };
