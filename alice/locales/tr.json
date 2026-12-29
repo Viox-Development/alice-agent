@@ -1762,6 +1762,7 @@
  "Low cache rate: if the model switches often, the context is paid for again on every switch.": "Önbellek oranı düşük: model sık değişiyorsa her geçişte bağlam baştan ödenir.",
  "MCP '{name}' connected: {n} tools": "MCP '{name}' bağlandı: {n} araç",
  "MCP '{name}' could not start: {e}": "MCP '{name}' başlatılamadı: {e}",
+ "MCP '{name}' keeps stopping: it was started again {n} times in {minutes} minutes. See mcp-{name}.log in ALICE's folder; it will be tried again later.": "MCP '{name}' sürekli kapanıyor: {minutes} dakika içinde {n} kez yeniden başlatıldı. ALICE klasöründeki mcp-{name}.log dosyasına bakın; daha sonra yeniden denenecek.",
  "MCP '{name}' wants you to sign in: Settings → ALICE → Tools → MCP servers": "MCP '{name}' giriş yapmanı istiyor: Ayarlar → ALICE → Araçlar → MCP sunucuları",
  "MCP '{name}' wasn't started: its key was replaced by the one of {other}, which has nearly the same name. Remove {name} and add it again under another name.": "MCP '{name}' başlatılmadı: anahtarının yerini, adı neredeyse aynı olan {other} sunucusununki almış. {name} sunucusunu kaldırıp başka bir adla yeniden ekle.",
  "MCP servers": "MCP sunucuları",

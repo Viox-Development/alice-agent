@@ -43,7 +43,8 @@ from alice.tools.base import DANGER, EXEC, READ, SEND, WRITE, Tool, ToolContext,
 log = logging.getLogger(__name__)
 
 PROTOCOL_VERSION = "2025-06-18"
-MAX_PAGES = 100  # tools/list pages: a server that always sends a nextCursor must not hold start-up forever
+RESTARTS, RESTART_WINDOW = 3, 600.0  # a crashed server is started again at most this often
+MAX_PAGES = 100  # tools/list and resources/list pages: a server that always sends a nextCursor must not hold start-up forever
 # Irreversible actions (merging PRs, deleting files/branches/repos, closing): ask for approval even in auto mode.
 _DANGER_WORDS = ("merge", "delete", "remove", "drop", "destroy", "close", "archive", "transfer", "force", "wipe", "erase",
                  "purge", "truncate", "reset", "revoke", "uninstall", "unpublish", "overwrite")
@@ -137,6 +138,7 @@ class MCPServer:
         self.idle_close = 0.0
         self.last_used = time.monotonic()
         self.asleep = False  # stopped for being idle
+        self._restarts: list[float] = []  # when a crashed process was started again
         self._life = threading.Lock()  # a call waking the server vs. the idle check stopping it
         self._closed = threading.Event()  # close(): no more restarts or idle checks
         self._idle_thread: threading.Thread | None = None
@@ -203,7 +205,7 @@ class MCPServer:
         return give_back.FREED if self.close_if_idle(used + self.idle_close) else give_back.BUSY
 
     def wake(self) -> None:
-        """Before a call: note the use, and start the process again if it was stopped for being idle."""
+        """Before a call: note the use, and start the process again if it was stopped for being idle or has died."""
         with self._life:
             self.last_used = time.monotonic()
             if self.asleep and not self._closed.is_set():
@@ -213,6 +215,25 @@ class MCPServer:
                     self._stop()  # still asleep: the next call must not leave this one running beside its own
                     raise
                 self.asleep = False
+            elif not self.remote and self.proc is not None and self.proc.poll() is not None and not self._closed.is_set():
+                self._restart()
+
+    def _restart(self) -> None:
+        """Start a process that died on its own again (the caller holds _life, so never two at once)."""
+        now = time.monotonic()
+        self._restarts = [t for t in self._restarts if now - t < RESTART_WINDOW]
+        if len(self._restarts) >= RESTARTS:
+            raise MCPError(_("MCP '{name}' keeps stopping: it was started again {n} times in {minutes} minutes. See "
+                             "mcp-{name}.log in ALICE's folder; it will be tried again later.",
+                             name=self.name, n=RESTARTS, minutes=int(RESTART_WINDOW // 60)))
+        self._restarts.append(now)
+        try:
+            self.start()
+        except BaseException as e:
+            self._stop()
+            if isinstance(e, OSError):
+                raise MCPError(f"{self.name}: {e}") from e
+            raise
 
     def close(self) -> None:
         self._closed.set()
@@ -316,12 +337,15 @@ class MCPServer:
         self.wake()
         out: list[dict[str, Any]] = []
         cursor = None
-        while len(out) < 2000:
+        seen: set[str] = set()
+        for _page in range(MAX_PAGES):
             res = self.request("resources/list", {"cursor": cursor} if cursor else {})
-            out += res.get("resources", [])
+            page = res.get("resources")
+            out += page if isinstance(page, list) else []
             cursor = res.get("nextCursor")
-            if not cursor:
+            if len(out) >= 2000 or not cursor or not isinstance(cursor, str) or cursor in seen:
                 break
+            seen.add(cursor)
         return out
 
     def read_resource(self, uri: str) -> dict[str, Any]:

@@ -457,3 +457,33 @@ def test_pending_requests_are_released_when_the_reader_ends():
     srv.proc = Proc()
     srv._reader()
     assert ev.is_set() and box == {"error": {"message": "server closed"}}
+
+
+def test_a_crashed_server_is_started_again_a_few_times_only(make_server):
+    srv = make_server({})
+    for _round in range(mcp.RESTARTS):
+        srv.proc.kill()
+        srv.proc.wait(timeout=10)
+        assert srv.read_resource("mem://0/0")["contents"]
+    srv.proc.kill()
+    srv.proc.wait(timeout=10)
+    dead = srv.proc
+    with pytest.raises(mcp.MCPError, match="keeps stopping"):
+        srv.read_resource("mem://0/0")
+    assert srv.proc is dead
+    srv._restarts = [t - mcp.RESTART_WINDOW for t in srv._restarts]  # later it is tried again
+    assert srv.read_resource("mem://0/0")["contents"]
+
+
+@pytest.mark.parametrize("cursor", [lambda n: "same", lambda n: f"c{n}"])
+def test_empty_resource_pages_with_a_cursor_end(monkeypatch, cursor):
+    srv = mcp.MCPServer("loop", "python")
+    asked = []
+
+    def request(method, params=None):
+        asked.append(method)
+        assert len(asked) <= mcp.MAX_PAGES, "still asking"
+        return {"resources": [], "nextCursor": cursor(len(asked))}
+
+    monkeypatch.setattr(srv, "request", request)
+    assert srv.list_resources() == []
