@@ -32,7 +32,7 @@ Enter sends, Shift+Enter starts a new line.
   [Terminal](terminal.md#commands-in-a-chat).
 - **Files:** drop them on the window, paste them or press `+`. Nearly any kind works: PDF, Office, pictures, archives,
   sound, video. Up to 20 at a time, 512 MB each. Zip a folder first. Attached files stay in `~/.alice/attachments` for
-  30 days.
+  30 days, less if together they pass 5 GB (the oldest go first).
 - **The microphone** writes down what you say.
 
 Under the box you choose the **folder** she works in, the **model**, how much she **thinks**, and her

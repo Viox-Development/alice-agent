@@ -202,8 +202,8 @@ ticked. The account server keeps the reason, the note, that text, the account an
 sudo -u alice env ALICE_HOME=/var/lib/alice ALICE_KEY_FILE=/etc/alice/device.key /opt/alice/venv/bin/alice server reports
 ```
 
-If you publish a privacy notice (`notice`), say this in it. A computer that isn't signed in, or whose account server is
-older than this, keeps the report in its own `~/.alice/reports.jsonl` and says that it wasn't sent.
+If you publish a privacy notice (`notice`), say this in it. A computer that isn't signed in, isn't let in yet, or whose
+account server is older than this, keeps the report in its own `~/.alice/reports.jsonl` and says that it wasn't sent.
 
 ### Codes by e-mail
 

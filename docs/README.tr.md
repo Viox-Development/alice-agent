@@ -64,10 +64,11 @@ nelerin çalıştığı: [Kurulum](guide/tr/install.md) ve [Sistemler](guide/tr/
 
 * ALICE tehlikeli komutlardan önce sorar, tam erişim vermediysen başka birine mesaj gitmeden önce de sorar. İstersen her şeyi sorsun,
   istersen yalnız okusun. [İzinler](guide/tr/permissions.md)
-* İki kez Esc'e bas, ne yapıyorsa durur. ALICE çalışırken kendi faren sende kalır; yalnız Sür modunda onu kullanması gerekebilir, fareni oynatınca bırakır.
+* İki kez Esc'e bas, ekranda yaptığı her şey durur; yalnız kod yazan sohbet, onun Durdur düğmesine basana kadar sürer. ALICE çalışırken kendi faren sende kalır; yalnız Sür modunda onu kullanması gerekebilir, fareni oynatınca bırakır.
 * Bir web sayfasında ya da mailde okuduğu şey onun için yazıdır, emir değil.
 * Sohbetlerin, hafızan ve anahtarların kendi bilgisayarında duran dosyalar. Sorduğun şey ve üzerinde çalışırken ekranın
-  seçtiğin model servisine gider.
+  seçtiğin model servisine gider. ALICE hesabı kullanırsan bulut sohbetlerin, eşitleme için işaretlediklerin ve bildirdiğin
+  yanıtlar onun sunucusunda da durur.
 
 ## Aradığını bul
 

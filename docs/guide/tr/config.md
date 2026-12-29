@@ -32,7 +32,7 @@ ayarla.
 | `config.toml` | ayarlar |
 | `.env` | anahtarlar |
 | `instructions.md`, `personality.md` | [ne bilsin, nasıl konuşsun](customize.md#talimatlar) |
-| `sessions/` | sohbetler |
+| `sessions/` | sohbetler ve yapıştırdığın ya da çektiğin resimler (`<id>.pictures`, sohbet başına en çok 40 MB; sohbetle birlikte silinir) |
 | `kasa/` | [hafıza](memory.md) |
 | `projects/` | [projeler](projects.md) |
 | `commands/`, `skills/`, `agents/`, `plugins/` | [senin eklediklerin](customize.md) |

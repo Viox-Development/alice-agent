@@ -32,7 +32,7 @@ Enter gönderir, Shift+Enter alt satıra geçer.
   [Terminal](terminal.md#sohbetteki-komutlar) sayfasında.
 * **Dosyalar:** pencereye bırak, yapıştır ya da `+` düğmesine bas. Hemen her tür olur: PDF, Office, resim, arşiv, ses,
   video. Bir seferde en çok 20 tane, her biri 512 MB. Klasörü önce zip yap. Eklediklerin 30 gün
-  `~/.alice/attachments` klasöründe durur.
+  `~/.alice/attachments` klasöründe durur; toplamı 5 GB'ı geçerse en eskiler daha erken silinir.
 * **Mikrofon** söylediğini yazıya döker.
 
 Kutunun altında çalışacağı **klasörü**, **modeli**, ne kadar **düşüneceğini** ve [**izinlerini**](permissions.md)

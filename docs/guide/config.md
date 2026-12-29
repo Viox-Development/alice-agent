@@ -32,7 +32,7 @@ variable `ALICE_HOME`.
 | `config.toml` | settings |
 | `.env` | keys |
 | `instructions.md`, `personality.md` | [what she should know, how she talks](customize.md#instructions) |
-| `sessions/` | chats |
+| `sessions/` | chats, and the pictures you pasted or took (`<id>.pictures`, up to 40 MB a chat; deleted with the chat) |
 | `kasa/` | [memory](memory.md) |
 | `projects/` | [projects](projects.md) |
 | `commands/`, `skills/`, `agents/`, `plugins/` | [your additions](customize.md) |
