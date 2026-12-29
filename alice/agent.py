@@ -1328,6 +1328,7 @@ class Agent:
             self.checkpoints[len(self.messages)] = {}
             self.ctx.state["checkpoint"] = self.checkpoints[len(self.messages)]
         msg: dict[str, Any] = {"role": "user", "content": content}
+        self._turn_msg = msg
         if not self.is_child:
             from alice import selfaware
 
@@ -3202,6 +3203,9 @@ class Agent:
         """Compact the conversation. limit: the model context the conversation must fit in (e.g. when only small
         models are available)."""
         if not force:
+            if getattr(self, "_compact_wait", 0) > 0:  # the last try failed: not again at every step
+                self._compact_wait -= 1
+                return False  # a chat that no longer fits still gets the forced try
             ctx, at = self.context_tokens(), self.compact_at
             post = getattr(self, "_post_compact", 0)
             if post < 0:
@@ -3265,6 +3269,7 @@ class Agent:
                 ], max_tokens=summary_tokens, cache={"mode": "none"})
             except AllProvidersFailed as e:
                 self.ui.info(_("summarizing failed: {error}", error=explain.one_line(list(e.errors))), "err")  # #1034
+                self._compact_wait = 5
                 return False
             summary = (res.text or "").strip()
         self.cache_breaks.expect("conversation summarised")
@@ -3301,9 +3306,15 @@ class Agent:
             head.append({"role": "assistant", "content": ACK_SUMMARY})
         self.messages = head + self.messages[cut:]
         self._post_compact = -1
+        self._compact_wait = 0
         self.__dict__["_flush_tools"] = True  # the conversation will be rewritten to the cache anyway: let the waiting tools in now
         self._shrink_old_outputs(force=True)  # for the same reason: the remaining old outputs are trimmed now, with no separate cache break
         self.checkpoints.clear()  # message indexes changed; old rewind points are invalid
+        running = self.ctx.state.get("checkpoint")
+        if self.busy and not self.is_child and running is not None:
+            # The running turn keeps recording: under its message's new number, or the summary's if that was folded in.
+            asked = getattr(self, "_turn_msg", None)
+            self.checkpoints[next((i for i, m in enumerate(self.messages) if m is asked), 1)] = running
         if self.on_step is not None:
             # Save right away: if messages written to the archive also stayed in the session file (the turn errors here
             # or ALICE restarts), they were reloaded at startup, compacted once more and written to the archive a second time.
