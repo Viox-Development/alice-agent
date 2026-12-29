@@ -509,11 +509,12 @@ const dmwSaid = (r, fallback) => { if (!r || !r.ok) { toast((r && r.error) || fa
 
 /* ---------------------------------------------------------- Changes */
 async function dmwUndo(c, draw) {
+  const sid = S.sid;  // the chat whose change this is: another may be in front by the time the sheet is answered
   const ok = await confirmSheet(_("Undo the change?"),
     c.status === "added" ? _("{path} goes back to how it was at the start of this session (deleted, since ALICE created it).", { path: c.path })
       : _("{path} goes back to how it was at the start of this session.", { path: c.path }), _("Undo"), true);
   if (!ok) return;
-  const r = await api("/api/changes/revert", { path: c.abs || c.path, sid: S.sid });
+  const r = await api("/api/changes/revert", { path: c.abs || c.path, sid });
   if (!r || !r.ok) { toast((r && r.error) || _("Could not undo")); return; }
   DMWP.changes = r.changes || [];
   toast(_("{path} undone", { path: c.path }));

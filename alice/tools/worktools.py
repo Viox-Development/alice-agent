@@ -13,6 +13,7 @@ import time
 from typing import Any
 
 from alice.i18n import _
+from alice.textkit import plain
 from alice.tools.base import READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 
 
@@ -112,7 +113,8 @@ class Tasks(Tool):
                 raise ToolError("nothing to update: give goal, due, waiting_on or source")
         else:
             raise ToolError(f"unknown action: {action}")
-        work.update_task(id, **fields)
+        if work.update_task(id, **fields) is None:
+            raise ToolError(f"nothing was changed: task {id!r} has no row in Focus any more")
         _changed(ctx)
         return ToolResult("Shown as ready to mark as done; the user closes it." if action == "propose_done" else "Updated.")
 
@@ -180,10 +182,6 @@ def _text(m: dict[str, Any]) -> str:
     return "" if m.get("role") == "user" and (is_summary(c) or hidden_kind(m)) else c
 
 
-def _fold(text: str) -> str:
-    return text.replace("İ", "i").replace("I", "ı").casefold().replace("ı", "i")
-
-
 def _said(sid: str) -> list[tuple[str, str]]:
     """(who, text) of a saved chat, the part that was summarized away included."""
     from alice import session
@@ -243,14 +241,15 @@ class Chats(Tool):
                 f"#{i} {who}: {truncate(t, 1500)}" for i, (who, t) in enumerate(said[lo:mid + 7], lo)))
         if action != "search":
             raise ToolError(f"unknown action: {action}")
-        words = [_fold(w) for w in query.split()]
+        words = [plain(w) for w in query.split()]
         if not words:
             raise ToolError("query is empty")
         files = [f for f in session.sessions_dir().glob("*.json") if not id or f.stem == id]
         files.sort(key=lambda f: f.stat().st_mtime if f.exists() else 0, reverse=True)
         since = time.time() - days * 86400 if days > 0 else 0
         out: list[str] = []
-        looked = 0
+        looked = found = 0
+        full = False
         for f in files[:MAX_FILES]:
             try:
                 used = f.stat().st_mtime
@@ -259,15 +258,23 @@ class Chats(Tool):
             if used < since:
                 break
             looked += 1
-            hits = [(i, who, t) for i, (who, t) in enumerate(_said(f.stem)) if all(w in _fold(t) for w in words)]
-            for i, who, t in hits[-3:]:
-                spot = max(0, _fold(t).find(words[0]) - 120)
+            hits = [(i, who, t) for i, (who, t) in enumerate(_said(f.stem)) if all(w in plain(t) for w in words)]
+            keep = 20 if id else 3
+            for i, who, t in hits[-keep:]:
+                spot = max(0, plain(t).find(words[0]) - 120)
                 out.append(f"{f.stem} #{i}  {title(f.stem)}  [chat last used {_when(used)}]\n  {who}: "
                            + " ".join(t[spot:spot + 400].split()))
-            if len(out) >= 20:
+            if len(hits) > keep:
+                out.append(f"  [{len(hits) - keep} earlier matches in this chat are not listed: read it, or search with its id]")
+            found += len(hits[-keep:])
+            if found >= 20:
+                full = True
                 break
         if not out:
-            return ToolResult(f"nothing with all of these words in {looked} chats")
+            return ToolResult(f"nothing with all of these words in {looked} chats"
+                              + (f" (only the newest {MAX_FILES} are searched)" if len(files) > MAX_FILES else ""))
+        if (full and looked < len(files)) or len(files) > MAX_FILES:
+            out.append(f"[only the newest {looked} chats were searched; more chats were not looked at: add words or days]")
         return ToolResult("\n".join(out))
 
 

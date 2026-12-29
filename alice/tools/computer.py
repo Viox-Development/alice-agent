@@ -325,6 +325,8 @@ def type_text(text: str, interval: float = 0.01) -> None:
     """interval: seconds between typed characters (the Drive speed, #1375)."""
     from alice.modes import own
 
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # a bare "\r" typed key by key is Enter
+
     if own.typed(text, 0.0, lambda: type_text(text, interval)):
         return
     pg = _pyautogui()
@@ -352,7 +354,7 @@ def type_text(text: str, interval: float = 0.01) -> None:
     # The target app may handle the paste late (a busy tab, WhatsApp): if the clipboard is restored too early, the
     # user's old clipboard (possibly a password) gets pasted.
     time.sleep(0.5)
-    if old:  # "": a picture or files were there, which this can't put back; an empty text would not be better
+    if old is not None:  # "": it was empty, or had a picture or files, which are gone: the typed text must not stay either
         try:
             pyperclip.copy(old)
         except Exception:  # noqa: BLE001
@@ -440,6 +442,7 @@ SCANCODES = sys.platform == "win32"
 _EXTENDED_VK = {0x21, 0x22, 0x23, 0x24, 0x25, 0x26, 0x27, 0x28, 0x2D, 0x2E, 0x5B, 0x5C, 0xA3, 0xA5}
 
 
+LONGEST_HOLD = 60.0  # s: as long as a step of `hands` may ask (hands.MAX_SECONDS)
 LATE, AGAIN = 0.5, 0.033  # s until a held key repeats itself, and between two repeats, as on a keyboard
 
 
@@ -554,7 +557,7 @@ def press_keys_game(keys: str, seconds: float | None = None, rest: Callable[[flo
         raise ToolError("no key given")
     vks, send = _scan_codes(names)
 
-    hold = 0.06 if seconds is None else max(0.03, min(float(seconds), 10.0))
+    hold = 0.06 if seconds is None else max(0.03, min(float(seconds), LONGEST_HOLD))
 
     def release() -> None:  # the kill switch can lift scan-code keys itself: pyautogui's keyUp would not reach a game
         for vk in reversed(vks):
@@ -595,18 +598,19 @@ def hold_keys(keys: str, seconds: float, rest: Callable[[float], Any] = _hold) -
     try:
         for k in parts:
             pg.keyDown(k)
-        rest(max(0.05, min(float(seconds), 10.0)))
+        rest(max(0.05, min(float(seconds), LONGEST_HOLD)))
     finally:
         for k in reversed(parts):
             pg.keyUp(k)
             held_tracker.track_key_up(k)
 
 
-def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", name: str = "", role: str = "") -> None:
+def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", name: str = "", role: str = "",
+              text: str = "") -> None:
     """Quit and permanent-delete keys (#1379), a button that sends, pays or deletes, a password field: the user's yes
     first, or a ToolError. at: the point on the real screen (of a drag, where it ends). name, role: of the element, where
     the caller knows them; else what the system says is at the point. Where it says nothing (a canvas, a game) nothing is
-    asked, as with hands."""
+    asked, as with hands. text: of a type, whose new lines ALICE's own hand presses as Enter."""
     from alice.safety import asked
     from alice.safety.gate import SafetyGate
     from alice.tools import hands
@@ -619,15 +623,21 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
         if not name and not role:
             name, role = hands.typing_into()
         verdict = SafetyGate().check("type", label=name, role=role)
+        from alice.modes import own
+
+        # Her own hand presses Enter for a new line (the other way pastes it): that may send what is written
+        if verdict.allowed and ("\n" in text or "\r" in text) and own.hand_for(ctx) is not None:
+            verdict = hands.check_key(ctx, "enter")
     elif action in ("click", "double_click", "right_click", "middle_click", "drag"):
         if not name and at is not None:
             name, role = hands.under(*at)
         verdict = SafetyGate().check(action, label=name, role=role)
     else:
         return
+    from alice.modes import own
     from alice.reflex.observers import foreground_title
 
-    asked.must_pass(ctx, verdict, foreground_title())
+    asked.must_pass(ctx, verdict, "" if own.hand_for(ctx) is not None else foreground_title())
 
 
 class Computer(Tool):
@@ -704,12 +714,13 @@ class Computer(Tool):
         x, y, to_x, to_y = (None if v is None else as_number(v, n) for v, n in
                             ((x, "x"), (y, "y"), (to_x, "to_x"), (to_y, "to_y")))
         from alice.reflex.verify import needs_gate, outcome_line, unverified, verify_visual
+        from alice.safety import asked
 
         end = None
         if action == "drag" and to_x is not None and to_y is not None:
             end = tuple(round(v) for v in to_real(ctx, to_x, to_y))
         try:
-            ask_first(ctx, action, end or point, str(keys or ""))
+            ask_first(ctx, action, end or point, str(keys or ""), text=str(text or ""))
         except ToolError as e:
             return ToolResult(str(e), is_error=True)
         gated = needs_gate(action)  # only a mutating action needs proof that it did something
@@ -777,6 +788,9 @@ class Computer(Tool):
                     # Down is positive for the model, as in hands and browser; for the wheel it is negative.
                     pg.scroll(-as_number(5 if amount is None else amount, "amount", int) * notch())
                 msg = f"{action} ({x:.0f},{y:.0f})"
+        from alice import actionlog
+
+        actionlog.log_screen("computer", asked.take_sends())  # the input is in: a later error must not lose the send
         # Post-action verification (issue #1362): a pixel action is only "verified" when the screen really changed.
         # An unchanged screen or a missing capture is "unverified" and the exact reason is added to the reply, so
         # the caller never reads a plain "click (10,20)" as success.

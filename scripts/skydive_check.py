@@ -137,6 +137,7 @@ class Live:
 
     def start(self, words: str, brain: Brain) -> None:
         self.results.clear()
+        self.quiet = []  # of the turn before: the picture that comes with the new request is not theirs
         self.brain = brain()
         for _ in range(3):
             self.sounds.put(LOUD)

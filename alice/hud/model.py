@@ -263,13 +263,12 @@ class HudModel:
 
     def allows(self, it: Item) -> bool:
         mode = self.effective_mode()
-        if mode == "all" or it.id.startswith("__mode__"):
+        if mode == "all" or it.id.startswith("__mode__") or it.id == "__history__":  # asked for by the person
             return True
         sev = it.data.get("severity")
         if mode == "quiet":
             return sev == "critical"
-        return (it.kind in ("arrow", "edge") or sev in ("warn", "critical") or it.id.startswith(GAME_KEEP)
-                or it.id == "__history__")
+        return it.kind in ("arrow", "edge") or sev in ("warn", "critical") or it.id.startswith(GAME_KEEP)
 
     def expire(self, now: float) -> bool:
         keep = [i for i in self.items if i.until > now]

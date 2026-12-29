@@ -233,6 +233,7 @@ def test_server_choice_roundtrip():
     ui = AppUI.__new__(AppUI)
     ui.bus = SimpleNamespace(publish=published.append)
     ui.pending, ui._events, ui._answers, ui.agent = {}, {}, {}, None
+    ui._answer_lock = threading.Lock()
     out = []
     t = threading.Thread(target=lambda: out.append(ui.ask_choice("Hangisi?", ["A", "B"])))
     t.start()

@@ -424,3 +424,37 @@ def test_a_new_recovery_code_replaces_the_old_one(server, tmp_path):
     fresh.recover(new_code)
     opened = fresh.items("cloud")
     assert opened == {}
+
+
+@pytest.mark.parametrize("after", [1, st.REFRESH_GRACE + 1, st.ACCESS_TTL + 1])
+def test_two_processes_on_one_session_file_stay_signed_in(server, tmp_path, after):
+    first, _, _ = sign_up(server, tmp_path)
+    second = device(server, tmp_path, "phone", keys=first.keys)  # holds the same tokens, from the same file
+    server.clock.now += st.ACCESS_TTL + 1
+    assert first.devices()
+    server.clock.now += after
+    assert second.devices()  # its refresh token was already used by the first one
+    server.clock.now += st.ACCESS_TTL + 1
+    assert first.devices() and second.devices()
+    assert device(server, tmp_path, "phone", keys=first.keys).signed_in
+
+
+def test_a_refusal_does_not_wipe_the_tokens_another_process_just_got(server, tmp_path):
+    first, _, _ = sign_up(server, tmp_path)
+    second = device(server, tmp_path, "phone", keys=first.keys)
+    send, newer = second._call, {}
+
+    def overtaken(method, path, headers, body):
+        if path == "/v1/refresh" and not newer:  # the other one refreshes while this request is on its way
+            server.clock.now += 1
+            assert first._refresh_now()
+            newer.update(first._tokens)
+            server.clock.now += st.REFRESH_GRACE + 1
+            return 401, {"error": "Sign in again."}
+        return send(method, path, headers, body)
+
+    second._call = overtaken
+    server.clock.now += st.ACCESS_TTL + 1
+    assert second._refresh_now()
+    assert second._tokens == newer
+    assert device(server, tmp_path, "phone", keys=first.keys)._tokens == newer

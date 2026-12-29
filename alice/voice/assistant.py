@@ -788,6 +788,12 @@ class VoiceAssistant:
                     return self._decide("uyandi" if strip_wake(head) is not None else "takip", woke=True)
         if not direct and not self.wake_phrase and not (self._awaiting_answer or self._busy.is_set() or self._armed(started)):
             # "Hey Alice" is off, or another ear listens for it: what is said in the room is for nobody here, and no service gets it
+            # But "sus" over what ALICE is reading out (a reminder, a finished job) must stop it: the local model checks.
+            if gate is not None and self.speaker.speaking and audio.seconds <= 3.0:
+                head = gate.heard(audio)
+                if head and is_hush(head):
+                    self._hush(head, is_goodbye(head))
+                    return self._decide("susturma", woke=True)
             return self._decide("uyandirma_yok")
         try:
             text = self.stt.transcribe(audio)

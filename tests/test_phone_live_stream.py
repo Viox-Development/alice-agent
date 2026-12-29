@@ -235,3 +235,26 @@ def test_coming_back_to_the_app_reads_the_chat():
       p.doc.hidden = false; p.doc.dispatchEvent(new Event("visibilitychange")); await p.settle();
       eq(p.streams.length, n + 1, "a stream of a minute ago isn't trusted");
     """)
+
+
+def test_a_send_whose_events_came_before_its_answer_leaves_the_stream_alone():
+    page(r"""
+      await open(); await say({ type: "status", session: "A" });
+      const late = [], real = p.win.setTimeout;
+      p.win.setTimeout = (f, ms, ...a) => (ms === 5000 ? (late.push(f), 0) : real(f, ms, ...a));
+      let taken; sendAnswer = () => new Promise((r) => { taken = r; });
+      await write("selam");
+      const mid = p.asked.find((a) => a[1] === "/api/send")[2].client_message_id;
+      p.clock.now += 100;
+      await say({ type: "user", sid: "A", text: "selam", mid });   // the stream is quicker than the answer
+      await say({ type: "busy", sid: "A", value: true });
+      p.clock.now += 100;
+      const n = p.streams.length;
+      taken({ ok: true }); await p.settle();
+      p.clock.now += 5000; late.splice(0).forEach((f) => f()); await p.settle();
+      eq(p.streams.length, n, "a stream that just spoke is not opened again");
+      sendAnswer = { ok: true };
+      await write("duyuyor musun");                                // and one that brings nothing is
+      p.clock.now += 5000; late.splice(0).forEach((f) => f()); await p.settle();
+      eq(p.streams.length, n + 1, "nothing came of this one");
+    """)

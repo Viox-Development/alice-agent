@@ -436,11 +436,13 @@ let es = null;
 let esCut = false;
 async function reconcile() {
   if (!S.chatBuilt || !S.sid) return;
-  const sid = S.sid;
+  const sid = S.sid, asked = [...S.pending.keys()];
   const st = await api(stateUrl());
   if (S.sid !== sid) return;  // another chat was opened meanwhile: it was read when it opened
   if (st && st.session !== undefined) {
     applyStatus(st);
+    // answered elsewhere while the stream was cut: its "done" event was missed
+    if (st.pending) for (const id of asked) if (!st.pending.some((p) => p.id === id)) dropPending(id);
     if (!S.busy) { finishSteps(); S.cur = null; }  // the turn ended while the stream was cut: no "working" dots left behind
   }
   await loadHistory(true);
@@ -520,13 +522,28 @@ function setSid(sid) {
   if (changed) wfReset();  // another chat has other workflows
   if (changed && S.sid) refreshOwnState();  // and its own model and mode
   try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
+  if (changed) takeRefused();
+}
+// A message refused after another chat was opened waits for its own chat (send()), ahead of what is in the box. When that
+// chat is deleted it comes into the box of the chat that is open then.
+function takeRefused(sid = S.sid) {
+  const d = S.refused && S.refused.get(sid), ta = $("#q");
+  if (!d) return;
+  S.refused.delete(sid);
+  ta.value = [d.text, ta.value].filter(Boolean).join("\n");
+  S.images = d.images.concat(S.images);
+  S.files = d.files.concat(S.files);
+  autosize(ta); drawAttachments(); updateComposer();
 }
 // The state as the chat open here sees it: its model, mode and effort are its own (#1207, #1213).
 function stateUrl() { return "/api/state" + (S.sid ? "?sid=" + encodeURIComponent(S.sid) : ""); }
 let ownStateTimer = 0;
 function refreshOwnState() {
   clearTimeout(ownStateTimer);
-  ownStateTimer = setTimeout(() => api(stateUrl()).then((st) => { if (st && st.session !== undefined) applyStatus(st); }), 120);
+  ownStateTimer = setTimeout(() => {
+    const sid = S.sid;  // an answer that comes after another chat was opened is that other chat's
+    api(stateUrl()).then((st) => { if (st && st.session !== undefined && S.sid === sid) applyStatus(st); });
+  }, 120);
 }
 function applyStatus(st) {
   if (!st) return;
@@ -595,7 +612,7 @@ function drawChips() {
 async function modeSheet() {
   const v = await pickSheet(_("Permission mode"), ALICE_WEB ? _("When should ALICE ask before doing something?") : _("When should ALICE ask before doing something on the computer?"),
     Object.entries(MODES).map(([k, [l, h]]) => [k, l, h]), S.status.mode);
-  if (v) applyStatus(await api("/api/mode", { mode: v, sid: S.sid }));
+  if (v) await setMode(v);
 }
 async function thinkSheet() {
   // why it looks this way (#1227): not confirmed yet, could not be detected, or the server rejected it
@@ -607,14 +624,19 @@ async function thinkSheet() {
   opts.push(["detect", _("Detect again"), _("Look at this model's thinking setting again")],
     ["byhand", _("Set by hand"), _("When ALICE got this model wrong")]);
   const v = await pickSheet(_("Effort"), note, opts, S.status.thinking_effective || S.status.thinking);
-  if (v === "ultracode") { applyStatus(await api("/api/ultracode", { on: !S.status.ultracode, sid: S.sid })); return; }
+  const set = async (path, body) => {  // false: the old setting still holds, and the phone says why
+    const r = await api(path, body);
+    if (!r || r.ok === false) { toast((r && r.error) || _("Could not save")); return false; }
+    applyStatus(r);
+    return true;
+  };
+  if (v === "ultracode") { await set("/api/ultracode", { on: !S.status.ultracode, sid: S.sid }); return; }
   if (v === "detect") {
-    applyStatus(await api("/api/thinking/detect", { sid: S.sid }));
-    toast(_("Checking what this model supports…"));
+    if (await set("/api/thinking/detect", { sid: S.sid })) toast(_("Checking what this model supports…"));
     return;
   }
   if (v === "byhand") return modelSettingsSheet();
-  if (v) applyStatus(await api("/api/thinking", { level: v, sid: S.sid }));
+  if (v) await set("/api/thinking", { level: v, sid: S.sid });
 }
 // "Set by hand" (#1227): the chat's model's thinking style, context window, tools and vision, for when ALICE got
 // them wrong. Automatic goes back to what is detected; what is set is written as [models."provider:model"].
@@ -749,6 +771,7 @@ async function clearChat() {
   return true;
 }
 function showCleared() {
+  allHistoryItems = [];
   $("#msgs").replaceChildren();
   emptyChat();
 }
@@ -847,6 +870,7 @@ function finishSteps() { showTyping(false); closeSteps(); }
 
 let allHistoryItems = [];
 let historyRenderCount = 80;
+let historyEnd = null;  // the last node drawn from the history: what stands after it came since
 
 // Everything's day cards (morning brief, tool of the day) and suggestion cards: dm.js draws them
 // eslint-disable-next-line no-unused-vars
@@ -865,7 +889,11 @@ function renderHistoryBatch(items) {
     moreBtn.addEventListener("click", () => {
       const prevScrollHeight = $("#chatScroll") ? $("#chatScroll").scrollHeight : 0;
       historyRenderCount += 80;
+      // queued and just-sent bubbles, and what the stream brought, are not in items: they are kept
+      const all = [...msgs.children], since = historyEnd ? all.slice(all.indexOf(historyEnd) + 1) : [], steps = S.steps;
       renderHistoryBatch(items);
+      msgs.append(...since);
+      if (since.includes(steps)) S.steps = steps;
       if ($("#chatScroll")) {
         $("#chatScroll").scrollTop = $("#chatScroll").scrollHeight - prevScrollHeight;
       }
@@ -886,6 +914,7 @@ function renderHistoryBatch(items) {
   }
   if (S.steps) { S.steps._t1 = 0; updateSteps(S.steps); S.steps = null; }
   $$(".steps", msgs).forEach((b) => { b._t1 = 0; updateSteps(b); });
+  historyEnd = msgs.lastElementChild;
   if (S.busy) showTyping(true);
 }
 
@@ -896,15 +925,20 @@ let historyGen = 0, historyShown = "";
 /* What was sent shows at once, and is one bubble also when the stream, or the history, brings it as well. An ALICE of this
    version names the message (mid); of an older one it is known by its words. */
 const echoHere = (e) => !e.sid || e.sid === S.sid;
-const echoRows = (e) => $$(".turn-user", $("#msgs")).filter((r) => !r.dataset.queued && (r.dataset.say === e.say || (e.files && String(r.dataset.say || "").startsWith(e.say))));
+const echoSays = (e, say) => say === e.say || (e.files && String(say || "").startsWith(e.say));
+const echoRows = (e) => $$(".turn-user", $("#msgs")).filter((r) => !r.dataset.queued && echoSays(e, r.dataset.say));
+// How often the whole chat says it: the bubbles on screen and the older messages that are not drawn. The screen alone
+// holds the last 80, where a new "ok" can push an old one out and the number stays the same.
+const echoCount = (e) => echoRows(e).length + (historyShown.startsWith((S.sid || "") + "[")
+  ? allHistoryItems.slice(0, -historyRenderCount).filter((i) => i.type === "user" && echoSays(e, i.text)).length : 0);
 function echoShow(e) {
   addUser(e.say, e.images);
   e.row = $$(".turn-user", $("#msgs")).pop();
 }
 function echoSend(mid, sid, text, images, files) {
   if (!S.chatBuilt || !mid || text.startsWith("/")) return;
-  const e = { mid, sid, say: text || files.map((f) => f.name || _("File")).join(", "), images, files: files.length, sent: 0 };
-  e.seen = echoRows(e).length;
+  const e = { mid, sid, say: text || files.map((f) => f.name || _("File")).join(", "), images, files: files.length, sent: 0, at: Date.now() };
+  e.seen = echoCount(e);
   echoShow(e);
   if (e.row) e.row.classList.add("at-in");
   S.echoes.push(e);
@@ -918,11 +952,14 @@ function echoRefused(mid) {
   const e = echoForget(mid);
   if (e && e.row) e.row.remove();
 }
-// The server has it. Its event comes within a moment; when it doesn't, the stream is dead, whatever it says it is.
+// The server has it. Its event comes within a moment; when nothing came since it went out, the stream is dead, whatever
+// it says it is. The stream is often quicker than the answer: an echo that is gone was brought by it already.
 function echoTaken(mid, sid) {
-  const e = S.echoes.find((x) => x.mid === mid), at = Date.now(), on = es;
-  if (e) { e.sent = at; if (!e.sid) e.sid = sid || S.sid; }
-  setTimeout(() => { if (es === on && STREAM.heard < at && !document.hidden) reopenStream(true); }, 5000);
+  const e = S.echoes.find((x) => x.mid === mid), on = es;
+  if (!e) return;
+  e.sent = Date.now();
+  if (!e.sid) e.sid = sid || S.sid;
+  setTimeout(() => { if (es === on && STREAM.heard < e.at && !document.hidden) reopenStream(true); }, 5000);
 }
 const echoDone = [];
 function echoIsHere(ev) {
@@ -940,7 +977,8 @@ function echoIsHere(ev) {
 function echoAgain() {
   for (const e of S.echoes.slice()) {
     if (!echoHere(e)) continue;
-    if (echoRows(e).length > e.seen || (e.sent && Date.now() - e.sent > 60000)) {
+    const named = allHistoryItems.some((i) => i.client_message_id === e.mid || (i.rids || []).includes(e.mid));
+    if (named || echoCount(e) > e.seen || (e.sent && Date.now() - e.sent > 60000)) {
       echoForget(e.mid);
       echoDone.push(e.mid);
       if (echoDone.length > 50) echoDone.shift();
@@ -955,7 +993,18 @@ async function loadHistory(again) {
   // brief: tool calls come without their results, which the phone never shows
   const h = await api("/api/history?brief=1&sid=" + encodeURIComponent(sid));
   if (stale()) return false;
-  if (again && (!h || h.ok === false)) return false;  // no answer: what is on screen stays
+  if (!h || h.ok === false || (h.error && !h.messages)) {  // no answer: what is on screen stays
+    const msgs = $("#msgs");
+    if (again || (historyShown.startsWith(sid + "[") && msgs.children.length)) return false;
+    // another chat is on screen, or none: say so, an empty chat would read as a lost one
+    allHistoryItems = [];
+    historyShown = "";
+    S.steps = null;
+    msgs.replaceChildren(el("div", "note warn", (h && h.error) || _("could not reach the computer")));
+    echoAgain();
+    await drawQueued();
+    return false;
+  }
   allHistoryItems = Array.isArray(h) ? h : ((h && h.messages) || []);
   const shown = sid + JSON.stringify(allHistoryItems);
   if (again && shown === historyShown) return true;
@@ -982,7 +1031,8 @@ async function drawQueued() {
   const items = await OB.list();
   $$("[data-queued]", msgs).forEach((n) => n.remove());
   for (const it of items) {
-    if (it.sid && it.sid !== S.sid) continue;
+    // one without a chat yet belongs to the empty screen; refused, it is shown anywhere so it can be resent or cancelled
+    if (it.sid ? it.sid !== S.sid : S.sid && !it.failed) continue;
     addUser(it.text);
     const row = msgs.lastElementChild;
     if (!row) continue;
@@ -1306,24 +1356,29 @@ async function send() {
       drawAttachments();
       updateComposer();
     }
-    const giveBack = () => {
-      if (!early) return;
+    const giveBack = () => {  // the words to say, when it went back to a chat that is not the open one
+      if (!early) return "";
       echoRefused(mid);
-      if (S.sid === sid || !sid) {
+      if (S.sid === sid || !sid || (S.gone && S.gone.has(sid))) {
         ta.value = ta.value ? draft + "\n" + ta.value : draft;
         S.images = images.concat(S.images);
         S.files = held.concat(S.files);
         autosize(ta); drawAttachments(); updateComposer();
-      } else { try { navigator.clipboard.writeText(draft); } catch (e) { /* no clipboard */ } }
+        return "";
+      }
+      if (!S.refused) S.refused = new Map();
+      const d = S.refused.get(sid) || { text: "", images: [], files: [] };
+      S.refused.set(sid, { text: [d.text, draft].filter(Boolean).join("\n"), images: d.images.concat(images), files: d.files.concat(held) });
+      return _("Not sent. Your message is waiting in the chat you wrote it in.");
     };
     if (!r) r = await api("/api/send", { text, images, files, sid, client_message_id: mid });
     if (r && r.unreachable && OB && mid) {
       try { await OB.add({ id: mid, sid, draftId, text, seq }); }
-      catch (e) { giveBack(); toast(_("Could not save this message on the phone; the draft was kept")); return; }
+      catch (e) { const away = giveBack(); toast(away || _("Could not save this message on the phone; the draft was kept")); return; }
       if (early) echoRefused(mid);  // it stands among the queued ones now
       if (waiting) OB.kick();
       else toast(_("Queued: it goes out when the connection is back"));
-    } else if (!r || !r.ok) { giveBack(); toast((r && r.error) || _("could not send")); return; }
+    } else if (!r || !r.ok) { const away = giveBack(); toast(away || (r && r.error) || _("could not send")); return; }
     else if (early) echoTaken(mid, r.sid);
     // Only what was sent is cleared: a new draft typed while it went out, or the next chat's text, stays editable.
     if (!early && ta.value === draft) { ta.value = ""; autosize(ta); ta.blur(); }
@@ -1523,7 +1578,9 @@ async function sessionMenu(s) {
   if (v === "del" && await confirmSheet(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete"), true)) {
     const r = await api("/api/session/delete", { id: s.id });
     if (!r || r.ok === false) return toast((r && r.error) || _("could not delete"));
-    if (s.id === S.sid) newChat(); else loadSessions();
+    (S.gone || (S.gone = new Set())).add(s.id);
+    if (s.id === S.sid) await newChat(); else loadSessions();
+    takeRefused(s.id);
   }
 }
 function renameSession(s) {
@@ -1587,11 +1644,13 @@ function voiceSheet(put) {
   };
   voice.timer = setInterval(() => voice && voice.render(), 250);
   if (NATIVE && NATIVE.listen) { NATIVE.listen(ALICE_LOCALE); return; }
+  const asked = voice;  // cancelled before the permission came: its microphone is closed at once
   navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+    if (voice !== asked) return stream.getTracks().forEach((t) => t.stop());
     voice.stream = stream;
     const rec = new MediaRecorder(stream);
     voice.rec = rec;
-    rec.ondataavailable = (e) => voice && voice.chunks.push(e.data);
+    rec.ondataavailable = (e) => asked.chunks.push(e.data);  // the last piece comes after stopVoice let go
     rec.start(250);
     try {
       const ctx = new AudioContext();
@@ -1608,7 +1667,7 @@ function voiceSheet(put) {
       };
       tick();
     } catch (e) { /* no visualization */ }
-  }).catch(() => { stopVoice(false); closeSheet(); toast(_("Microphone permission wasn't given")); });
+  }).catch(() => { if (voice !== asked) return; stopVoice(false); closeSheet(); toast(_("Microphone permission wasn't given")); });
 }
 // The Android app sends speech recognition events here.
 window.aliceVoice = (ev) => {
@@ -1677,7 +1736,8 @@ const MST = { running: _("working"), planning: _("planning"), review: _("awaitin
   failed: _("failed"), stopped: _("stopped"), idle: _("idle") };
 async function loadProjects() {
   const rows = await api("/api/projects");
-  S.projects = Array.isArray(rows) ? rows : [];
+  if (!Array.isArray(rows)) return;  // no list (the computer can't be reached): the badge and the questions stay
+  S.projects = rows;
   const waiting = S.projects.filter((p) => p.questions || (p.members || []).some((m) => m.status === "review")).length;
   const b = $("#projBadge");
   b.hidden = !waiting;
@@ -1689,6 +1749,17 @@ async function loadProjects() {
 }
 function renderProjects() {}  // dm-create.js has it
 function drawProjects() {}  // dm-create.js has it
+// A question of a team is answered once: not by a second tap, not from the box a new drawing made, not from the other
+// screen that shows it. A refused answer can be sent again.
+const ANSWERED = new Set();
+async function answerProject(pid, qid, text) {
+  const key = pid + ":" + qid;
+  if (ANSWERED.has(key)) return false;
+  ANSWERED.add(key);
+  const r = await api("/api/project/action", { id: pid, action: "answer", name: qid, text });
+  if (!r || !r.ok) { ANSWERED.delete(key); toast((r && r.error) || _("failed")); return false; }
+  return true;
+}
 function askBox(pid, q) {
   const box = el("div", "ask");
   const p = el("div");
@@ -1699,9 +1770,7 @@ function askBox(pid, q) {
   const go = el("button", "", _("Send"));
   const sendIt = async () => {
     const t = inp.value.trim();
-    if (!t) return;
-    const r = await api("/api/project/action", { id: pid, action: "answer", name: q.id, text: t });
-    if (!r || !r.ok) return toast((r && r.error) || _("failed"));
+    if (!t || !(await answerProject(pid, q.id, t))) return;
     toast(_("Answer sent"));
     loadProjects();
   };
@@ -1793,11 +1862,15 @@ function openMember(p, m) {
       say.append(inp, go);
       return say;
     })());
+    let read = false;
     const draw = async () => {
       const d = await api(`/api/project?id=${encodeURIComponent(p.id)}&member=${encodeURIComponent(m.name)}`);
-      if (!d || !d.id) return;
+      if (!d || !d.id) {  // what was read stays; a page that never loaded says why
+        if (!read) body.replaceChildren(el("div", "empty", (d && d.error) || _("Could not open the project")), btn("btn", _("Try again"), draw));
+        return;
+      }
       // At the end it follows what comes; further up something is being read, and it stays there.
-      const at = body.childElementCount && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
+      const at = read && body.scrollHeight - body.scrollTop - body.clientHeight > 40 ? body.scrollTop : -1;
       body.replaceChildren();
       const mem = d.member || (d.members || []).find((x) => x.name === m.name) || m;
       if (mem.task) body.appendChild(el("p", "goal", mem.task));
@@ -1826,6 +1899,7 @@ function openMember(p, m) {
         body.appendChild(f);
       }
       body.scrollTop = at < 0 ? body.scrollHeight : at;
+      read = true;
     };
     entry.refresh = draw;
     draw();
@@ -2151,9 +2225,10 @@ async function loadTaskAsks() {
   const known = new Set(S.taskAsks.map((a) => a.id));
   S.taskAsks = r.approvals;
   const fresh = S.taskAsks.filter((a) => !known.has(a.id));
-  if (fresh.length && known.size && document.hidden && NATIVE && NATIVE.notify) {
+  if (fresh.length && S.tasksRead && document.hidden && NATIVE && NATIVE.notify) {
     try { NATIVE.notify(_("Waiting for approval · {task}", { task: fresh[0].task || _("Task") }), fresh[0].title, "task-" + fresh[0].id); } catch (e) { /* yok */ }
   }
+  S.tasksRead = true;  // what the first list holds is not news; what comes into an empty one later is
   updateBellBadge();
   if (S.tab === "bell" && !STACK.bell.length && (fresh.length || known.size !== S.taskAsks.length)) renderBell();
 }
@@ -2260,9 +2335,7 @@ async function drawPending(body) {
       inp.placeholder = _("Your answer…");
       const go = btn("", _("Send"), async () => {
         const t = inp.value.trim();
-        if (!t) return;
-        const r = await api("/api/project/action", { id: p.id, action: "answer", name: q.id, text: t });
-        if (!r || !r.ok) return toast((r && r.error) || _("failed"));
+        if (!t || !(await answerProject(p.id, q.id, t))) return;
         box.classList.add("done");
         loadProjects();
       });
@@ -2378,7 +2451,10 @@ function callPermission(p) {
     return box;
   }
   const say = async (answer) => {  // it stays until the answer has arrived
+    if (p.answering) return;  // one answer per question; kept on the question, as a redraw makes new buttons
+    p.answering = true;
     const r = await api("/api/permission", { id: p.id, answer });
+    p.answering = false;
     if (!r || r.ok === false) return toast((r && r.error) || _("failed"));
     dropPending(p.id);
   };
@@ -2404,8 +2480,10 @@ async function startCall() {
   const canLive = !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia);
   if (!canLive && (!NATIVE || !NATIVE.listen)) return toast(_("A voice call needs microphone permission"));
   newCall("", { state: "ringing", outbound: false });
-  liveAudio(CALL);  // the audio player is unlocked by a tap (the browser blocks audio started later)
+  const c = CALL;
+  liveAudio(c);  // the audio player is unlocked by a tap (the browser blocks audio started later)
   const r = await api("/api/call/start", {});
+  if (CALL !== c) { if (r && r.ok) api("/api/call/hangup", { id: r.id }); return; }  // hung up while it was being set up
   if (!r || !r.ok) { endCall(); return toast((r && r.error) || _("Could not call")); }
   CALL.id = r.id;
   CALL.state = "active";
@@ -2431,10 +2509,12 @@ function incomingCall(ev) {
 }
 async function answerCall() {
   const c = CALL;
-  if (!c) return;
+  if (!c || c.answering) return;  // a second tap would open a second microphone
+  c.answering = true;
   try { if (NATIVE && NATIVE.ring) NATIVE.ring(false); else if (ALICE_WEB) webRing(false); } catch (e) { /* yok */ }
   liveAudio(c);
   const r = await api("/api/call/answer", { id: c.id });
+  if (CALL !== c) return;  // hung up meanwhile: no microphone for a call that is over
   if (!r || r.ok === false) { endCall(); return toast((r && r.error) || _("Could not open the call")); }
   c.state = "active";
   c.t0 = Date.now();
@@ -2613,7 +2693,7 @@ function toggleMute() {
   const c = CALL;
   if (!c) return;
   c.muted = !c.muted;
-  if (c.live) return drawCall();  // the microphone stream sends no chunks while silent
+  if (c.live && !c.nativeMic) return drawCall();  // the microphone stream sends silence while muted
   if (c.muted) stopCallListening();
   if (!c.muted && c.mode === "listening") startCallListening();
   else drawCall();
@@ -2714,6 +2794,7 @@ function callPcm(ev) {
   if (!c || ev.id !== c.id) return;
   const ctx = liveAudio(c);
   if (!ctx) return;
+  if (c.nativeMic) stopCallListening();  // the recognizer would take her voice for yours; liveMode listens again
   if (ctx.state === "suspended") ctx.resume();
   const bin = atob(ev.pcm || "");
   const n = bin.length >> 1;
@@ -2813,10 +2894,8 @@ async function startLiveMic(c) {
     stream = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true, channelCount: 1 } });
   } catch (e) {
     if (CALL !== c) return;
-    toast(_("Couldn't open the microphone; going on with the phone's speech recognition"));
-    c.mode = "listening";
-    drawCall();
-    return startCallListening();  // what is said turns into text and still goes to the live session
+    // what is said turns into text and still goes to the live session
+    return liveNativeMic(c, _("Couldn't open the microphone; going on with the phone's speech recognition"));
   }
   if (CALL !== c) { stream.getTracks().forEach((t) => t.stop()); return; }
   const AC = window.AudioContext || window.webkitAudioContext;

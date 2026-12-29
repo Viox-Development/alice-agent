@@ -122,6 +122,17 @@ def test_stop_core_when_nothing_runs(monkeypatch):
     assert system.stop_core() is True
 
 
+def test_stop_core_waits_for_a_core_that_is_still_closing(monkeypatch):
+    monkeypatch.setattr(service, "read_state", lambda: {"running": False})
+    monkeypatch.setattr(service, "request_stop", lambda: pytest.fail("it is already closing"))
+    holders = [4242, None]
+    monkeypatch.setattr(service, "lock_holder", lambda: holders.pop(0))
+    waited = []
+    monkeypatch.setattr(system, "_wait_lock_released", lambda pid, sleep: waited.append(pid))
+    assert system.stop_core() is True
+    assert waited == [4242]
+
+
 def test_stop_core_cleans_up_when_the_process_cannot_be_found(monkeypatch):
     import psutil
 

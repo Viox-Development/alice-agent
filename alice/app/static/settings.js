@@ -169,7 +169,14 @@ function sxSelect(options, value, onPick, label) {
     s.appendChild(o);
   }
   s.value = String(value);
-  s.addEventListener("change", () => onPick(s.value));
+  let kept = s.value;
+  s.addEventListener("change", async () => {
+    const v = s.value;
+    let r;
+    try { r = await onPick(v); } catch { r = false; }
+    if (r !== false) kept = v;
+    else if (s.value === v) s.value = kept;  // refused: what still holds is shown
+  });
   return s;
 }
 /* A number: the usual values as words, and "Other" for a value of your own, which is saved only when it is a whole
@@ -187,17 +194,26 @@ function sxNumber(presets, value, onPick, o) {
   field.value = known ? "" : String(value);
   field.hidden = known;
   field.setAttribute("aria-label", _("{name}: a value of your own", { name: o.label || "" }));
-  const opts = sxOptions([...presets, ["", _("Other")]], known ? value : "", (v) => {
+  let kept = String(value);
+  const save = async (x) => {
+    let r;
+    try { r = await onPick(x); } catch { r = false; }
+    if (r !== false) kept = x;
+    return r;
+  };
+  const opts = sxOptions([...presets, ["", _("Other")]], known ? value : "", async (v) => {
     if (v === "") { field.hidden = false; field.focus(); return; }
     field.hidden = true;
     field.removeAttribute("aria-invalid");
-    onPick(String(v));
+    const r = await save(String(v));
+    if (r === false) field.hidden = presets.some(([p]) => String(p) === kept);
+    return r;  // false: sxOptions puts the earlier choice back
   }, o.label);
-  field.addEventListener("change", () => {
+  field.addEventListener("change", async () => {
     const n = Number(field.value);
     if (field.value === "" || !Number.isInteger(n) || n < o.min || n > o.max) { field.setAttribute("aria-invalid", "true"); return; }
     field.removeAttribute("aria-invalid");
-    onPick(String(n));
+    if (await save(String(n)) === false) field.setAttribute("aria-invalid", "true");
   });
   wrap.append(opts, field);
   return wrap;
@@ -469,12 +485,14 @@ function sxHotkey(v, section, key, label, single) {
    turned on goes to its end. */
 function sxSubset(v, section, key, label, choices, into) {
   let cur = [...(v[section + "." + key] || [])];
+  let busy = Promise.resolve();  // one save at a time: each list is built on what the one before it saved
   for (const [name, title, help] of choices) {
-    into.appendChild(sxLine(title, help || "", sxSwitch(cur.includes(name), async (on) => {
+    const save = async (on) => {
       const next = on ? [...cur.filter((x) => x !== name), name] : cur.filter((x) => x !== name);
       if (!(await sxSet(section, key, next, label))) return false;
       cur = next;
-    })));
+    };
+    into.appendChild(sxLine(title, help || "", sxSwitch(cur.includes(name), (on) => (busy = busy.then(() => save(on))))));
   }
 }
 const sxWhen = (ts) => new Date(ts * 1000).toLocaleString(ALICE_LOCALE, { day: "numeric", month: "short", hour: "2-digit", minute: "2-digit" });

@@ -2,12 +2,13 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import secrets
 import threading
 import time
 from datetime import datetime
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 from alice.config import alice_home
 from alice.providers.router import NO_VISION_IMAGE, SAVED_IMAGE, strip_images
@@ -432,6 +433,15 @@ def checkpoints_path(session_id: str) -> Path:
     return sessions_dir() / f"{session_id}.checkpoints"
 
 
+def pictures_path(session_id: str) -> Path:
+    """The pasted and photographed pictures of a chat (app/chat_pictures.py); they go when the chat goes."""
+    return sessions_dir() / f"{session_id}.pictures"
+
+
+def delete_pictures(session_id: str) -> None:
+    shutil.rmtree(pictures_path(session_id), ignore_errors=True)
+
+
 def save_checkpoints(session_id: str, checkpoints: dict[int, dict[str, bytes | None]]) -> None:
     import base64
 
@@ -518,6 +528,19 @@ def set_meta(session_id: str, **fields: Any) -> dict[str, Any]:
     """Update the fields; an empty title or a False pin field removes it."""
     with _meta_lock:  # so the background title job and renaming from the UI don't overwrite each other
         return _set_meta(session_id, **fields)
+
+
+def change_task(session_id: str, change: Callable[[dict[str, Any]], dict[str, Any]]) -> dict[str, Any] | None:
+    """change gets a copy of the chat's task and returns what it is to be. Read and written under one lock: with the
+    task read outside it, "Mark done" and a task writing its own row at once lost one of the two. None: no task."""
+    with _meta_lock:
+        task = (_read_meta().get(session_id) or {}).get("task")
+        if not isinstance(task, dict):
+            return None
+        new = change(dict(task))
+        if new != task:
+            _set_meta(session_id, task=new)
+        return new
 
 
 TITLE_PROMPT = (

@@ -25,7 +25,10 @@ UNITS = {
     "kts": "knot", "ft": "feet", "fpm": "feet dakika", "m/s": "metre bölü saniye", "km/h": "kilometre saat",
     "mb": "megabayt", "gb": "gigabayt", "tb": "terabayt", "mhz": "megahertz", "ghz": "gigahertz",
     "sn": "saniye", "dk": "dakika", "sa": "saat", "ms": "milisaniye", "g": "ge", "w": "vat", "rpm": "devir",
+    "mm": "milimetre", "cm": "santimetre", "m²": "metrekare",
 }
+MONEY = {"$": "dolar", "€": "euro", "£": "sterlin", "₺": "lira"}
+_SCALE = r"(\s(?:bin|milyon|milyar|trilyon)\b)?"
 
 
 def say_int(n: int) -> str:
@@ -77,7 +80,7 @@ def say_digits(s: str) -> str:
 
 def _number(raw: str) -> str:
     """Single number expression (with separators) -> words."""
-    neg = raw.startswith("-")
+    sign = {"-": "eksi ", "+": "artı "}.get(raw[:1], "")
     s = raw.lstrip("-+")
     if re.fullmatch(r"\d{1,3}([.,]\d{3})+", s) and not s.startswith("0"):
         # Thousand separator: 1.200 / 1.200.000 / 9,843 (exactly 3-digit groups)
@@ -100,7 +103,7 @@ def _number(raw: str) -> str:
         out = " ".join(["sıfır"] * (len(s) - len(rest)) + ([say_int(int(rest))] if rest else []))
     else:
         out = say_int(int(s))
-    return ("eksi " + out) if neg else out
+    return sign + out
 
 
 _UNIT_RE = "|".join(sorted((re.escape(u) for u in UNITS), key=len, reverse=True))
@@ -110,12 +113,32 @@ def _date(m: re.Match) -> str:
     return f"{say_int(int(m.group(1)))} {MONTHS[int(m.group(2)) - 1]} {say_int(int(m.group(3)))}"
 
 
+def _clock(*parts: str) -> str:
+    """Minutes and seconds keep their leading zero ("sıfır beş"); a full hour says only the hour."""
+    if all(p == "00" for p in parts[1:]):
+        return say_int(int(parts[0]))
+    return " ".join([say_int(int(parts[0]))] + [say_digits(p) for p in parts[1:]])
+
+
 _PATTERNS = [
+    # ISO date: 2026-12-29 (used to be read as three numbers with dashes)
+    (re.compile(r"(?<![\w.,/-])(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\w-]|[.,]\d)"),
+     lambda m: f"{say_int(int(m.group(3)))} {MONTHS[int(m.group(2)) - 1]} {say_int(int(m.group(1)))}"),
+    # money: $5, ₺1.250, 5€, $2 milyon (the sign used to stay where it was written: "$beş")
+    (re.compile(r"([$€£₺])\s?(\d+(?:[.,]\d+)*)" + _SCALE + r"(?![\w'’])"),
+     lambda m: f"{_number(m.group(2))}{m.group(3) or ''} {MONEY[m.group(1)]}"),
+    (re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)*)\s?([$€£₺])(?![\w'’])"),
+     lambda m: f"{_number(m.group(1))} {MONEY[m.group(2)]}"),
     # date: 15.10.2026 / 5.1.2025 (used to be read as "fifteen million one hundred two thousand...")
     (re.compile(r"(?<![\w.,])(0?[1-9]|[12]\d|3[01])[./](0?[1-9]|1[0-2])[./](\d{4})(?![\w.,]\d)"), _date),
-    # time: 14:05
-    (re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d)\b"),
-     lambda m: f"{say_int(int(m.group(1)))} {'sıfır ' + say_int(int(m.group(2))) if m.group(2).startswith('0') and m.group(2) != '00' else ('' if m.group(2) == '00' else say_int(int(m.group(2))))}".strip()),
+    # time: 12:30:45, 14:05, 24:00
+    (re.compile(r"\b([01]?\d|2[0-3]):([0-5]\d):([0-5]\d)\b"), lambda m: _clock(*m.groups())),
+    (re.compile(r"\b([01]?\d|2[0-3]|24(?=:00)):([0-5]\d)\b"), lambda m: _clock(*m.groups())),
+    # "7/24" is said as two numbers, any other "a/b" as a fraction
+    (re.compile(r"(?<![\w.,/])(7/24|24/7)(?![\w/]|[.,]\d)"),
+     lambda m: " ".join(say_int(int(x)) for x in m.group(1).split("/"))),
+    (re.compile(r"(?<![\w.,/])(\d+)/(\d+)(?![\w/]|[.,]\d)"),
+     lambda m: f"{_number(m.group(1))} bölü {_number(m.group(2))}"),
     # percentage: %40 / % 40 / 40%
     (re.compile(r"%\s?(" + _NUM + r")"), lambda m: f"yüzde {_number(m.group(1))}"),
     (re.compile(r"(" + _NUM + r")\s?%"), lambda m: f"yüzde {_number(m.group(1))}"),
@@ -126,12 +149,22 @@ _PATTERNS = [
     (re.compile(r"(?<![\w.,])(" + _NUM + r")['’](\w+)"), lambda m: f"{_number(m.group(1))}{m.group(2)}"),
     # ordinal number: "15. yüzyıl", "3. kez" (followed by lowercase letters: not end of sentence)
     (re.compile(r"(?<![\w.,])(\d{1,9})\.(?=[ \t]+[a-zçğıöşü])"), lambda m: say_ordinal(int(m.group(1)))),
+    # street and floor names are written with a capital: "3. Cadde"
+    (re.compile(r"(?<![\w.,])(\d{1,9})\.(?=[ \t]+(?:Cadde|Sokak|Sokağı|Bulvarı?|Kat\b|Blok\b|Etap\b|Cad\.|Sok\.))"),
+     lambda m: say_ordinal(int(m.group(1)))),
     # bare number
     (re.compile(r"(?<![\w.,])(" + _NUM + r")(?![\w])"), lambda m: _number(m.group(1))),
 ]
 
 
+# Links and file names are left as written: a number read out inside them breaks the address or the name.
+_KEEP = re.compile(r"((?:https?://|www\.)\S+|[^\s()\[\]\"']*\.(?:pdf|txt|md|docx?|xlsx?|pptx?|csv|json|zip|png|jpe?g|gif|"
+                   r"mp[34]|wav|exe|py|html?|log)\b)", re.I)
+
+
 def normalize(text: str) -> str:
-    for rx, fn in _PATTERNS:
-        text = rx.sub(fn, text)
-    return re.sub(r"[ \t]+", " ", text)
+    parts = _KEEP.split(text)  # the odd ones are what is kept
+    for i in range(0, len(parts), 2):
+        for rx, fn in _PATTERNS:
+            parts[i] = rx.sub(fn, parts[i])
+    return re.sub(r"[ \t]+", " ", "".join(parts))

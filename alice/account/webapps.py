@@ -409,6 +409,7 @@ class WebApps:
         self._apps: dict[str, App] = {}
         self._failed: dict[str, float] = {}
         self._ending: dict[str, threading.Event] = {}  # being stopped now
+        self._stuck: set[str] = set()  # stopping them failed: they may still run, and keep their places
         self._left: dict[str, tuple[float, float, bool]] = {}  # {account: (had its place since, until, to give way)}
         self._space: dict[str, tuple[float, tuple[int, int]]] = {}
         self._lock = threading.Lock()
@@ -534,6 +535,8 @@ class WebApps:
             if app is not None:
                 app.ready.wait(web_app.WAIT + START)  # a start can't be broken off
             self.runner.remove(account)
+            with self._lock:
+                self._stuck.discard(account)
             return True
         except Down as e:
             self.log(f"[web] {account}: not removed yet: {e}")
@@ -622,7 +625,7 @@ class WebApps:
             app.limited = given["limited"]
             home(app.account, self.root).mkdir(mode=0o700, exist_ok=True)
             with self._room:
-                while sum(a.placed for a in list(self._apps.values())) >= self.most:
+                while self._taken(app.account) >= self.most:
                     if not self._make_room(app):
                         raise Full()
                 app.placed, app.since = True, self._was_here(app.account)[0]
@@ -633,6 +636,8 @@ class WebApps:
                 except Full:
                     if not self._make_room(app):
                         raise
+            with self._lock:
+                self._stuck.discard(app.account)  # hers is this one now
             self.log(f"[web] {app.account}: started")
             self._say(functools.partial(self._tell, app))  # before her person's first request
         except Exception as e:  # noqa: BLE001 - whoever waits for it is told
@@ -645,6 +650,11 @@ class WebApps:
                                                  f"didn't start: {e if isinstance(e, Down) else type(e).__name__}"))
         finally:
             app.ready.set()
+
+    def _taken(self, comer: str) -> int:
+        """The places that others have."""
+        with self._lock:
+            return len(({a.account for a in self._apps.values() if a.placed} | self._stuck) - {comer})
 
     def _make_room(self, comer: App) -> bool:
         """Stop the one whose person has been gone longest, of those without a tab and without work; else one of the
@@ -695,7 +705,11 @@ class WebApps:
     def _put_down(self, app: App, over: threading.Event) -> None:
         try:
             self.runner.stop(app.account)
+            with self._lock:
+                self._stuck.discard(app.account)
         except Down as e:
+            with self._lock:
+                self._stuck.add(app.account)
             self.log(f"[web] {app.account}: not stopped: {e}")
         finally:
             self._ended(app.account, over)
@@ -740,7 +754,18 @@ class WebApps:
             apps = list(self._apps.values())
         for app in apps:
             self._say(functools.partial(self._look_at, app))  # what goes wrong with one is no other's affair
+        self._say(self._stop_stuck)
         self._start_planned()
+
+    def _stop_stuck(self) -> None:
+        with self._lock:
+            stuck = sorted(self._stuck)
+        for account in stuck:
+            with self._lock:
+                if account in self._apps or account in self._ending:
+                    continue  # somebody is back, or it is being stopped already
+                over = self._begin_end(account)
+            self._put_down(App(account), over)
 
     def _look_at(self, app: App) -> None:
         if hosts.is_closed(app.account, self.root):

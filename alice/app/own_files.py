@@ -86,6 +86,8 @@ def save(path: Path, text: Any, sha256: Any) -> dict[str, Any]:
     old = _text(path)
     if old is None or old[1] != sha256:
         raise Refused(_("This file changed since you opened it. Open it again; your text is still in the box."), 409)
+    if "\r\n" in old[0] and old[0].count("\r\n") == old[0].count("\n"):  # a text box hands every line end back as LF
+        text = text.replace("\r\n", "\n").replace("\n", "\r\n")
     fd, part = tempfile.mkstemp(dir=str(path.parent), prefix=".alice-", suffix=".tmp")
     try:
         with os.fdopen(fd, "w", encoding="utf-8", newline="") as f:

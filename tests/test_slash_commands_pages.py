@@ -318,7 +318,7 @@ const S = {};
 const input = { focus: () => {} };
 let ANSWER = { ok: true, session: "same" };
 global.api = async (path) => { calls.push(["api", path]); return ANSWER; };
-for (const n of ["markSection", "leaveChat", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges", "queueBack"]) global[n] = rec(n);
 global.toast = rec("toast");
 """ + _function(_src("app.js"), "clearChat_"))
     calls = _run(tmp_path, code, "calls.push(['ok', await clearChat_()]); ANSWER = { ok: false, error: 'stop first' };"
@@ -334,7 +334,7 @@ def test_the_desktop_empties_the_chat_when_another_screen_clears_it(tmp_path):
     line = re.search(r"^  cleared: .*\n", src, re.M)
     assert line
     code = (r"""
-for (const n of ["clearChat", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["clearChat", "loadSessions", "refreshChanges", "queueBack"]) global[n] = rec(n);
 const handlers = {
 """ + line.group(0) + "};\n")
     # main.js hands this chat's events to handlers and other chats' to onBackground, so no sid check is needed here.
@@ -348,8 +348,9 @@ const S = {};
 const input = { focus: () => {} };
 let ANSWER = { ok: true };
 global.api = async () => ANSWER;
-for (const n of ["markSection", "leaveChat", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges", "queueBack"]) global[n] = rec(n);
 global.toast = rec("toast");
+const opening = () => ({ late: () => false });
 """ + _function(_src("app.js"), "newChat"))
     calls = _run(tmp_path, code, "calls.push(['ok', await newChat()]); ANSWER = { ok: false, error: 'full' };"
                                  "calls.push(['ok', await newChat()]);")
@@ -410,7 +411,7 @@ def test_the_quick_bar_says_where_page_commands_work(tmp_path, text, page):
     pc = re.search(r"^const PAGE_COMMANDS = .*?\];\n", src, re.M | re.S)
     assert pc
     code = (r"""
-let busy = false, session = "", image = null, files = [], waiting = false;
+let busy = false, session = "", image = null, files = [], waiting = false, sending = false;
 const q = { value: "" };
 global.setStatus = rec("setStatus");
 global.addErr = rec("addErr");
@@ -433,7 +434,7 @@ def test_the_quick_bar_clear_empties_the_chat_in_front(tmp_path, ok, err):
     pc = re.search(r"^const PAGE_COMMANDS = .*?\];\n", src, re.M | re.S)
     assert pc
     code = (r"""
-let busy = false, session = "", image = null, files = [], waiting = false;
+let busy = false, session = "", image = null, files = [], waiting = false, sending = false;
 const q = { value: "/clear" };
 const out = { innerHTML: "old answer", hidden: false };
 global.setStatus = rec("setStatus");

@@ -15,6 +15,7 @@ from alice.i18n import _
 
 THRESHOLDS = (80, 95)
 INTERVAL = 300.0  # sec
+SAME_WINDOW = 600  # sec: a reset counted from the last request (no reset header) moves a little each time
 
 
 def proxy_accounts() -> list[dict[str, Any]]:
@@ -32,7 +33,7 @@ class QuotaWatch:
     def __init__(self, notify: Callable[[str], None], fetch: Callable[[], list[dict[str, Any]]] = proxy_accounts,
                  interval: float = INTERVAL, thresholds: tuple[int, ...] = THRESHOLDS):
         self.notify, self.fetch, self.interval, self.thresholds = notify, fetch, interval, tuple(sorted(thresholds))
-        self._seen: dict[tuple[str, str, int], int] = {}
+        self._seen: dict[tuple[str, str], tuple[int, int]] = {}  # (account, window): (reset, level)
         self._last = 0.0
         self._lock = threading.Lock()
 
@@ -62,10 +63,11 @@ class QuotaWatch:
             for w in (acc.get("quota") or {}).get("windows") or []:
                 pct = int(w.get("percent") or 0)
                 level = max((t for t in self.thresholds if pct >= t), default=0)
-                key = (str(acc.get("name") or acc.get("email")), str(w.get("label")), int(w.get("reset") or 0))
-                if not level or self._seen.get(key, 0) >= level:
+                key, reset = (str(acc.get("name") or acc.get("email")), str(w.get("label"))), int(w.get("reset") or 0)
+                at, said = self._seen.get(key, (0, 0))
+                if not level or (abs(reset - at) <= SAME_WINDOW and said >= level):
                     continue
-                self._seen[key] = level
+                self._seen[key] = (reset, level)
                 out.append(self._message(acc, w, pct, accounts))
         return out
 

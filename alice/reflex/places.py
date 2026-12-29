@@ -114,7 +114,7 @@ _SEARCH_EN = [re.compile(rf"^search (?:on )?(?P<site>{_ENGINE}) for (?P<q>.+)$")
               re.compile(rf"^search (?:for )?(?P<q>.+) on (?P<site>{_ENGINE})$")]
 # What is searched is said by something else, or there is more to do than to search.
 _NOT_A_QUERY = re.compile(r"^(?:bunu|sunu|onu|bir sey|bir seyler|this|that|it|something)$|"
-                          r"\b(?:ac|acip|tikla|oynat|sonra|ardindan|then|click|play|open)\b|\band (?:play|open|click|tell|show)\b")
+                          r"\b(?:ac|acip|tikla|oynat|sonra|ardindan|then|click|play|open)\b|\band (?:play|open|click|tell|show|turn|set|send|read|close|pause|save|download|subscribe)\b")
 
 
 def _root(said: str) -> str:

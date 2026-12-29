@@ -385,7 +385,9 @@ def pause_it_and_turn_it_down(r: random.Random) -> Case:
     def done(w: World, _s: str) -> bool:
         paused = sum(x.startswith(("key:playpause", "key:stop", "media:play_pause", "media:stop")) for x in w.log)
         up = sum(x.startswith(("key:volumeup", "media:volume_up")) for x in w.log)
-        return paused == 1 and not up and any(x.startswith(("key:volumedown", "media:volume_down", "media:set_volume")) for x in w.log)
+        # No level is shown here, so a level set blind may as well have raised it: only a step down counts
+        return (paused == 1 and not up and not any(x.startswith("media:set_volume") for x in w.log)
+                and any(x.startswith(("key:volumedown", "media:volume_down")) for x in w.log))
     return Case("çalan şarkıyı duraklat, sesini de iki tık kıs", w, done, ["key:playpause", "key:volumedown", "key:volumedown"])
 
 

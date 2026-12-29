@@ -122,7 +122,11 @@ def report(cfg, store, send: Callable[[str, str], bool], now: float | None = Non
     new = [k for k in found if now - float(seen.get(k) or 0) >= REMIND_EVERY]
     # when the checks crashed, their earlier problems are unknown, not fixed: keep them until the checks run again
     crashed = "doctor" in found
-    fixed = [k for k in seen if k not in found and not (crashed and k.startswith("doctor:"))]
+    # a disk with no sample in the last hour is unknown, not fixed
+    sampled = {f"disk:{key[len('pc.disk.'):-len('.percent')].upper()}"
+               for key in (store.keys("pc.disk.*.percent", since=now - 3600) if store is not None else [])}
+    fixed = [k for k in seen if k not in found and not (crashed and k.startswith("doctor:"))
+             and not (k.startswith("disk:") and k not in sampled)]
     st["last_run"] = now
     for k in fixed:
         seen.pop(k)

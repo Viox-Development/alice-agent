@@ -39,3 +39,14 @@ def test_maybe_check_is_throttled_and_survives_proxy_errors():
     assert w.maybe_check(now=1000.0) and done.wait(2)
     assert not w.maybe_check(now=1100.0) and w.maybe_check(now=1400.0)
     assert got == []
+
+
+def test_a_reset_time_counted_from_the_last_request_does_not_warn_again():
+    watch = QuotaWatch(lambda _m: None)
+
+    def acc(reset):
+        return [{"name": "a", "provider": "codex", "quota": {"windows": [{"label": "5h", "percent": 85, "reset": reset}]}}]
+
+    assert len(watch.check(acc(1_900_000_000))) == 1
+    assert watch.check(acc(1_900_000_002)) == []  # observed_at + reset_after moves by seconds
+    assert len(watch.check(acc(1_900_000_000 + 5 * 3600))) == 1  # the next window

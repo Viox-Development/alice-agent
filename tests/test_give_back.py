@@ -273,8 +273,11 @@ def test_the_second_measurement_waits_for_a_window_that_closes(monkeypatch):
     assert not alive and r["freed_mb"] == 400
 
 
-def test_the_terminal_asks_the_running_core_too(tmp_path, browser):
+def test_the_terminal_asks_the_running_core_too(tmp_path, browser, monkeypatch):
     from alice.app.server import AppServer, AppState
+    from alice.core import service
+
+    monkeypatch.setattr(service, "is_core", lambda pid: True)  # the parent process stands in for a core
 
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
     state = AppState(cfg, tmp_path, "auto", provider_factory=lambda pc: FakeProvider("a", lambda *a, **k: "ok"))

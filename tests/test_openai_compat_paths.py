@@ -219,3 +219,17 @@ def test_a_stream_that_just_ends_is_told_from_a_whole_one(end, finish):
     body = b'data: {"choices": [{"delta": {"content": "click 412,63"}}]}\n\n' + end
     res = provider(lambda req: httpx.Response(200, content=body)).chat_stream("m", [], on_delta=lambda s: None)
     assert res.text == "click 412,63" and res.finish == finish
+
+
+def test_the_retry_without_stream_options_keeps_the_first_data_limit():
+    limits = []
+
+    def handler(req):
+        limits.append(req.extensions["timeout"]["read"])
+        if b"stream_options" in req.content:
+            return httpx.Response(400, text="unknown field stream_options")
+        return httpx.Response(200, content=sse({"choices": [{"delta": {"content": "ok"}}]}))
+
+    p = provider(handler)
+    assert p.chat_stream("m", [{"role": "user", "content": "hi"}], on_delta=lambda s: None, first_data=7).text == "ok"
+    assert limits == [7, 7]

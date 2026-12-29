@@ -124,6 +124,18 @@ def test_the_phone_and_the_pc_agree_on_everything(world):
     crypto.verify(fresh, "request", b"hi", crypto.unb64(out["fresh"]["signature"]))
 
 
+def test_only_the_servers_own_no_ends_a_sign_in():
+    busy = [[500, {}], [502, {}], [429, {"error": "slow down"}], [200, {}], [400, {}]]
+    over = [[400, {"error": "Sign in again."}], [401, {"error": "Sign in again."}], [403, {"error": "no"}]]
+    p = subprocess.run(["node", str(ROOT / "tests" / "js" / "account_refresh_check.js")], input=json.dumps(busy + over),
+                       capture_output=True, text=True, encoding="utf-8", timeout=60)
+    assert p.returncode == 0, p.stderr
+    out = json.loads(p.stdout)
+    assert [o["signedIn"] for o in out] == [True] * len(busy) + [False] * len(over)
+    assert all(o["error"] != 401 for o in out[:len(busy)])  # not taken for a sign-out by the tunnel
+    assert [o["error"] for o in out[len(busy):]] == [401] * len(over)
+
+
 def test_a_phone_signs_in_and_reaches_the_pc(tmp_path, monkeypatch):
     """The whole way: a real account server over HTTP, a PC signed up with its bridge on, and the phone's own code
     signing in, being approved on the PC, and calling the PC's phone server through the gateway."""

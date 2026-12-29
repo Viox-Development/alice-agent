@@ -96,17 +96,18 @@ def test_the_parent_is_read_when_asked_so_a_mode_changed_later_counts(made, monk
     assert asked == []
 
 
-def test_a_closed_parent_leaves_the_front_chat_to_answer(made, monkeypatch):
+def test_a_closed_parent_leaves_the_question_to_the_user(made, monkeypatch):
     st, _answers, _sent = made
     task, _api = _start(st)
     task.ui.task_parent = None
     from alice.app import server
 
     server.link_task(st, task, "gone-chat", "Job")
-    st.chat.agent.permissions.mode = "yolo"
-    asked = _no_user(task, monkeypatch)
-    assert task.ui.ask_permission("shell", "make", "write") == "y"
-    assert asked == []
+    st.chat.agent.permissions.mode = "yolo"  # another chat in front: not this task's to answer
+    asked = []
+    monkeypatch.setattr(task.ui, "_ask_user", lambda name, *a: asked.append(name) or "n")
+    assert task.ui.ask_permission("shell", "make", "write") == "n"
+    assert asked == ["shell"]
 
 
 def test_a_picked_mode_is_capped_at_the_parents_and_follows_it_down(made):

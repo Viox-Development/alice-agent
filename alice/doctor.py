@@ -293,7 +293,9 @@ def check_update_health(cfg) -> Check:
     if rb and time.time() - float(rb.get("ts") or 0) < 7 * 86400:
         return Check(name, "warn", _("the last update was rolled back ({old} → {new}): {reason}",
                                      old=str(rb.get("from"))[:7], new=str(rb.get("to"))[:7], reason=rb.get("reason")),
-                     _("it updates by itself once a fix commit arrives"))
+                     _("ALICE tries this version again by itself")
+                     if (st.get("deps_retry") or {}).get("sha") == rb.get("from")
+                     else _("it updates by itself once a fix commit arrives"))
     if st.get("pending_health"):
         return Check(name, "ok", _("trying a new version (counted as healthy after 90 s up)"))
     return Check(name, "ok", _("no problems") + (_(" ({n} broken versions skipped)", n=len(bad)) if bad else ""))

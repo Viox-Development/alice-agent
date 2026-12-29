@@ -223,3 +223,22 @@ def test_client_for_several_keys_is_a_pool(pc, monkeypatch, tmp_path):
     monkeypatch.setattr(keypool, "alice_home", lambda: tmp_path)
     c = client_for(pc, Fake, "fill-first")
     assert is_pool(c) and c.strategy == "fill-first" and c.path == tmp_path / "key-cooldowns.json"
+
+
+def test_the_router_hears_when_the_soonest_key_opens_not_the_last_error(pc, tmp_path):
+    pool = _pool(pc, tmp_path, strategy="fill-first")
+    pool.keys[0].client.plan = [ProviderError("rate_limit", "slow down", 429, retry_after=20)]
+    pool.keys[1].client.plan = [ProviderError("quota", "used up", 429, retry_after=5 * 3600)]
+    with pytest.raises(ProviderError) as e:
+        pool.chat("m", [])
+    assert e.value.kind == "rate_limit" and e.value.retry_after <= 20 and not e.value.daily
+
+
+def test_a_revoked_key_does_not_sign_out_a_pool_with_a_waiting_key(pc, tmp_path):
+    pool = _pool(pc, tmp_path, strategy="fill-first")
+    pool.until[(pool.keys[0].fp, "m")] = time.monotonic() + 30
+    pool.kind[(pool.keys[0].fp, "m")] = "rate_limit"
+    pool.keys[1].client.plan = [ProviderError("auth", "revoked", 401)]
+    with pytest.raises(ProviderError) as e:
+        pool.chat("m", [])
+    assert e.value.kind == "rate_limit" and e.value.retry_after <= 30

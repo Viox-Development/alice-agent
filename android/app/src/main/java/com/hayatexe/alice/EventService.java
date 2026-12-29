@@ -12,11 +12,13 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.service.notification.StatusBarNotification;
 
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 import com.hayatexe.alice.account.AccountClient;
+import com.hayatexe.alice.account.AccountError;
 import com.hayatexe.alice.account.Tunnel;
 
 import java.io.BufferedReader;
@@ -53,7 +55,6 @@ public class EventService extends Service {
     // failed: its error took the notification's place.
     private final Map<String, String> cloudReply = new HashMap<>();
     private final Set<String> cloudFailed = new HashSet<>();
-    private final Set<String> seenQuestions = new HashSet<>();
     private final Set<String> seenReminders = java.util.Collections.synchronizedSet(new HashSet<>());  // shown from the stream: not again from the poll
 
     static void start(Context c) {
@@ -124,6 +125,13 @@ public class EventService extends Service {
                 .build();
     }
 
+    // The status line says which way the phone is connected.
+    private String connectedText() {
+        return getString(Prefs.cloud(this) ? R.string.status_connected_cloud
+                : Prefs.viaAccount(this) ? R.string.status_connected_account
+                : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected);
+    }
+
     private void setStatus(String text) {
         NotificationManager nm = getSystemService(NotificationManager.class);
         if (nm != null) nm.notify(ID_STATUS, statusNotification(text));
@@ -169,10 +177,27 @@ public class EventService extends Service {
         if (nm != null && tag != null) nm.cancel((tag.hashCode() & 0x7fffffff) | 0x100);
     }
 
+    /** The account or the paired PC is gone: its replies, questions and calls leave the shade, with their buttons. Not
+     *  the status line (the running service's own, it goes when that stops) nor the app's update notice. */
+    static void cancelAlerts(Context c) {
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm == null) return;
+        for (StatusBarNotification n : nm.getActiveNotifications()) {
+            if (n.getId() != ID_STATUS && n.getId() != Updater.ID_UPDATE) nm.cancel(n.getTag(), n.getId());
+        }
+    }
+
     /* ---------------------------------------------------------------- event stream */
     /** What the stream listens to now: the cloud, or one of the ways to the computer. */
     private String place() {
-        return Prefs.cloud(this) ? "cloud" : Prefs.viaAccount(this) + " " + Prefs.base(this);
+        String who = AccountHome.pc(this);  // and whose: another account or key at the same place is another stream
+        try {
+            if (!AccountHome.server(this).isEmpty()) who += " " + AccountHome.client(this).account();
+        } catch (AccountError ignored) {
+            // no account to tell apart
+        }
+        String way = Prefs.cloud(this) ? "cloud" : Prefs.viaAccount(this) + " " + Prefs.base(this);
+        return way + " " + who + " " + Prefs.token(this).hashCode();  // the key's hash, never the key
     }
 
     private void sseLoop() {
@@ -209,16 +234,16 @@ public class EventService extends Service {
                     in = h.getInputStream();
                 }
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
-                    setStatus(getString(Prefs.cloud(this) ? R.string.status_connected_cloud
-                            : Prefs.viaAccount(this) ? R.string.status_connected_account
-                            : Prefs.viaRelay(this) ? R.string.status_connected_relay : R.string.status_connected));
+                    setStatus(connectedText());
                     wait = 2000;
                     String line;
                     while (running && (line = r.readLine()) != null) {
-                        if (line.startsWith("data:")) handle(line.substring(5).trim());
-                        // The app went from the computer to the cloud or back: a line comes at least every 15 s
+                        // Another way, account or key since the stream opened: this line isn't for the phone any more
+                        // (a line comes at least every 15 s).
                         if (!at.equals(place())) break;
+                        if (line.startsWith("data:")) handle(line.substring(5).trim());
                     }
+                    if (running) setStatus(getString(R.string.connecting));  // closed: not connected until it opens again
                 }
             } catch (Lan.NotProved e) {
                 if (running) setStatus(getString(e.why == LanProof.Answer.NONE ? R.string.status_unreachable : R.string.status_not_proved));
@@ -292,7 +317,7 @@ public class EventService extends Service {
                 else Calls.cancel(this);
             } else if ("permission_done".equals(type) || "ask_choice_done".equals(type)) {
                 cancel(this, "perm-" + ev.optString("id"));
-                setStatus(getString(R.string.status_connected));
+                setStatus(connectedText());
             }
         } catch (Exception ignored) {
         }
@@ -329,14 +354,17 @@ public class EventService extends Service {
                 }
                 if (newest > last) Prefs.setLastEventTs(this, newest);
                 JSONArray projects = new JSONArray(Api.get(this, "/api/projects"));
+                Set<String> seen = Prefs.seenQuestions(this), open = new HashSet<>();
                 for (int i = 0; i < projects.length(); i++) {
                     JSONObject p = projects.getJSONObject(i);
                     if (p.optInt("questions") <= 0) continue;
                     String key = p.optString("id") + ":" + p.optInt("questions");
-                    if (seenQuestions.add(key) && !first) {
+                    open.add(key);
+                    if (!seen.contains(key) && !first) {
                         notifyAlert(this, getString(R.string.project_question), p.optString("title"), "proj-" + p.optString("id"), "bell", null);
                     }
                 }
+                Prefs.setSeenQuestions(this, open);
                 first = false;
                 Updater.check(this, false);  // a new release on GitHub? (looks once a day, #1214)
             } catch (Exception ignored) {

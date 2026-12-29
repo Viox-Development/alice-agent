@@ -16,7 +16,7 @@
    A chat can move between the two (#1055, moveChat): the PC's server does it (/api/session/move, alice/app/chat_move.py),
    and the chat it left can only be read. */
 
-const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true, zoneSaid: false };
+const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true, zoneSaid: false, sending: false };
 const CLOUD_IMAGE = 700 * 1024;  // bytes of one picture the cloud takes (alice/account/cloud_app.py MAX_IMAGE)
 const CLOUD_IMAGES = 4;  // pictures with one message (MAX_IMAGES)
 const CLOUD_LIST_EVERY = 20000;  // ms between two reads of the cloud's chat list, unless a turn just ended
@@ -206,27 +206,32 @@ function cloudMenu(anchor, s) {
 async function openCloud(id) {
   if (app.dataset.sec !== "chat") markSection("chat");
   if (S.proj) { closeProject(); drawSessions(); }
-  if (id === CLOUD.sid) { closeSideOnMobile(); return; }
+  const mine = opening();
+  if (id === CLOUD.sid) { mine.late(); closeSideOnMobile(); return; }  // still a click: an earlier one is dropped
   const r = await api("/api/cloud/resume", { id, detached: true });
+  if (mine.late()) return;
   if (!r || !r.ok) return toast((r && r.error) || _("Could not open the cloud chat"));
-  enterCloud(r.sid || id, Array.isArray(r.history) ? r.history : null, r);
+  enterCloud(r.sid || id, Array.isArray(r.history) ? r.history : null, r, mine.from);
   closeSideOnMobile();
 }
 async function newCloudChat() {
   if (CLOUD.state !== "approved") { await refreshCloudSessions(true); if (CLOUD.state !== "approved") return showSettings("account"); }
   if (S.proj) closeProject();
   markSection("chat");
+  const mine = opening();
   const r = await api("/api/cloud/new", { detached: true });
+  if (mine.late()) return;
   if (!r || !r.ok) return toast((r && r.error) || _("Could not open a new cloud chat"));
-  enterCloud(r.sid, [], r);
+  enterCloud(r.sid, [], r, mine.from);
   input.focus();
 }
-function enterCloud(sid, history, state) {
-  leaveChat();
+function enterCloud(sid, history, state, from) {
+  leaveChat(from);
   leaveCloud();
   CLOUD.sid = sid;
   app.classList.add("cloud-chat");
   drawCloudLine();
+  S.status.session = sid;  // not the PC chat's: its pictures were drawn into this one
   renderHistory(history || []);
   applyStatus(cloudStatus(state));
   takeDraft();
@@ -317,8 +322,14 @@ async function fitCloudImage(b64) {
   }
   return "";
 }
-// Sends what the composer holds to the open cloud chat. true: sent (the composer is emptied); false: it said why.
+// Sends what the composer holds to the open cloud chat. true: sent; false: it said why.
 async function cloudSubmit(text, images, files) {
+  if (CLOUD.sending) return false;  // a second Enter while the first is on its way
+  CLOUD.sending = true;
+  try { return await cloudSend(CLOUD.sid, text, images, files); } finally { CLOUD.sending = false; }
+}
+// sid: the chat that was open when Send was pressed; shrinking a picture takes long enough to open another.
+async function cloudSend(sid, text, images, files) {
   if (text.startsWith("/")) { toast(ALICE_WEB ? _("Commands work in the other chats, not in a cloud chat") : _("Commands work in this PC's chats, not in a cloud chat")); return false; }
   if (images.length > CLOUD_IMAGES) { toast(_("At most {n} pictures in one cloud message", { n: CLOUD_IMAGES })); return false; }
   const pictures = [];
@@ -327,7 +338,7 @@ async function cloudSubmit(text, images, files) {
     if (!fit) { toast(_("A picture is too large for the cloud")); return false; }
     pictures.push(fit);
   }
-  const body = { sid: CLOUD.sid, text, client_message_id: cloudMessageId() };
+  const body = { sid, text, client_message_id: cloudMessageId() };
   if (pictures.length) body.images = pictures;
   if (files.length) body.files = files;
   const r = await api("/api/cloud/send", body);

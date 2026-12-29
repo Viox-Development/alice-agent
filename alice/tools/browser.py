@@ -25,6 +25,7 @@ from alice.i18n import _
 from alice.tools.base import COMPUTER, NETWORK, READ, WRITE, Tool, ToolContext, ToolError, ToolResult, obj, truncate
 from alice.telemetry.clocks import tracing
 
+SNAPSHOT_MOST = 120  # elements in one snapshot
 SNAPSHOT_JS = r"""
 (limit) => {
   const sel = 'a[href],button,input:not([type=hidden]),textarea,select,summary,[role=button],[role=link],' +
@@ -420,6 +421,13 @@ class BrowserSession:
         page = getattr(self, "page", None)
         if page is not None and not _is_closed(page):
             return page
+        try:  # a popup that closed itself goes back to the tab that opened it, not to whichever tab is last
+            opener = page.opener() if page is not None else None
+        except Exception:  # noqa: BLE001
+            opener = None
+        if opener is not None and not _is_closed(opener):
+            self.page = opener
+            return opener
         open_pages = [p for p in self.ctx.pages if not _is_closed(p)]
         self.page = open_pages[-1] if open_pages else self.ctx.new_page()
         return self.page
@@ -542,7 +550,7 @@ class BrowserSession:
     def _on_page(self, page) -> None:
         self.page = page  # when a new tab opens, switch to it
 
-    def snapshot(self, limit: int = 120) -> list[dict[str, Any]]:
+    def snapshot(self, limit: int = SNAPSHOT_MOST) -> list[dict[str, Any]]:
         return self.evaluate(SNAPSHOT_JS, limit)
 
     def locator(self, element_id: int):
@@ -573,6 +581,16 @@ def _is_closed(page) -> bool:
         return bool(page.is_closed())
     except Exception:  # noqa: BLE001
         return True
+
+
+def _settle(page: Any, ms: int) -> None:
+    """Give the page a moment after an action. One that closed its own tab has nothing to wait for: the error used to
+    be reported as a dropped connection, although the action was done."""
+    try:
+        page.wait_for_timeout(ms)
+    except Exception:  # noqa: BLE001
+        if not _is_closed(page):
+            raise
 
 
 def kill_playwright_drivers() -> int:
@@ -746,6 +764,8 @@ def format_snapshot(page_title: str, url: str, items: list[dict[str, Any]]) -> s
         extra = f" value='{i['value']}'" if i["value"] else ""
         off = "" if i["inView"] else " (below)"
         rows.append(f"[{i['id']}] {kind} '{label}'{extra}{off}")
+    if len(items) >= SNAPSHOT_MOST:  # the page script stops there
+        rows.append(f"... (only the first {SNAPSHOT_MOST} elements are listed; scroll down and snapshot again for the rest)")
     return "\n".join(rows)
 
 
@@ -769,6 +789,14 @@ def unseen(ctx: ToolContext, action: str) -> str:
             "(do: scroll, at the place) or reflex.")
 
 
+def _sent() -> None:
+    """The input has gone in: a send the gate noted for it is recorded now, whatever fails afterwards."""
+    from alice import actionlog
+    from alice.safety import asked
+
+    actionlog.log_screen("browser", asked.take_sends())
+
+
 # What pressing this element would do, in the words on it. "" for a link to another page: reading a page about "deleting
 # files" is not deleting them.
 BUTTON_JS = """el => {
@@ -776,7 +804,9 @@ BUTTON_JS = """el => {
   if (b.tagName === 'A' && b.getAttribute('role') !== 'button' && /^(https?:|\\/|\\?|[\\w.-]+\\/)/i.test(b.getAttribute('href') || '')) return ['', ''];
   if (b.tagName === 'INPUT' && !['submit', 'button', 'image'].includes(b.type)) return ['', ''];
   const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || b.alt || '').trim();
-  return [t.length > 80 ? '' : t, 'button'];
+  // a long label is cut, not dropped; a long text that is no button at all says nothing about the click
+  const menu = (b.getAttribute('aria-haspopup') || 'false') !== 'false';
+  return [t.length > 80 && !b.matches('button,[role=button],[role=menuitem],input,a') ? '' : t.slice(0, 200), menu ? 'menu' : 'button'];
 }"""
 FIELD_JS = """el => [(el.getAttribute('aria-label') || el.placeholder || el.name || '').slice(0, 80),
   (el.type || '').toLowerCase() === 'password' ? 'password' : 'edit']"""
@@ -786,7 +816,7 @@ SUBMIT_JS = """el => {
   const b = own || (el.tagName !== 'TEXTAREA' && el.form && el.form.querySelector('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]'));
   if (!b) return ['', ''];
   const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || '').trim();
-  return [t.length > 80 ? '' : t, 'button'];
+  return [t.slice(0, 200), 'button'];
 }"""
 
 
@@ -801,7 +831,8 @@ def _ask_enter(ctx: ToolContext, page: Any, loc: Any) -> None:
     from alice.safety import asked
     from alice.safety.gate import SafetyGate
 
-    _ask_first(ctx, "click", loc, SUBMIT_JS)
+    if _ask_first(ctx, "click", loc, SUBMIT_JS) in ("send", "publish"):
+        return  # one press, one question: the user has said yes to sending this
     try:
         name, role = loc.evaluate(WRITTEN_JS, timeout=2000)
         title = str(page.title() or "")
@@ -810,22 +841,26 @@ def _ask_enter(ctx: ToolContext, page: Any, loc: Any) -> None:
     asked.must_pass(ctx, SafetyGate().check("key", keys="enter", label=str(name), role=str(role), context=title))
 
 
-def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> None:
+def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> str:
     """A button that sends, pays or deletes and a password field: the user's yes first, as before a click with the mouse
-    (alice/tools/hands.py). Where the page doesn't say what it is, nothing is asked."""
+    (alice/tools/hands.py). Where the page doesn't say what it is, nothing is asked. Returns what kind of thing the
+    user was asked about, "" when nothing was asked."""
     from alice.safety import asked
     from alice.safety.gate import SafetyGate
 
     try:
         name, role = loc.evaluate(script, timeout=2000)
     except Exception:  # noqa: BLE001 - gone, or nothing has the focus: the action itself says so
-        return
+        return ""
     if name or role == "password":
         try:
             page = str(loc.page.title() or "")
         except Exception:  # noqa: BLE001 - only says where, for the action log
             page = ""
-        asked.must_pass(ctx, SafetyGate().check(action, label=str(name), role=str(role)), page)
+        verdict = SafetyGate().check(action, label=str(name), role=str(role))
+        asked.must_pass(ctx, verdict, page)
+        return verdict.category if verdict.needs_confirmation else ""
+    return ""
 
 
 def _may_open(ctx: ToolContext, url: str) -> None:
@@ -1028,11 +1063,12 @@ class Browser(Tool):
         ctx.state["last_outcome"] = None  # never leave a stale verdict from an earlier action
 
         def snap(prefix: str, outcome: Any = None) -> ToolResult:
+            b.ensure_page()  # the action may have closed its tab, or opened another one
+            p = b.page
             try:
-                page.wait_for_load_state("domcontentloaded", timeout=8000)
+                p.wait_for_load_state("domcontentloaded", timeout=8000)
             except Exception:  # noqa: BLE001
                 pass
-            p = b.page
             from alice.reflex.verify import outcome_line
 
             note = outcome_line(outcome)  # the exact reason when the action could not be confirmed, else ""
@@ -1085,7 +1121,8 @@ class Browser(Tool):
             before = _dom_signature(b)
             views.rest(shown, drive.speed(ctx.config).preview)
             loc.click(timeout=8000)
-            page.wait_for_timeout(600)
+            _sent()
+            _settle(page, 600)
             # Verified only when the URL or DOM really changed; no readable state means no verdict claimed here
             # (the snapshot below still shows the page as it is).
             outcome = None
@@ -1122,7 +1159,8 @@ class Browser(Tool):
             ctx.state["last_outcome"] = outcome
             if submit:
                 loc.press("Enter")
-                page.wait_for_timeout(1000)
+                _sent()
+                _settle(page, 1000)
             return snap(f"typed: [{element_id}]", outcome)
         if action == "select":
             from alice.reflex.verify import unverified, verify_text
@@ -1150,7 +1188,8 @@ class Browser(Tool):
                 _ask_first(ctx, "click", page.locator(":focus").first, BUTTON_JS)
             before = _dom_signature(b)
             page.keyboard.press(keys)
-            page.wait_for_timeout(500)
+            _sent()
+            _settle(page, 500)
             outcome = None
             after = _dom_signature(b) if before is not None else None
             if before is not None and after is not None:
@@ -1162,7 +1201,10 @@ class Browser(Tool):
             page.wait_for_timeout(400)
             return snap(f"scrolled: {amount}")
         if action == "back":
-            page.go_back(wait_until="domcontentloaded", timeout=30000)
+            before = page.url
+            # no response and the same address: the tab had nothing to go back to
+            if page.go_back(wait_until="domcontentloaded", timeout=30000) is None and page.url == before:
+                return snap("the page did not change: there is no earlier page in this tab's history")
             return snap("geri")
         if action == "text":
             title, body = b.title_of(page), b.evaluate(TEXT_JS)

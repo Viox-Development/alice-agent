@@ -91,7 +91,7 @@ def _fmt(p: Path, ts: float) -> str:
 
 
 def recent(query: str = "", kind: str = "", days: float | None = None, limit: int = 15,
-           folder: Path | None = None) -> list[tuple[Path, float]]:
+           folder: Path | None = None, cut: list[str] | None = None) -> list[tuple[Path, float]]:
     """Recently opened files: the targets of the shortcuts in %APPDATA%\\Microsoft\\Windows\\Recent
     (a shortcut's time = its last open). If a shortcut's target can't be read, it is guessed from the name
     and still included in the search."""
@@ -113,7 +113,7 @@ def recent(query: str = "", kind: str = "", days: float | None = None, limit: in
         if target.suffix == "" or not _match(target, query, kind):
             continue
         out.append((target, ts))
-    return sorted(out, key=lambda x: -x[1])[:limit]
+    return _newest(out, limit, cut)
 
 
 def _lnk_target(lnk: Path) -> Path | None:
@@ -143,8 +143,15 @@ def _lnk_target(lnk: Path) -> Path | None:
     return None
 
 
+def _newest(out: list[tuple[Path, float]], limit: int, cut: list[str] | None) -> list[tuple[Path, float]]:
+    """The newest `limit`; cut gets a word about the ones left out."""
+    if cut is not None and len(out) > limit:
+        cut.append(f"[only the newest {limit} of {len(out)} matches are listed; narrow it with query, kind or days]")
+    return sorted(out, key=lambda x: -x[1])[:limit]
+
+
 def downloads(query: str = "", kind: str = "", days: float | None = None, limit: int = 15,
-              folder: Path | None = None) -> list[tuple[Path, float]]:
+              folder: Path | None = None, cut: list[str] | None = None) -> list[tuple[Path, float]]:
     folder = folder or downloads_dir()
     cutoff = _since(days)
     out = []
@@ -157,7 +164,7 @@ def downloads(query: str = "", kind: str = "", days: float | None = None, limit:
             continue
         if ts >= cutoff and _match(p, query, kind):
             out.append((p, ts))
-    return sorted(out, key=lambda x: -x[1])[:limit]
+    return _newest(out, limit, cut)
 
 
 def search(query: str = "", kind: str = "", days: float | None = None, limit: int = 20,
@@ -187,7 +194,7 @@ def search(query: str = "", kind: str = "", days: float | None = None, limit: in
                     continue
                 if ts >= cutoff:
                     out.append((p, ts))
-    return sorted(out, key=lambda x: -x[1])[:limit]
+    return _newest(out, limit, cut)
 
 
 def tidy_plan(folder: Path | None = None, older_than_days: float = 1.0) -> list[tuple[Path, Path]]:
@@ -267,22 +274,29 @@ class FindFiles(Tool):
             summary = ", ".join(f"{k} {v}" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
             if not apply:
                 return ToolResult(f"{len(plan)} files will be moved: {summary}. If the user approves, call again with apply=true.")
-            moved = 0
+            moved: dict[str, int] = {}
+            failed: list[str] = []
             for src, dest in plan:
                 try:
                     if dest.exists():  # created between planning and moving: don't overwrite (POSIX would replace it)
+                        failed.append(f"{src.name} (a file with that name is there now)")
                         continue
                     dest.parent.mkdir(exist_ok=True)
                     shutil.move(str(src), str(dest))
-                    moved += 1
-                except OSError:
-                    continue
-            return ToolResult(f"{moved} files moved ({summary}); they are in subfolders inside Downloads.")
+                    moved[dest.parent.name] = moved.get(dest.parent.name, 0) + 1
+                except OSError as e:
+                    failed.append(f"{src.name} ({e.strerror or e})")
+            done = ", ".join(f"{k} {v}" for k, v in sorted(moved.items(), key=lambda x: -x[1]))
+            text = (f"{sum(moved.values())} files moved ({done}); they are in subfolders inside Downloads."
+                    if moved else "0 files moved.")
+            if failed:
+                text += f"\n{len(failed)} NOT moved: " + "; ".join(failed[:10]) + ("; ..." if len(failed) > 10 else "")
+            return ToolResult(text)
         fn = {"recent": recent, "downloads": downloads, "search": search}.get(action)
         if fn is None:
             raise ToolError(f"unknown action: {action}")
         cut: list[str] = []
-        hits = fn(query, kind, days, cut=cut) if fn is search else fn(query, kind, days)
+        hits = fn(query, kind, days, cut=cut)
         if not hits and action == "recent":  # not among recent files: search the disk
             hits = search(query, kind, days, cut=cut)
         return ToolResult("\n".join(([_fmt(p, ts) for p, ts in hits] or ["not found"]) + cut))

@@ -198,6 +198,9 @@ def _add_usage(row: dict[str, float], usage: dict[str, Any]) -> None:
         row["cost"] = round(row.get("cost", 0.0) + float(cost), 6)
 
 
+HALF_DONE = " The step limit ran out; the work may be half done."
+
+
 class _Stopped(Exception):
     """The project was stopped while the agent was starting."""
 
@@ -753,7 +756,7 @@ class Team:
         elif final == "review":
             self.event(self._review_note(m))
         elif final == "done":
-            self.event(f"{m.name} finished (no review). Report:\n{m.result[:3000]}")
+            self.event(f"{m.name} finished (no review).{HALF_DONE if m.limit_hit else ''} Report:\n{m.result[:3000]}")
             self._after_done(m)
         elif final == "failed":
             self.event(f"{m.name} failed: {m.result[:600]}. If needed, retry with message or give the job to another "
@@ -779,7 +782,7 @@ class Team:
             if slop:
                 files += (f"\n\n{SLOP_HEAD} (the site still has AI-made patterns; if they are in the agent's area, "
                           "send the work back with revise):\n" + slop)
-        extra = " The step limit ran out; the work may be half done." if m.limit_hit else ""
+        extra = HALF_DONE if m.limit_hit else ""
         return (f"{m.name} finished, waiting for review.{extra}\nReport:\n{m.result[:3000]}\n\nChanged files: {files}"
                 + (f"\nBranch: {m.branch} (merged on approval)" if m.branch else "") +
                 "\n\nReview: look at the changes with diff, run the tests if needed; then approve with review or "
@@ -1184,22 +1187,28 @@ class Team:
     def finish(self, summary: str) -> None:
         self.mark(LEAD, "finish", _("project finished"))
         self.summary = summary.strip()
+        no_pr = ""  # why the result that was to be a pull request is not one
         if self.pr and self.pr_branch and not self.pr_url:
             from alice import team_pr
 
             note = team_pr.open_pr(self)
             self.mark(LEAD, "pr", note)
             self.summary += "\n\n" + note
+            no_pr = "" if self.pr_url else note
         self.lead_state = "done"
         with self._save_lock:  # "bitti" (finished) shows only once saved (list and reopen stay consistent)
             self.finished = True
             self.save()
         with self.cond:
-            self.log.append(Message(LEAD, USER, _("Project finished.") + "\n" + self.summary))
+            head = _("Project finished, but the pull request was not opened.") if no_pr else _("Project finished.")
+            self.log.append(Message(LEAD, USER, head + "\n" + self.summary))
             self.cond.notify_all()
-        self._emit(_("project '{title}' finished: {summary}", title=self.title,
-                      summary=self.summary.splitlines()[0][:200] if self.summary else ""),
-                   kind="done")
+        if no_pr:
+            told = _("project '{title}' finished without a pull request: {reason}", title=self.title, reason=no_pr[:200])
+        else:
+            told = _("project '{title}' finished: {summary}", title=self.title,
+                     summary=self.summary.splitlines()[0][:200] if self.summary else "")
+        self._emit(told, kind="done")
         self._changed(save=True)
 
     # --------------------------------------------------------------- agents

@@ -200,3 +200,14 @@ def test_shortcuts_of_the_old_app_launcher_move_to_the_new_one(monkeypatch, tmp_
     assert f"'{str(tmp_path / 'alice.exe').lower()}'" in scripts[0]
     assert f"$s.TargetPath='{tmp_path / 'alice-app.exe'}'" in scripts[0]
     assert winlauncher.shortcuts_current()
+
+
+def test_a_half_made_launcher_of_a_process_that_ended_is_cleared(tmp_path):
+    src, dest = tmp_path / "pythonw.exe", tmp_path / "alice-core.exe"
+    src.write_bytes(b"new")
+    dest.write_bytes(b"old")
+    (tmp_path / "alice-core.exe.new4242").write_bytes(b"half")
+    (tmp_path / "alice-app.exe.new4242").write_bytes(b"another launcher's")
+    winlauncher._replace(src, dest, lambda p: None)
+    assert dest.read_bytes() == b"new"
+    assert sorted(p.name for p in tmp_path.iterdir()) == ["alice-app.exe.new4242", "alice-core.exe", "pythonw.exe"]

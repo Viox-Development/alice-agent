@@ -186,7 +186,8 @@ def test_stop_in_the_middle_of_a_drag_lets_go_at_once(desk, monkeypatch, how):
     desk.pg.on_call = stop
     with pytest.raises(ToolError, match="stopped ALICE") as e:
         desk.do({"do": "click", "points": [[1, 1]]}, {"do": "drag", "points": [[100, 100], [900, 900]], "seconds": 5}, {"do": "key", "keys": "a"})
-    assert "1 of 3 steps" in str(e.value) and not desk.pg.down and desk.keys == []
+    assert "1 of 3 steps" in str(e.value) and not desk.pg.down
+    assert [k[0] for k in desk.keys] == (["escape"] if how == "stop" else [])
     assert len([c for c in desk.pg.calls if c[0] == "drag"]) == 5
 
 
@@ -370,6 +371,8 @@ def test_the_agent_asks_once_and_waits_no_second_time():
 
 
 def test_following_ends_when_it_is_gone_or_the_user_takes_the_mouse(desk, monkeypatch):
+    desk.ctx.config.data["drive"] = {**desk.ctx.config.data.get("drive", {}), "on_takeover": "stop"}
+    monkeypatch.setattr(drive.monitor, "listen", lambda: False)
     seen = iter(range(1000))
     show(monkeypatch, lambda d, ox, oy: next(seen) < 4 and d.ellipse((ox - 525, oy + 225, ox - 475, oy + 275), fill="red"))
     assert "lost" in desk.do({"do": "follow", "points": [[500, 500]], "seconds": 10})
@@ -492,3 +495,54 @@ def test_a_message_goes_out_once_at_its_end(desk, monkeypatch, chat, text, soft)
     monkeypatch.setattr(hands, "type_out", lambda t, soft=None: got.append((t, soft)))
     desk.do({"do": "type", "text": text})
     assert "".join(t for t, _ in got) == text and [s for _, s in got] == soft
+
+
+def test_what_has_gone_out_is_logged_even_when_a_later_step_fails(desk, monkeypatch):
+    from alice import actionlog
+    from alice.safety import gate
+
+    logged = []
+    monkeypatch.setattr(actionlog, "log_screen", lambda tool, sends: logged.extend(sends))
+    monkeypatch.setattr(gate, "confirm", lambda *a, **k: gate.PillResult(True, "now"))
+    monkeypatch.setattr(hands, "typing_into", lambda hand=None: ("Mesaj", "Edit"))
+
+    def key(ctx, k, s):
+        if k != "enter":
+            raise ToolError("no such key")
+
+    monkeypatch.setattr(hands, "_key", key)
+    with pytest.raises(ToolError, match="no such key"):
+        desk.do({"do": "key", "keys": "enter"}, {"do": "key", "keys": "a"})
+    assert len(logged) == 1 and "enter" in logged[0]
+
+
+def test_stop_in_the_middle_of_a_drag_takes_the_drag_back_before_the_button_comes_up(desk, monkeypatch):
+    order = []
+    monkeypatch.setattr(hands, "_key", lambda ctx, keys, seconds: order.append(keys))
+
+    def stop(name):
+        order.append(name)
+        if name == "drag":
+            desk.agent.cancel.set()
+
+    desk.pg.on_call = stop
+    with pytest.raises(ToolError, match="stopped ALICE"):
+        desk.do({"do": "drag", "points": [[100, 100], [900, 900]], "seconds": 5})
+    assert order[-2:] == ["escape", "up"] and not desk.pg.down
+
+
+def test_following_the_users_mouse_pauses_like_other_input(desk, monkeypatch):
+    waited = []
+
+    def wait(ctx, m, after, *a, **k):
+        waited.append(m.why)
+        m.resume()
+
+    monkeypatch.setattr(drive.monitor, "listen", lambda: False)
+    monkeypatch.setattr(drive, "wait_for_user", wait)
+    show(monkeypatch, lambda d, ox, oy: d.ellipse((ox - 525, oy + 225, ox - 475, oy + 275), fill="red"))
+    monkeypatch.setattr(computer, "mouse_position", lambda: (0, 0))
+    with pytest.raises(ToolError, match="user_resumed"):
+        desk.do({"do": "follow", "points": [[500, 500]], "seconds": 10})
+    assert waited == ["the mouse moved"]
+    drive.monitor.reset()

@@ -113,6 +113,14 @@ def test_rules_keys_and_a_page_s_words(notes):
         notes("add", path="big.md", text="x" * (cm.MAX_NOTE + 1))
 
 
+def test_a_long_name_with_sk_inside_is_not_a_key(notes):
+    put(PREFS, "tea")
+    notes("add", path=PREFS, text="see [[risk-assessment-of-the-new-server-setup]] and task-list-for-the-kitchen-renovation")
+    for key in ("sk-" + "a1" * 20, "OPENAI=sk-" + "b2" * 12, "AKIA" + "A1" * 8):
+        with pytest.raises(ToolError, match="key"):
+            notes("add", path=PREFS, text=key)
+
+
 def test_another_side_s_version_is_not_written_over(notes, monkeypatch):
     path = put(PREFS, "tea")
     real = cm._put_away

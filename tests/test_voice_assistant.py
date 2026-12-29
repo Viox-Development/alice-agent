@@ -452,3 +452,13 @@ def test_wake_gate_time_is_written_in_english():
 
     assert _gate_time(SimpleNamespace(model_name="base", last_seconds=1.2, last_wait=0.8)) == "base 1.20s, 0.80 wait"
     assert _gate_time(SimpleNamespace(model_name="base", last_seconds=0.5, last_wait=None)) == "base 0.50s"
+
+
+def test_sus_over_an_announcement_stops_it_with_hey_alice_off():
+    stt = FakeSTT(text="sus", gate=FakeGate("sus"))
+    va, _agent, sp, _seen = make_va(stt)
+    va.wake_phrase = False
+    sp.speaking = True  # a reminder or a finished job is being read out
+    va.handle_audio(speech(1.0), direct=False)
+    assert va.muted and va.decision["reason"] == "susturma"
+    assert stt.calls == 0  # heard by the local model only: nothing leaves the computer

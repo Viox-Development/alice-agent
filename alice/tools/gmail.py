@@ -197,6 +197,16 @@ def body_text(payload: dict[str, Any]) -> str:
     return _plain("\n".join(rich))
 
 
+def _attachment_names(parts: Any) -> list[str]:
+    out = []
+    for p in parts if isinstance(parts, list) else []:
+        if isinstance(p, dict):
+            if name := str(p.get("filename") or ""):
+                out.append(_one_line(name, " "))
+            out += _attachment_names(p.get("parts"))
+    return out
+
+
 def _plain(rich: str) -> str:
     text = re.sub(r"(?is)<(script|style).*?</\1>", " ", rich)
     text = re.sub(r"(?i)<br\s*/?>|</p>|</div>", "\n", text)
@@ -204,19 +214,26 @@ def _plain(rich: str) -> str:
 
 
 # ------------------------------------------------------------------------------------------- operations
-def search(account: str, query: str, limit: int = 10, client: Any = None) -> list[dict[str, Any]]:
+def search(account: str, query: str, limit: int = 10, client: Any = None, more: list[str] | None = None) -> list[dict[str, Any]]:
+    """more: gets the account's name when there are results beyond the ones returned."""
     def by_mcp() -> list[dict[str, Any]]:
         from alice.connect import google_mcp
 
         found = _mcp(account, "search_threads", {"query": query, "pageSize": max(1, min(limit, 25))}, client, safe=True)
         rows = found.get("threads") if isinstance(found, dict) else None
-        return [m for t in rows or [] if isinstance(t, dict) and (m := google_mcp.newest(t))][:limit]
+        out = [m for t in rows or [] if isinstance(t, dict) and (m := google_mcp.newest(t))]
+        if more is not None and (len(out) > limit or (isinstance(found, dict) and found.get("nextPageToken"))):
+            more.append(account)
+        return out[:limit]
 
-    return _either(account, by_mcp, lambda: _search_api(account, query, limit, client))
+    return _either(account, by_mcp, lambda: _search_api(account, query, limit, client, more))
 
 
-def _search_api(account: str, query: str, limit: int, client: Any) -> list[dict[str, Any]]:
-    ids = _get(account, "/messages", client, q=query, maxResults=max(1, min(limit, 25))).get("messages") or []
+def _search_api(account: str, query: str, limit: int, client: Any, more: list[str] | None = None) -> list[dict[str, Any]]:
+    found = _get(account, "/messages", client, q=query, maxResults=max(1, min(limit, 25)))
+    ids = found.get("messages") or []
+    if more is not None and (len(ids) > limit or found.get("nextPageToken")):
+        more.append(account)
     out = []
     for m in ids[:limit]:
         out.append(_request(account, "GET", f"/messages/{m['id']}", client, params=[
@@ -276,11 +293,18 @@ def read(account: str, msg_id: str) -> tuple[dict[str, str], str]:
 
         m = _mcp(account, "get_message", {"messageId": msg_id, "messageFormat": "FULL_CONTENT"}, safe=True)
         m = m if isinstance(m, dict) else {}
-        return _headers(google_mcp.message(m)), str(m.get("plaintextBody") or "").strip() or _plain(str(m.get("htmlBody") or ""))
+        h = _headers(google_mcp.message(m))
+        if names := _attachment_names(m.get("attachments")):
+            h["attachments"] = ", ".join(names)
+        return h, str(m.get("plaintextBody") or "").strip() or _plain(str(m.get("htmlBody") or ""))
 
     def by_api() -> tuple[dict[str, str], str]:
         msg = _get(account, f"/messages/{msg_id}", format="full")
-        return _headers(msg), body_text(msg.get("payload") or {})
+        h = _headers(msg)
+        h.pop("attachments", None)  # only the listed files count, not a header of that name
+        if names := _attachment_names([msg.get("payload")]):
+            h["attachments"] = ", ".join(names)
+        return h, body_text(msg.get("payload") or {})
 
     return _either(account, by_mcp, by_api)
 
@@ -485,12 +509,16 @@ class Gmail(Tool):
             if not targets:
                 raise ToolError(f"no Gmail account connected: {way('alice connect gmail --account <name>')}")
             lines, errors = [], []
+            more: list[str] = []
             for acc in targets:
                 try:
-                    lines += [line(acc, m) for m in search(acc, query or "in:inbox", limit)]
+                    lines += [line(acc, m) for m in search(acc, query or "in:inbox", limit, more=more)]
                 except ToolError as e:
                     errors.append(str(e))
             text = "\n".join(lines) or "no results"
+            if more:
+                text += (f"\n\n[there are more results than shown ({', '.join(more)}): narrow the query or raise limit, "
+                         "at most 25]")
             return ToolResult(text + ("\n\nERRORS: " + "; ".join(errors) if errors else ""))
         acc = self._account(account)
         if action == "read":
@@ -500,8 +528,9 @@ class Gmail(Tool):
             at = max(0, int(offset or 0))
             end = at + 8000
             more = f"\n\n[characters {at}-{end} of {len(text)}; go on with offset={end}]" if len(text) > end else ""
+            files = f"\nAttachments: {h['attachments'][:1000]}" if h.get("attachments") else ""
             return ToolResult(f"[{acc}] {h.get('subject', '')}\nFrom: {h.get('from', '')}\nTo: {h.get('to', '')}\n"
-                              f"Date: {h.get('date', '')}\n\n{text[at:end]}{more}")
+                              f"Date: {h.get('date', '')}{files}\n\n{text[at:end]}{more}")
         if action in ("mark_read", "archive"):
             if not id:
                 raise ToolError(f"{action} needs id")
@@ -556,7 +585,8 @@ def new_important(cfg=None, client: Any = None) -> list[str]:
             if not first and m.get("id") not in known:
                 h = _headers(m)
                 fresh.append(f"{acc}: {_short_from(h.get('from', ''))} — {(h.get('subject') or _('(no subject)'))[:80]}")
-        seen[acc] = (list(known) + [m["id"] for m in msgs if m.get("id") not in known])[-200:]
+        now = [m["id"] for m in msgs if m.get("id")]  # last: cutting the list must never drop one still matching
+        seen[acc] = ([i for i in seen.get(acc) or [] if i not in now] + now)[-200:]
     try:
         seen_path().parent.mkdir(parents=True, exist_ok=True)
         seen_path().write_text(json.dumps(seen), encoding="utf-8")

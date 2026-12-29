@@ -417,12 +417,19 @@ class UsageTracker:
             except OSError:
                 pass  # usage is kept in memory and saved on the next call
 
+    def _refresh(self) -> None:
+        """Before showing counts: the other process may have added to them since this one last wrote."""
+        with self._lock:
+            self._reread()
+
     def today(self) -> dict[str, Any]:
+        self._refresh()
         return self.data.get(date.today().isoformat(), {})
 
     def _rows(self, n: int) -> list[tuple[str, dict[str, Any]]]:
         """(day, {model: row}) for the last n days, today last. A day or a row that isn't an object (a file edited by
         hand) is skipped, a field that isn't a number counts as 0: Settings → Usage must still open."""
+        self._refresh()
         out = []
         for i in range(n - 1, -1, -1):
             key = (date.today() - timedelta(days=i)).isoformat()
@@ -503,6 +510,8 @@ class Router:
         self.lists: dict[str, Any] = order.load_lists(self.lists_path) if lists is None else lists
         self.no_vision: set[str] = set()  # models assumed to support vision that rejected an image
         self.cooldown_path: Path = (usage_path.parent if usage_path else alice_home()) / "cooldowns.json"
+        # what this process last shared with the file: only what it changed since then is written over another's
+        self._synced: dict[str, tuple[float, str]] = {}
         self._load_cooldowns()
 
     def _load_cooldowns(self) -> None:
@@ -527,10 +536,14 @@ class Router:
             if left > 0:
                 self.cooldown_until[ref] = mono + left
                 self.cooldown_kind[ref] = kind
+                self._synced[ref] = (mono + left, kind)
                 if kind == "gone":
                     self.dead_models.add(ref)
 
-    def _save_cooldowns(self) -> None:
+    def _save_cooldowns(self, lifted: tuple[str, ...] = ()) -> None:
+        """The core and the app share the file: merge under a lock. `lifted`: prefixes whose quota waits are over."""
+        from alice.filelock import file_lock
+
         wall, mono = time.time(), time.monotonic()
         data: dict[str, Any] = {ref: round(wall + (until - mono)) for ref, until in self.cooldown_until.items()
                                 if self.cooldown_kind.get(ref) == "quota" and until - mono > 600}
@@ -541,7 +554,25 @@ class Router:
                      if self.cooldown_kind.get(ref) == "gone" and until > mono})
         try:
             self.cooldown_path.parent.mkdir(parents=True, exist_ok=True)
-            self.cooldown_path.write_text(json.dumps(data, indent=1), encoding="utf-8")
+            with file_lock(self.cooldown_path.with_suffix(".lock")):
+                try:
+                    disk = json.loads(self.cooldown_path.read_text(encoding="utf-8"))
+                except (OSError, ValueError):
+                    disk = {}
+                if not isinstance(disk, dict):
+                    disk = {}
+                now = {ref: (u, self.cooldown_kind.get(ref, "")) for ref, u in list(self.cooldown_until.items())}
+                for ref in set(now) | set(self._synced):
+                    if now.get(ref) != self._synced.get(ref):
+                        if ref in data:
+                            disk[ref] = data[ref]
+                        elif self._synced.get(ref, (0, ""))[1] in ("quota", "gone"):
+                            disk.pop(ref, None)  # a saved wait that is over here; a short rest says nothing about it
+                for ref in [r for r, v in disk.items() if r.startswith(lifted) and not isinstance(v, dict)]:
+                    del disk[ref]
+                self.cooldown_path.write_text(json.dumps(disk, indent=1), encoding="utf-8")
+                self._synced.clear()
+                self._synced.update(now)
         except OSError:
             pass  # cooldowns are kept in memory for this process
 
@@ -1193,6 +1224,7 @@ class Router:
             self.cooldown_until.pop(ref, None)
             self.cooldown_kind.pop(ref, None)
             self.strikes.pop(ref, None)
+        self._save_cooldowns(mine)  # or a restart read the old wait back and closed the model again
         self._told = {s for s in self._told if s != provider and not s.startswith(mine)}
 
     def close(self) -> None:
@@ -1603,6 +1635,7 @@ class Router:
                     msg = Note(_("{role}: {failed} failed, switched to {ref}", role=role, failed=", ".join(others[-3:]), ref=ref), "warn")
                     self.on_event(msg)
                     self._log(msg)
+                self._tell_switched(ref, getattr(res, "switched", ""))
                 if self.last_ref.get(role) != ref and not role.startswith(("team:", "council:")):  # the panel shows this
                     self.on_event(f"{role} -> {ref}")
                 self.last_ref[role] = ref
@@ -1689,6 +1722,8 @@ class Router:
             return
         if e.kind == "bad_request" and had_format and not had_tools:
             return
+        if e.kind == "bad_request" and "refused the request" in low:
+            return  # about the words
         if e.kind == "too_large" and "max_tokens" not in low:
             # e.g. Groq's free tier allows 8K tokens per minute: don't send requests this size to this model again.
             if est:
@@ -1707,6 +1742,9 @@ class Router:
                 self._rest(ref, GONE_SECONDS, "gone")
             return
         # ---- resting
+        if e.kind == "bad_request" and not e.retry_after:
+            self._rest(ref, REST, e.kind)  # likely this request's fault: a moment, and no strike
+            return
         n = self.strikes[ref] = self.strikes.get(ref, 0) + 1
         long = (e.kind in ("unreachable", "garbled", "too_large") or "timed out" in low or "zaman aşımı" in low
                 or (e.kind == "quota" and not _proxied(provider)))
@@ -1730,11 +1768,25 @@ class Router:
     def _answered(self, ref: str) -> None:
         """It works: whatever it rested for is over, also for a model picked by hand that was tried all the same."""
         self.strikes.pop(ref, None)
+        saved = False
         for key in (ref, service_key(ref)):
             self.cooldown_until.pop(key, None)
-            self.cooldown_kind.pop(key, None)
+            saved = self.cooldown_kind.pop(key, None) in ("quota", "gone") or saved
             self._told.discard(key)
         self.dead_providers.discard(ref.partition(":")[0])
+        if saved:
+            self._save_cooldowns()
+
+    def _tell_switched(self, ref: str, served: str) -> None:
+        """Say once, until the asked model answers again, that the service answered with another one."""
+        key = f"switched:{ref}"
+        if not served:
+            self._told.discard(key)
+        elif key not in self._told:
+            self._told.add(key)
+            msg = Note(_("{ref} was asked, but the service answered with {served}", ref=ref, served=served), "warn")
+            self.on_event(msg)
+            self._log(msg)
 
     def _tell_signed_out(self, ref: str) -> None:
         """Say once, until it works again, that a service needs a new sign-in: its models are skipped from here on."""

@@ -397,3 +397,11 @@ def test_parts_whose_head_never_came_are_collected_once_they_are_old(world):
     world.clock.now += st.ORPHAN_PART_AGE
     assert world.store.collect_orphan_parts() == 1
     assert set(world.store.items(world.account, "cloud")) == {"chats~ff.0", "chats", "plain"}
+
+
+def test_the_recovery_key_lets_a_device_in_when_the_account_is_full_of_devices(world, monkeypatch):
+    monkeypatch.setattr(st, "MAX_DEVICES", 1)  # the phone, which its owner no longer has
+    laptop = world.new_device()
+    world.store.recovery_keys(world.account, laptop.device_id, vt.recovery_verifier(world.recovery),
+                              world.recovered(laptop, world.recovery))
+    assert world.store.device(world.account, laptop.device_id).state == "approved"

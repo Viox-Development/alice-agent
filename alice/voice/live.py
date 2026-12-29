@@ -2160,9 +2160,15 @@ class LiveSession(CutIn):
 
     _tool_running = False
 
-    def _run_call(self, ws, fc: dict[str, Any]) -> None:
+    def _taken(self, fc: dict[str, Any]) -> None:
+        """A call passed every check and is made now (alice/voice/one_model.py counts its steps here)."""
+
+    def _run_call(self, ws, fc: dict[str, Any]) -> bool | None:
+        """False: nothing was run and nothing is sent for it, so no answer of the model comes of it."""
+        cid = str(fc.get("id") or "")
+        silent = cid in self._cancelled or cid in self._ran_ids
         if self._unwanted(ws, fc):
-            return
+            return False if silent else None
         self._hands()
         from alice.modes.interject import Interjection
 
@@ -2198,6 +2204,7 @@ class LiveSession(CutIn):
             self.log(f"live target window did not match: {wrong[:160]}")
             self._reply(ws, fc, wrong)
             return
+        self._taken(fc)
         called = time.monotonic()
         run_name, run_args = str(fc.get("name") or ""), fc.get("args") or {}
         if not turn.get("rerouted") and self._can_click():

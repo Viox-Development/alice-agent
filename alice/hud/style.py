@@ -207,6 +207,15 @@ def _wrap(s: str, f: ImageFont.FreeTypeFont, width: int, max_lines: int = 3) -> 
     return lines
 
 
+def _fit(s: str, f: ImageFont.FreeTypeFont, width: float) -> str:
+    """`s` on one line of this width; what doesn't fit ends in "…"."""
+    if _tw(s, f) <= width:
+        return s
+    while s and _tw(s + "…", f) > width:
+        s = s[:-1]
+    return s.rstrip() + "…"
+
+
 # ------------------------------------------------------------------ shape
 def squircle(box: tuple[float, float, float, float], r: float, n: float = 5.0, steps: int = 14) -> list[tuple]:
     """Apple's continuous-corner rectangle: corners are super-ellipses (n=5), a softer transition than a
@@ -465,7 +474,7 @@ def island_layout(e: Entry | None, k: float) -> Layout:
     w = 14 * k + 20 * k + 9 * k + _tw(e.title, ft) + (10 * k + _tw(e.value, ft) if e.value else 0) + 16 * k
     if e.progress is not None:
         w += 26 * k
-    return Layout(max(w, 112 * k), 38 * k, 19 * k)
+    return Layout(min(max(w, 112 * k), Island.MAX_W * k), 38 * k, 19 * k)
 
 
 MARGIN = 48  # shadow and glow allowance (in k units): so the blur isn't cut off
@@ -575,12 +584,13 @@ def _content(sig: tuple, w: int, h: int, k: float) -> Image.Image:
         glyph(img, gname, pad + 9 * k, 31 * k, 20 * k, LABEL if gname == "sparkle" else rgb)
         d = ImageDraw.Draw(img)
         tx = pad + 30 * k
-        text(d, (tx, 31 * k), title, font(round(16 * k), 600), (*LABEL, 255), "lm")
+        ft, room = font(round(16 * k), 600), w - tx - pad
+        text(d, (tx, 31 * k), _fit(title, ft, room + 1), ft, (*LABEL, 255), "lm")  # +1: w is rounded
         if body:
             fb = font(round(14 * k), 400, False)
             y = 48 * k
             for ln in _wrap(body, fb, round(w - tx - pad)):
-                text(d, (tx, y), ln, fb, LABEL_2, "la", tracking=-0.01)
+                text(d, (tx, y), _fit(ln, fb, room), fb, LABEL_2, "la", tracking=-0.01)  # a word wider than the card
                 y += 19 * k
         return img
     if wrap:
@@ -589,7 +599,9 @@ def _content(sig: tuple, w: int, h: int, k: float) -> Image.Image:
     glyph(img, gname, 24 * k, cy, 18 * k, rgb, float(angle))
     d = ImageDraw.Draw(img)
     ft = font(round(15 * k), 600)
-    text(d, (43 * k, cy), title, ft, (*LABEL, 255), "lm")
+    value = _fit(value, ft, 0.6 * Island.MAX_W * k)
+    room = w - 59 * k - (10 * k + _tw(value, ft) if value else 0) - (26 * k if progress is not None else 0)
+    text(d, (43 * k, cy), _fit(title, ft, room + 1), ft, (*LABEL, 255), "lm")  # +1: w is rounded
     right = w - 16 * k
     if progress is not None:
         ring(img, right - 8 * k, cy, 8 * k, progress, rgb, k)

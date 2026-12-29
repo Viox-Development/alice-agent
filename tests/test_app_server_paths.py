@@ -7,16 +7,19 @@ text to speech) is faked, so nothing leaves the machine.
 
 from __future__ import annotations
 
+import base64
 import queue
 import subprocess
 import threading
+import time
 from pathlib import Path
 from types import SimpleNamespace
 
 import httpx
 import pytest
 
-from alice.app import server
+from alice import session as sess
+from alice.app import chat_pictures, server
 from alice.app.server import AppServer, AppState, AppUI, EventBus
 from alice.tools.base import ToolError
 from tests.conftest import FakeProvider, make_config
@@ -1183,3 +1186,16 @@ def test_rewind_when_the_chat_cannot_be_saved(state, monkeypatch):
     assert state.rewind(3) == {"text": "hello", "restored": 2}
 
 
+
+
+def test_a_pasted_picture_is_shown_after_a_restart_and_goes_with_the_chat(state):
+    png = base64.b64encode(b"\x89PNG\r\n\x1a\ninvented").decode()
+    assert state.send("look", [png])[0]
+    end = time.monotonic() + 20
+    while (state.chat.busy or state.chat.working) and time.monotonic() < end:
+        time.sleep(0.02)
+    sid = state.sid
+    said = next(m for m in sess.load(sid)[1] if m["role"] == "user")  # as read from disk: the picture itself is left out
+    assert chat_pictures.data_url(said, 0) == "data:image/png;base64," + png
+    state.delete_session(sid)
+    assert not sess.pictures_path(sid).exists()

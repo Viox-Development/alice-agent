@@ -731,3 +731,7 @@ def test_dead_bridge_means_dead_session(ctx, monkeypatch):
     assert not s.alive()
     monkeypatch.setattr(browser, "bridge_alive", lambda port, timeout=0.4: True)
     assert s.alive()
+
+
+def test_back_with_no_history_does_not_report_success(ctx, session):
+    assert "no earlier page" in browser.Browser().run(ctx, "back").text

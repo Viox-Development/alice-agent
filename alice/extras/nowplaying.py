@@ -207,19 +207,21 @@ class Watcher:
                  read: Callable[[], dict[str, Any] | None] = now):
         self.show, self.every, self.read = show, every, read
         self.last: tuple[str, str] | None = None
+        self._looked = False
         self._stop = threading.Event()
 
     def tick(self) -> bool:
         n = self.read()
-        if not n or n.get("status") != "playing" or not n.get("title"):
+        first, self._looked = not self._looked, True
+        if not n or not n.get("title"):
             return False
         key = (n.get("title", ""), n.get("artist", ""))
-        if key == self.last:
-            return False
-        first = self.last is None
-        self.last = key
         if first:
-            return False  # do not announce the song already playing while ALICE starts
+            self.last = key  # do not announce the song already there while ALICE starts, playing or paused
+            return False
+        if n.get("status") != "playing" or key == self.last:
+            return False
+        self.last = key
         self.show(n)
         return True
 

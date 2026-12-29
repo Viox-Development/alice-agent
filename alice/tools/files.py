@@ -9,6 +9,7 @@ import shutil
 import subprocess
 import sys
 import threading
+from collections import Counter
 from pathlib import Path
 from typing import Any
 
@@ -25,6 +26,7 @@ SEARCH_MAX_FILES = 20000
 SEARCH_MAX_BYTES = 2_000_000
 # Paginated grep collects at most this many matching lines in memory (a cap independent of the page size).
 MAX_SCAN_LINES = 5000
+RG_PER_FILE = 100  # matching lines rg gives of one file when a folder is searched
 
 
 def _skip_dir(name: str) -> bool:
@@ -83,6 +85,8 @@ def _with_note(body: str, note: str) -> ToolResult:
 
 
 _UTF16_BOMS = (b"\xff\xfe", b"\xfe\xff")
+_UTF8_BOM = b"\xef\xbb\xbf"
+_PS_SUFFIXES = (".ps1", ".psm1", ".psd1")
 
 
 def _is_binary(path: Path) -> bool:
@@ -102,6 +106,8 @@ def _read_text(path: Path) -> str:
     raw = path.read_bytes()
     if raw.startswith(_UTF16_BOMS):
         return raw.decode("utf-16", errors="replace")
+    if raw.startswith(_UTF8_BOM):  # says it is UTF-8: one bad byte must not turn all of it into cp1254
+        return raw.decode("utf-8-sig", errors="replace")
     for enc in ("utf-8-sig", "cp1254"):
         try:
             return raw.decode(enc)
@@ -118,7 +124,12 @@ def file_encoding(path: Path) -> str:
         return "utf-8"
     if raw.startswith(_UTF16_BOMS):
         return "utf-16"
-    if raw.startswith(b"\xef\xbb\xbf"):
+    if raw.startswith(_UTF8_BOM):
+        try:
+            raw.decode("utf-8")
+        except UnicodeDecodeError as e:  # every caller is about to write the file back
+            raise ToolError(f"'{path.name}' starts with a UTF-8 mark but has a byte that isn't UTF-8 (at byte {e.start}), so "
+                            "writing it back would garble it: nothing was changed. Repair that byte with run_command first.") from e
         return "utf-8-sig"
     for enc in ("utf-8", "cp1254"):
         try:
@@ -131,6 +142,11 @@ def file_encoding(path: Path) -> str:
 
 def write_encoded(path: Path, text: str, encoding: str) -> None:
     """Write text in the given encoding; use UTF-8 if it has characters the old single-byte encoding can't hold."""
+    # Windows PowerShell reads a script without the mark as ANSI, and its Turkish letters come out broken. A new script,
+    # or one that was plain ASCII until now, gets the mark.
+    if (encoding == "utf-8" and path.suffix.lower() in _PS_SUFFIXES and not text.isascii()
+            and (not path.is_file() or path.read_bytes().isascii())):
+        encoding = "utf-8-sig"
     try:
         data = text.encode(encoding)
     except UnicodeEncodeError:
@@ -139,6 +155,9 @@ def write_encoded(path: Path, text: str, encoding: str) -> None:
 
 
 _HIT = re.compile(r"((?:[A-Za-z]:)?[^:]+?)(?::\d+:|-\d+-)")  # "path:12:text" of a match, "path-12-text" of a line around it
+
+
+_MATCH = re.compile(r"((?:[A-Za-z]:)?[^:]+?):\d+:")  # a matching line only, not the lines around it
 
 
 def _write_like(path: Path, text: str) -> None:
@@ -177,7 +196,7 @@ def _page_range(pages: str | None, total: int) -> list[int]:
     return out
 
 
-def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
+def read_pdf(p: Path, pages: str | None, max_chars: int, more: str = "ask for a smaller range with pages") -> str:
     """Extract text from a PDF: with pypdf if available, otherwise with pdftotext (poppler)."""
     try:
         from pypdf import PdfReader
@@ -209,7 +228,7 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
     if not text.strip() or not re.sub(r"--- page \d+/\d+ ---", "", text).strip():
         return f"{p}: the PDF has no text (it may be a scanned image; use the screen/vision tools to see the pages)"
     if len(text) > max_chars:
-        text = text[:max_chars] + "\n... [cut; ask for a smaller range with pages]"
+        text = text[:max_chars] + f"\n... [cut; {more}]"
     return text
 
 
@@ -457,7 +476,8 @@ def _document(p: Path) -> tuple[str, str, list[str]]:
     doc = docread.read(p, DOCUMENT_CHARS)
     if not doc.text and not doc.images:
         raise ToolError(f"{p} is a binary file ({doc.kind}, {p.stat().st_size} bytes)" + (f": {doc.note}" if doc.note else ""))
-    return doc.text, f"{doc.kind}{': ' + doc.note if doc.note else ''}", doc.images
+    more = "; there is more in the file than is here" if doc.cut else ""
+    return doc.text, f"{doc.kind}{': ' + doc.note if doc.note else ''}{more}", doc.images
 
 
 PAGE_NOTE = 200  # characters kept free in a page for the note that says where to go on
@@ -636,13 +656,15 @@ class WriteFile(Tool):
         existed = p.exists()
         before = _read_text(p) if existed and not _is_binary(p) else ""
         if existed and p.stat().st_size:
+            old = _read_text(p)  # read_file shows no line ends: a CRLF .bat came back with bare LFs
+            if "\r\n" in old and old.count("\r\n") == old.count("\n") and "\r\n" not in content:
+                content = content.replace("\n", "\r\n")
             _write_like(p, content)
-        else:  # Windows PowerShell reads a script without the mark as ANSI, and its Turkish letters come out broken
-            write_encoded(p, content, "utf-8-sig" if p.suffix.lower() in (".ps1", ".psm1", ".psd1") and not content.isascii()
-                          else "utf-8")
+        else:
+            write_encoded(p, content, "utf-8")
         mark_read(ctx, p)  # it knows the state it just wrote, so it can edit right after
         return ToolResult(f"{'updated' if existed else 'created'}: {p} ({len(content.splitlines())} lines)",
-                          diff=make_diff(path, before, content))
+                          diff=make_diff(path, before.replace("\r\n", "\n"), content.replace("\r\n", "\n")))
 
 
 def _apply_edit(text: str, old: str, new: str, replace_all: bool, where: str = "") -> tuple[str, int]:
@@ -939,6 +961,9 @@ class Glob(Tool):
                 break
         hits.sort(key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True)
         out = [str(h.relative_to(base)) for h in hits[:300]]
+        if len(hits) > len(out):
+            least = "at least " if len(hits) >= 2000 else ""  # the walk stopped there
+            out.append(f"... ({least}{len(hits) - len(out)} more not shown; narrow the pattern or path)")
         return _with_note("\n".join(out) if out else "no matches" + _not_looked_in(skipped), note)
 
 
@@ -1049,7 +1074,9 @@ class Grep(Tool):
         elif mode == "count":
             cmd.append("-c")
         else:
-            cmd += ["-n", "-m", "100"]
+            cmd.append("-n")
+            if base.is_dir():
+                cmd += ["-m", str(RG_PER_FILE)]
             if context:
                 cmd += ["-C", str(context)]
         if ignore_case:
@@ -1071,6 +1098,12 @@ class Grep(Tool):
             # rg error (bad regex, missing path): swallowing it as "no matches" misleads the model.
             raise ToolError(f"rg error: {(r.stderr or '').strip()[:300]}")
         lines = [ln[2:] if ln.startswith("./") or ln.startswith(".\\") else ln for ln in r.stdout.splitlines()]
+        if mode == "content" and base.is_dir():
+            per_file = Counter(m[1] for ln in lines if (m := _MATCH.match(ln)))
+            full = [name for name, n in per_file.items() if n >= RG_PER_FILE]
+            if full:  # said after the matches: the search itself was not cut short
+                lines.append(f"[only the first {RG_PER_FILE} matches per file are shown ({', '.join(full[:5])}); "
+                             "search that file by path for the rest]")
         return lines, ""
 
     def _py(self, ctx: ToolContext, base: Path, pattern: str, glob: str | None, mode: str, context: int,
@@ -1106,7 +1139,8 @@ class Grep(Tool):
             try:
                 if "workspace_root" in ctx.state and not f.resolve().is_relative_to(ctx.state["workspace_root"]):
                     continue
-                if f.stat().st_size > SEARCH_MAX_BYTES or _is_binary(f):
+                # A file named by path is searched whole: skipping it answered "no matches" for a big log.
+                if (f != base and f.stat().st_size > SEARCH_MAX_BYTES) or _is_binary(f):
                     continue
                 text = _read_text(f).replace("\r\n", "\n")  # CRLF: multiline "\\n" patterns match Windows files too
             except OSError:
@@ -1269,9 +1303,12 @@ class FileOps(Tool):
             if action == "move":
                 if s.is_file():
                     snapshot(ctx, s)
+                    if str(s) in ctx.state.get("checkpoint", {}):  # undo must not remove the only copy
+                        snapshot(ctx, d)
                 shutil.move(str(s), str(d))
             elif action == "copy":
-                snapshot(ctx, d)
+                if s.is_file():  # undo restores files; it can't delete a copied folder
+                    snapshot(ctx, d)
                 if s.is_dir():
                     shutil.copytree(s, d)
                 else:
@@ -1374,7 +1411,7 @@ class NotebookEdit(Tool):
             raise ToolError(f"bilinmeyen mode: {mode}")
         snapshot(ctx, p)
         after = _json.dumps(nb, ensure_ascii=False, indent=1) + "\n"
-        p.write_text(after, encoding="utf-8", newline="")
+        write_encoded(p, after.replace("\n", "\r\n") if "\r\n" in before else after, file_encoding(p))
         mark_edited(ctx, p)
         return ToolResult(f"{done}: {p} ({len(cells)} cells in total)", diff=make_diff(path, before, after))
 

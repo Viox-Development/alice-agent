@@ -171,6 +171,13 @@ def list_suggestions() -> list[dict[str, Any]]:
     return _load("suggested.json")
 
 
+def put_back(row: dict[str, Any]) -> None:
+    """A taken suggestion that could not be started stands again, with the id its card has."""
+    with _lock:
+        rows = [r for r in _load("suggested.json", to_change=True) if r.get("id") != row.get("id")]
+        _save("suggested.json", [row, *rows][:MAX_SUGGESTED])
+
+
 def take_suggestion(sid: str) -> dict[str, Any] | None:
     """Remove the suggestion and return it (accepted or dismissed)."""
     with _lock:
@@ -195,21 +202,20 @@ def update_task(sid: str, **fields: Any) -> dict[str, Any] | None:
     """Set the task's own fields ("" removes one). None: no such task."""
     from alice import session
 
-    task = (session.load_meta().get(sid) or {}).get("task")
-    if not isinstance(task, dict):
-        return None
-    new = dict(task)
-    for k, v in fields.items():
+    for k in fields:
         if k not in TASK_FIELDS:
             raise ValueError(f"unknown field: {k}")
-        text = " ".join(str(v or "").split())[:TASK_FIELDS[k]]
-        if text:
-            new[k] = text
-        else:
-            new.pop(k, None)
-    if new != task:
-        session.set_meta(sid, task=new)
-    return new
+
+    def change(task: dict[str, Any]) -> dict[str, Any]:
+        for k, v in fields.items():
+            text = " ".join(str(v or "").split())[:TASK_FIELDS[k]]
+            if text:
+                task[k] = text
+            else:
+                task.pop(k, None)
+        return task
+
+    return session.change_task(sid, change)
 
 
 def _words(text: str) -> set[str]:

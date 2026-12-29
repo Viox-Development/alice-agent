@@ -186,6 +186,7 @@ final class AccountHome {
             tunnel = null;
         }
         PhoneUi.forgetPageData();
+        EventService.cancelAlerts(c);
     }
 
     /** This phone was removed from the account, and its old keys never work again: make new ones. It signs in as a new

@@ -16,7 +16,7 @@ from alice.config import Config, default_config_dict
 from alice.mcp import MCPTool
 from alice.permissions import Permissions
 from alice.tools.base import ToolContext, ToolError
-from alice.tools.github import Git, GitHub, GitHubAPI, clone_or_update, git_env, github_token, parse_remote
+from alice.tools.github import Git, GitHub, GitHubAPI, _failed, check_items, clone_or_update, git_env, github_token, parse_remote
 from tests.conftest import make_config
 
 needs_git = pytest.mark.skipif(shutil.which("git") is None, reason="git yok")
@@ -1262,3 +1262,25 @@ def test_audit_reports_branches_without_an_upstream(tmp_path):
     assert "fatal:" not in out
     assert "'main' has no upstream" in out
     assert "Other branches without an upstream: side" in out
+
+
+def test_checks_that_did_not_pass_are_not_green_and_statuses_are_paged():
+    def statuses(path, **kw):
+        page = (kw.get("params") or {}).get("page", 1)
+        rows = [{"context": f"s{i}", "state": "success"} for i in range(100)]
+        return {"total_count": 101, "statuses": rows if page == 1 else [{"context": "late", "state": "failure"}]}
+
+    class Api:
+        def __init__(self, conclusion):
+            self.conclusion = conclusion
+
+        def get(self, path, **params):
+            if path.endswith("check-runs"):
+                return {"check_runs": [{"name": "build", "status": "completed", "conclusion": self.conclusion}]}
+            return statuses(path, params=params)
+
+    for conclusion in ("startup_failure", "stale"):
+        got = GitHubAPI.checks(Api(conclusion), "o/r", "abc")
+        assert got["failed"] == ["build", "late"] and got["state"] == "failure" and got["total"] == 102
+        assert [c["name"] for c in check_items(Api(conclusion), "o/r", "abc") if _failed(c["state"])] == ["build", "late"]
+    assert GitHubAPI.checks(Api("skipped"), "o/r", "abc")["failed"] == ["late"]

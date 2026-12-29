@@ -499,7 +499,7 @@ For Android TV and phones use android. For the computer's own sound and playback
 the TV before you call connect. The address and the permission are saved, so this is needed once.
 
 ### Actions
-- power: state on, off or toggle (the default). Give on or off when the user said which, because toggle depends on what the \
+- power: state on, off, toggle or status (the default, which only reads). Give on or off when the user said which, because toggle depends on what the \
 TV is doing. Turning it on when it is fully off uses a wake packet, which needs 'Power On with Mobile' in the TV's network \
 settings: 'wake packet sent' is not yet 'it is on'. Check with status after some seconds.
 - status: whether the TV is on, and its name and model. No answer on the network counts as off.

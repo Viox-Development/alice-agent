@@ -1412,6 +1412,36 @@ def _value_end(body: str, start: int) -> int:
             pos = nl + 1
 
 
+def _section_end(text: str, start: int) -> int:
+    """Where the section whose header ends at `start` stops: the next header, indented or not. A line that starts with
+    "[" inside a multi-line array is not one: what comes before a real header is complete TOML."""
+    for m in re.finditer(r"(?m)^[ \t]*\[", text[start:]):
+        try:
+            tomllib.loads(text[:start + m.start()])
+            return start + m.start()
+        except tomllib.TOMLDecodeError:
+            pass
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError:  # already broken: stop at the next "[", so nothing after it is touched
+        nxt = re.search(r"(?m)^\[", text[start:])
+        return start + nxt.start() if nxt else len(text)
+    return len(text)
+
+
+def _trailing_comment(assignment: str) -> str:
+    """The comment after a `key = value` assignment, with the spaces before it ("" if none). A "#" inside the value
+    is not one: the text before it does not parse on its own."""
+    for m in re.finditer("#", assignment):
+        head = assignment[:m.start()]
+        try:
+            tomllib.loads(head)
+        except tomllib.TOMLDecodeError:
+            continue
+        return assignment[len(head.rstrip()):]
+    return ""
+
+
 def agent_setting(cfg: "Config", key: str, default: Any = None) -> Any:
     """[agent] key as it is now. When config.toml was edited since this Config last looked (its time stamp changed),
     its [agent] values are copied into cfg first, so a hand edit applies without a restart and the rest of the app
@@ -1446,6 +1476,8 @@ class ConfigBroken(OSError):
 
 # Why the last load of config.toml gave the default settings ("" = it was read). The core tells the user.
 load_problem = ""
+# Sections of config.toml that were written as a plain value in the last load, so the defaults are used for them.
+wrong_sections: list[str] = []
 
 
 @contextmanager
@@ -1489,6 +1521,7 @@ def _write_config(path: Path, text: str) -> None:
 
 def set_config_value(section: str, key: str, value: Any) -> Path:
     """Write key under [section] in ~/.alice/config.toml (add if missing). value is converted to TOML."""
+    init_home()  # before the lock: it takes it itself, and file_lock can't be taken twice
     with _config_lock():
         return _set_config_value(section, key, value)
 
@@ -1504,7 +1537,6 @@ def _toml(value: Any) -> str:
 
 
 def _set_config_value(section: str, key: str, value: Any) -> Path:
-    init_home()
     path = alice_home() / "config.toml"
     text = _read_config(path)
     line = f"{key} = {_toml(value)}"
@@ -1512,12 +1544,12 @@ def _set_config_value(section: str, key: str, value: Any) -> Path:
     if not sec:
         text = text.rstrip() + f"\n\n[{section}]\n{line}\n"
     else:
-        nxt = re.search(r"(?m)^\[", text[sec.end():])
-        end = sec.end() + (nxt.start() if nxt else len(text) - sec.end())
+        end = _section_end(text, sec.end())
         body = text[sec.end():end]
         m = re.compile(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=").search(body)
         if m:
-            body = body[:m.start()] + line + body[_value_end(body, m.start()):]
+            stop = _value_end(body, m.start())
+            body = body[:m.start()] + line + _trailing_comment(body[m.start():stop]) + body[stop:]
         else:
             body = f"\n{line}" + body
         text = text[:sec.end()] + body + text[end:]
@@ -1536,8 +1568,7 @@ def remove_config_value(section: str, key: str) -> bool:
         sec = _section_header(text, section)
         if not sec:
             return False
-        nxt = re.search(r"(?m)^\[", text[sec.end():])
-        end = sec.end() + (nxt.start() if nxt else len(text) - sec.end())
+        end = _section_end(text, sec.end())
         body = text[sec.end():end]
         m = re.compile(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=").search(body)
         if not m:
@@ -1561,8 +1592,7 @@ def remove_config_section(section: str) -> bool:
         sec = _section_header(text, section)
         if not sec:
             return False
-        nxt = re.search(r"(?m)^\[", text[sec.end():])
-        end = sec.end() + nxt.start() if nxt else len(text)
+        end = _section_end(text, sec.end())
         _write_config(path, (text[:sec.start()].rstrip() + "\n\n" + text[end:].lstrip()).strip() + "\n")
         return True
 
@@ -1589,6 +1619,7 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
     global load_problem
     if path is None:
         load_problem = ""
+        wrong_sections.clear()
     if cfg_path.is_file():
         try:
             # utf-8-sig: tomllib rejects BOM added by Notepad.
@@ -1599,6 +1630,13 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
             if path is None:
                 load_problem = str(e)
             user = {}
+        for name in [k for k, v in user.items() if isinstance(data.get(k), dict) and not isinstance(v, dict)]:
+            # `voice = "off"` where [voice] belongs: every reader of the section would fail on it.
+            print(f"WARNING: {name} in {cfg_path} is not a [{name}] section, using the default settings for it",
+                  file=sys.stderr)
+            del user[name]
+            if path is None:
+                wrong_sections.append(name)
         _drop_legacy_defaults(user)
         _drop_shipped_roles(user, data)
         # Role lists are not merged; the user's list takes precedence entirely.
@@ -1837,7 +1875,8 @@ def init_home(force: bool = False) -> list[Path]:
         hide(env)
         written.append(env)
     else:
-        added = _add_missing_env_keys(env)
+        with _config_lock():  # a key another process saves at this moment must not be written over
+            added = _add_missing_env_keys(env)
         if added:
             _LAST_ADDED.extend(added)
             written.append(env)

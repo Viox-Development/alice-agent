@@ -792,7 +792,7 @@ const FILE_KIND = [
   [/\.(png|jpe?g|gif|webp|svg|bmp)$/i, _("image"), "#22c55e"], [/\.pdf$/i, "PDF", "#ef4444"],
   [/\.(md|markdown|txt|log)$/i, _("text"), "#a3a3a3"], [/\.(csv|tsv|xlsx?)$/i, _("table"), "#10b981"],
   [/\.(html?|css)$/i, "web", "#f97316"], [/\.(py|js|ts|json|toml|ya?ml|sh|ps1|sql|xml|ini|cfg)$/i, _("code"), "#60a5fa"],
-  [/\.(zip|7z|rar|tar|gz)$/i, _("archive"), "#eab308"], [/\.(exe|msi|apk)$/i, "program", "#a78bfa"],
+  [/\.(zip|7z|rar|tar|gz)$/i, _("archive"), "#eab308"], [/\.(exe|msi|apk)$/i, _("program"), "#a78bfa"],
   [/\.(mp3|wav|ogg|flac|mp4|mkv|webm)$/i, _("media"), "#ec4899"]];
 const PREVIEWABLE = /\.(png|jpe?g|gif|webp|svg|bmp|pdf|md|markdown|txt|log|csv|tsv|json|py|js|ts|html?|css|toml|ya?ml|xml|sh|ps1|sql|ini|cfg|docx|xlsx|pptx)$/i;
 // "Open" has one meaning everywhere: ALICE's own viewer when it can show the file (the viewer then offers the
@@ -1322,7 +1322,9 @@ function renderHistory(items) {
 async function loadHistory() {
   if (typeof isCloud === "function" && isCloud()) return loadCloudHistory();
   loadWorkflows();  // at the start and after a reconnect: events may have been missed
+  const key = chatKey();
   const items = await api("/api/history");
+  if (key && chatKey() !== key) return;  // another chat was opened meanwhile: it draws its own
   if (!(typeof isCloud === "function" && isCloud())) renderHistory(items);
 }
 
@@ -1483,10 +1485,12 @@ function markSessions() {
 // to whatever chat was opened next, or, when it was queued, to be thrown away.
 const DRAFTS = {};
 const chatKey = () => (typeof isCloud === "function" && isCloud() ? "cloud:" + CLOUD.sid : S.status.session || "");
-function leaveChat() {
+// from: the key of the chat being left, taken before the server was asked: a status event of the new chat can arrive before
+// the answer (a chat in another folder), and the draft then went along into that chat.
+function leaveChat(from = chatKey()) {
   const text = input.value.startsWith("/") ? "" : input.value;  // a command such as /new is what leads away
   if (text.trim() || S.attachments.length || S.textFiles.length || S.queue.length) {
-    DRAFTS[chatKey()] = { text, images: S.attachments, files: S.textFiles, pasted: S.pasted, queue: S.queue };
+    DRAFTS[from] = { text, images: S.attachments, files: S.textFiles, pasted: S.pasted, queue: S.queue };
   }
   if (S.queue.length) toast(_("The queued message waits in that chat until you open it again"));
   input.value = ""; S.attachments = []; S.textFiles = []; S.pasted = []; S.queue = [];
@@ -1510,18 +1514,45 @@ function takeDraft() {
   drawQueue();
   if (!S.busy) flushQueue();
 }
+// A message went out: exactly it leaves the box it was written in, or that chat's saved draft when another chat was opened
+// meanwhile. What was written or attached since stays. key, typed: the chat and the box's words as it was sent.
+function sentOut(key, typed, images, files) {
+  const rest = (text) => (typed && text.startsWith(typed) ? text.slice(typed.length).trimStart() : text);
+  const unsent = (list) => list.filter((x) => !images.includes(x) && !files.includes(x));
+  const still = (list, text) => (list || []).filter((p) => text.includes(p));
+  const d = DRAFTS[key];
+  if (d) {
+    d.text = rest(d.text); d.images = unsent(d.images); d.files = unsent(d.files); d.pasted = still(d.pasted, d.text);
+  } else if (chatKey() === key || input.value === typed) {
+    input.value = rest(input.value); S.attachments = unsent(S.attachments); S.textFiles = unsent(S.textFiles);
+    S.pasted = still(S.pasted, input.value);
+    drawAttachments();
+    autosize();
+  }
+}
 $("#sessSearch").addEventListener("input", drawSessions);
 $("#sessSearch").addEventListener("keydown", (e) => { if (e.key === "Escape") { e.target.value = ""; drawSessions(); e.target.blur(); } });
+// The last chat clicked wins: the answer of an earlier click, when it comes after, is dropped. from: the chat on screen while
+// an answer is awaited (a status event can name the new chat before that).
+const OPENING = { clicks: 0, from: null };
+function opening() {
+  const click = ++OPENING.clicks, from = OPENING.from ?? (OPENING.from = chatKey());
+  return { from, late: () => { if (click !== OPENING.clicks) return true; OPENING.from = null; return false; } };
+}
 async function resume(id) {
   if (app.dataset.sec !== "chat") markSection("chat");
   // Clicking a chat while the project screen is open closes the project first; for the same chat it just returns to it.
-  if (S.proj) { closeProject(); drawSessions(); if (id === S.status.session) { closeSideOnMobile(); return; } }
-  if (id === S.status.session) { closeSideOnMobile(); return; }
+  if (S.proj) { closeProject(); drawSessions(); }
+  // While another chat is on its way, the one on screen is asked for again: the computer may have switched already.
+  if (id === S.status.session && OPENING.from === null) { closeSideOnMobile(); return; }
   // A working chat doesn't stop: it goes on in the background and is marked in the sidebar.
+  const mine = opening(), from = mine.from;
   const r = await api("/api/resume", { id });
+  if (mine.late()) return;
   if (!r.ok) return toast(r.error || _("Could not load the session"));
-  leaveChat();
+  leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
+  if (r.session) S.status.session = r.session;  // the history's pictures are asked for by the chat's id
   renderHistory(r.history);
   applyStatus(r);
   takeDraft();
@@ -1533,11 +1564,16 @@ async function resume(id) {
 async function clearChat_() {
   if (S.proj) closeProject();
   markSection("chat");
+  const from = chatKey();
   const r = await api("/api/clear", {});
   if (!r.ok) { toast(r.error || _("Could not clear the conversation")); return false; }
-  leaveChat();
+  const waiting = S.queue;  // queued: back into the box, not sent by itself into the emptied chat
+  S.queue = [];
+  leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
-  clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
+  clearChat(); applyStatus(r); takeDraft(); loadSessions(); refreshChanges(); input.focus();  // the same chat: what was attached stays
+  S.queue = waiting;
+  queueBack();
   return true;
 }
 // The chat in front was deleted, here or on the phone: what is written on in it would not be kept. Both the answer and the event say so.
@@ -1546,15 +1582,28 @@ async function leaveDeleted(id) {
   if (id !== S.status.session || LEFT === id) return false;
   LEFT = id;
   const ok = await newChat();
-  if (!ok) LEFT = "";
+  if (!ok) { LEFT = ""; return ok; }
+  const d = DRAFTS[id];  // what was being written goes on in the new chat: the deleted one can't be opened again
+  if (d) {
+    delete DRAFTS[id];
+    d.text = [...d.queue.map((q) => q.text), d.text].filter((t) => t && t.trim()).join("\n\n");  // queued: not sent by itself
+    d.pasted = (d.pasted || []).concat(d.queue.flatMap((q) => q.pasted || []));
+    d.images = d.queue.flatMap((q) => q.images || []).concat(d.images);
+    d.files = d.queue.flatMap((q) => q.chips || []).concat(d.files);
+    d.queue = [];
+    DRAFTS[chatKey()] = d;
+    takeDraft();
+  }
   return ok;
 }
 async function newChat() {
   if (S.proj) closeProject();
   markSection("chat");
+  const mine = opening(), from = mine.from;
   const r = await api("/api/new", {});
+  if (mine.late()) return false;
   if (!r.ok) { toast(r.error || _("Could not open a new chat")); return false; }
-  leaveChat();
+  leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
   clearChat(); applyStatus(r); loadSessions(); refreshChanges(); input.focus();
   return true;
@@ -1562,12 +1611,14 @@ async function newChat() {
 async function rewindTo(mi, edit) {
   if (typeof isCloud === "function" && isCloud()) return;  // the computer would rewind its own chat, and its files
   if (S.busy) return toast(_("Stop the current job first"));
+  const key = chatKey();
   const ok = await confirmDialog(edit ? _("Edit the message") : _("Rewind to here"),
     _("The conversation goes back to before this message. Changes ALICE made with the file tools after it are undone (changes made with commands can't be undone)."),
     edit ? _("Edit") : _("Rewind"));
-  if (!ok) return;
+  if (!ok || chatKey() !== key) return;  // the server rewinds the chat in front, which is another one by now
   const r = await api("/api/rewind", { mi });
   if (!r.ok) return toast(r.error || _("Could not rewind"));
+  if (chatKey() !== key) return;  // another chat was opened meanwhile
   renderHistory(r.history);
   applyStatus(r);
   refreshChanges();
@@ -1595,7 +1646,7 @@ function editInline(wrap, text, mi) {
   const close = () => { box.remove(); wrap.classList.remove("editing"); };
   const go = async () => {
     const t = ta.value.trim();
-    if (!t) return;
+    if (!t || send.disabled) return;  // Enter again while the first is on its way
     send.disabled = cancel.disabled = true;
     if (!(await resendFrom(mi, t))) { send.disabled = cancel.disabled = false; return; }
   };
@@ -1613,18 +1664,32 @@ function editInline(wrap, text, mi) {
 // If ALICE is working, stop it first (waits at most ~10 sec for it to finish), then rewind and send the new text.
 async function resendFrom(mi, text) {
   if (typeof isCloud === "function" && isCloud()) return false;
+  const key = chatKey();
+  // Another chat was opened meanwhile: the new words are neither sent into it nor lost.
+  const elsewhere = () => {
+    if (chatKey() === key) return false;
+    const d = DRAFTS[key] || (DRAFTS[key] = { text: "", images: [], files: [], pasted: [], queue: [] });
+    d.text = [d.text, text].filter((t) => t && t.trim()).join("\n\n");
+    toast(_("Your edited message is waiting in that chat, not sent"));
+    return true;
+  };
   if (S.busy) {
     stop();
     for (let i = 0; i < 50 && S.busy; i++) { await new Promise((r) => setTimeout(r, 200)); await refreshStatus(); }
-    if (S.busy) { toast(_("ALICE hasn't stopped yet, try again in a moment")); return false; }
+    if (S.busy && chatKey() === key) { toast(_("ALICE hasn't stopped yet, try again in a moment")); return false; }
   }
+  if (elsewhere()) return false;
   const r = await api("/api/rewind", { mi });
   if (!r.ok) { toast(r.error || _("Could not edit")); return false; }
+  if (elsewhere()) return true;
   renderHistory(r.history);
   applyStatus(r);
   refreshChanges();
   if (r.restored && r.restored.length) toast(_("{n} files restored", { n: r.restored.length }));
-  await submit(text);
+  if ((await submit(text)) === false && !elsewhere()) {  // rewound but not sent: the new words are not lost
+    input.value = [text, input.value].filter((t) => t && t.trim()).join("\n\n");
+    autosize();
+  }
   return true;
 }
 
@@ -1632,9 +1697,9 @@ async function resendFrom(mi, text) {
 // Session statistics, token use and context breakdown: a short summary in the bar, a detail panel on hover.
 function fmtDurShort(s) {
   s = Math.round(s || 0);
-  if (s < 60) return `${s}s`;
+  if (s < 60) return _("{s}s", { s });
   const m = Math.floor(s / 60), r = s % 60;
-  return m < 60 ? `${m}m${String(r).padStart(2, "0")}s` : `${Math.floor(m / 60)}h${String(m % 60).padStart(2, "0")}m`;
+  return m < 60 ? _("{m}m{s}s", { m, s: String(r).padStart(2, "0") }) : _("{h}h{m}m", { h: Math.floor(m / 60), m: String(m % 60).padStart(2, "0") });
 }
 function popRows(pop, title, total, rows, extra) {
   pop.replaceChildren();
@@ -1659,7 +1724,7 @@ function renderStats(s, st) {
     stats.querySelector("span").textContent = _("{turns} turns {steps} steps", { turns: s.turns, steps: s.steps }) + (s.tps ? ` · ${s.tps} tok/s` : "");
     popRows(stats.querySelector(".st-pop"), _("Session stats"), _("{turns} turns {steps} steps", { turns: s.turns, steps: s.steps }), [
       [_("Model time"), fmtDurShort(s.llm_s)], [_("Tool time"), fmtDurShort(s.tool_s)],
-      [_("Avg. time to first token (TTFT)"), s.ttft ? `${s.ttft.toFixed(1)}s` : "—"],
+      [_("Avg. time to first token (TTFT)"), s.ttft ? _("{s}s", { s: s.ttft.toFixed(1) }) : "—"],
       [_("Tokens per second (TPS)"), s.tps ? `${s.tps} tok/s` : "—"]]);
   }
   const total = (s.input || 0) + (s.output || 0);

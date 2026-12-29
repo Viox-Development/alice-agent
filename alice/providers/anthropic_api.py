@@ -54,6 +54,13 @@ def server_fallback(model: str) -> bool:
     return bool(m and since and (int(m.group(2)), int(m.group(3) or 0)) >= since)
 
 
+def switched_model(asked: str, served: str) -> str:
+    """The model that answered if it is not the one asked for (server-side fallback), else "". A dated or
+    "-latest" name of the same model is not another one."""
+    base = asked.removesuffix("-latest").removesuffix("-0")
+    return "" if not served or served == asked or re.fullmatch(re.escape(base) + r"(-\d{8})?", served) else served
+
+
 def _sdk() -> Any:
     try:
         import anthropic
@@ -458,7 +465,8 @@ class AnthropicProvider:
         ttl = str((extra or {}).get("_cache_ttl") or "5m")
         mode = str((extra or {}).get("_cache_mode") or "write")
         mark_cache(kw, ttl=ttl if ttl in ("5m", "1h") else "5m", mode=mode if mode in CACHE_MODES else "write")
-        if model.startswith(("claude-3", "claude-haiku-4", "claude-opus-4-5", "claude-sonnet-4-5")):
+        if model.startswith(("claude-3", "claude-haiku-4", "claude-opus-4-5", "claude-sonnet-4-5", "claude-opus-4-1",
+                             "claude-opus-4-2", "claude-sonnet-4-2")):  # no adaptive thinking there: a 400
             pass
         elif isinstance(th := (extra or {}).get("thinking"), dict) and th.get("type") == "disabled":
             # Thinking switched off by the user; output_config.effort below still sets how thorough the answer is.
@@ -563,7 +571,8 @@ class AnthropicProvider:
         reported = getattr(msg, "model", None)
         return ChatResult(out, self.name, reported or model, usage, time.monotonic() - t0,
                           finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "",
-                          reported_model=reported if isinstance(reported, str) else "")
+                          reported_model=reported if isinstance(reported, str) else "",
+                          switched=switched_model(model, reported) if isinstance(reported, str) else "")
 
     def chat_stream(self, model: str, messages: list[dict[str, Any]], on_delta: Callable[[str], None],
                     tools: list[dict[str, Any]] | None = None, temperature: float | None = None,
@@ -624,7 +633,8 @@ class AnthropicProvider:
         reported = getattr(msg, "model", None)
         return ChatResult(out, self.name, reported or model, usage, time.monotonic() - t0,
                           finish="length" if getattr(msg, "stop_reason", "") == "max_tokens" else "",
-                          reported_model=reported if isinstance(reported, str) else "")
+                          reported_model=reported if isinstance(reported, str) else "",
+                          switched=switched_model(model, reported) if isinstance(reported, str) else "")
 
     def list_models(self) -> list[dict[str, Any]]:
         try:

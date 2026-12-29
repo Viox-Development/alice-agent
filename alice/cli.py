@@ -527,7 +527,8 @@ def _save(sid: str, agent: Agent, ctx: ToolContext) -> None:
     from alice import session as sess
 
     sess.save(sid, agent.messages, ctx.cwd, sess.load_extra(sid))
-    if agent.checkpoints:
+    # Also when they were dropped (summarized, rewound): a resumed chat would get the old ones at the wrong messages.
+    if agent.checkpoints or sess.checkpoints_path(sid).exists():
         sess.save_checkpoints(sid, agent.checkpoints)
 
 
@@ -617,6 +618,7 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
                 sess.save(sid, agent.messages, ctx.cwd)
                 sess.archive_path(sid).unlink(missing_ok=True)
                 sess.checkpoints_path(sid).unlink(missing_ok=True)
+                sess.delete_pictures(sid)
                 traces.delete(sid)
             except OSError:
                 pass  # saved again after the next message
@@ -1256,7 +1258,7 @@ def app_cmd(argv: list[str]) -> int:
                         reason=rb.get("reason")))
     elif rb:
         state.ui.info(_("The last update ({old}) didn't start, so it went back to the previous version ({new}). "
-                        "Reason: {reason}. It will update by itself when a fix arrives.", old=str(rb.get("from"))[:7],
+                        "Reason: {reason}. It will update by itself as soon as it can.", old=str(rb.get("from"))[:7],
                         new=str(rb.get("to"))[:7], reason=rb.get("reason")))
     ann = updater.consume_announcement("app")
     if ann and ann.get("changes"):
@@ -1511,7 +1513,9 @@ def main(argv: list[str] | None = None) -> int:
             sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[attr-defined]
         except (AttributeError, OSError):
             pass  # the console stays in its own encoding
-        if argv[:1] in (["app"], ["core"]):
+        # Not for `core status` and the like: they are over in a second, and the launchers they began to remake in the
+        # background were left half done.
+        if argv[:1] == ["app"] or argv[:2] == ["core", "run"]:
             from alice import winident
 
             winident.claim()  # windows, toasts and the shortcut are "ALICE", not python.exe / PowerShell (#1198)

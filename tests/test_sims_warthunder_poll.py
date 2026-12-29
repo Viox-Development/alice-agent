@@ -184,7 +184,7 @@ def test_a_configured_name_is_not_replaced_by_a_learned_one(clock, game, isolate
     game.calls.clear()
     clock.t += 0.2
     p.poll_once()
-    assert p.nick == "configured" and "/hudmsg" not in game.calls
+    assert p.nick == "configured"
     assert not (isolated_home / "warthunder.json").exists()
 
 
@@ -284,3 +284,56 @@ def test_start_runs_the_loop_in_a_background_thread_until_stopped(game):
     assert t.daemon
     t.join(5)
     assert not t.is_alive()
+
+
+# ------------------------------------------------------------------ combat log around a death and a restart
+
+DOWNED = {"id": 7, "msg": "Rival (MiG-29) shot down Pilot (F-16A)"}
+
+
+def test_who_shot_you_down_is_said_at_the_death_not_at_the_next_spawn(game, clock):
+    told = []
+    p, got = poller(game, nick="Pilot")
+    p.on_hud = told.extend
+    p.poll_once()
+    game.pages["/hudmsg"] = {"damage": [DOWNED]}
+    game.pages["/state"] = {"valid": False}
+    clock.t += 0.2
+    p.poll_once()
+    assert told == [("killed", "MiG-29")]
+    game.pages["/state"] = FLYING_STATE
+    clock.t += 120
+    p.poll_once()
+    assert "hud" not in got.states[-1].extra
+
+
+def test_the_combat_log_is_read_from_the_start_after_the_game_was_closed(game, clock):
+    running = [True]
+    p, got = poller(game, nick="Pilot", running=lambda: running[0])
+    game.pages["/hudmsg"] = {"damage": [{"id": 500, "msg": "Ace (MiG-29) shot down Other (F-5E)"}]}
+    p.poll_once()
+    running[0] = False
+    p._stop = SimpleNamespace(is_set=iter([False, True]).__next__, wait=lambda _s: None)
+    p._loop()
+    running[0] = True
+    game.pages["/hudmsg"] = {"damage": []}
+    clock.t += 5
+    p.poll_once()
+    game.pages["/hudmsg"] = {"damage": [{"id": 3, "msg": "Pilot (F-16A) shot down Rival (MiG-29)"}]}
+    clock.t += 5
+    p.poll_once()
+    assert got.states[-1].extra.get("hud") == [("kill", "MiG-29")]
+
+
+def test_one_failed_poll_does_not_end_the_poller(game, clock):
+    seen = []
+
+    def on_state(s):
+        seen.append(s)
+        if len(seen) == 1:
+            raise RuntimeError("database is locked")
+
+    p = WarThunderPoller(on_state, client=game.client())
+    p._stop = SimpleNamespace(is_set=iter([False, False, True]).__next__, wait=lambda _s: None)
+    p._loop()
+    assert len(seen) == 2

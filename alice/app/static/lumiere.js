@@ -408,14 +408,17 @@ function pickFind(i) {
 }
 
 /* ================================================================== dictation */
-const DICT = { rec: null, chunks: [], writing: 0 };  // writing: recordings that are being turned into text
+const DICT = { rec: null, chunks: [], writing: 0, asking: false };  // writing: recordings that are being turned into text
 // what is said goes into the box the pressed microphone belongs to
 async function luDictate(mic, box, grown) {
   if (DICT.rec) { DICT.rec.stop(); return; }
+  if (DICT.asking) return;  // a double click while the microphone is being opened: one recorder
   const whose = () => (box.id === "tpReply" ? "reply " + LUM.replyTo : box.id === "input" ? "chat " + chatKey() : ""), began = whose();
   let stream;
+  DICT.asking = true;
   try { stream = await navigator.mediaDevices.getUserMedia({ audio: true }); }
   catch (e) { toast(_("The microphone can't be used: {error}", { error: e.message || e.name })); return; }
+  finally { DICT.asking = false; }
   DICT.chunks = [];
   const rec = new MediaRecorder(stream);
   DICT.rec = rec;
@@ -547,14 +550,22 @@ function luMarkNav(sec) {
         toast(_("Sending once the files are uploaded"));
         if (!(await attachSettled(files)) || LUM.pageTask !== "w:" + w.id) return;
       }
+      const key = "w:" + w.id, typed = reply.value, going = files.slice();
       const body = { text, sid: w.id }, pics = files.filter((f) => f.image), rest = files.filter((f) => !f.image);
       if (pics.length) body.images = pics.map((f) => f.image);
       if (rest.length) body.files = attachPayload(rest);
       const x = await api("/api/send", body);
       if (!x || !x.ok) { toast((x && x.error) || _("Could not send")); return; }
-      LUM.replyFiles = [];
-      reply.value = "";
-      drawFiles();
+      // Only what went out leaves, from that task's own reply: another task may be open by now, or more written since.
+      const after = (t) => (t.startsWith(typed) ? t.slice(typed.length).trimStart() : t);
+      const unsent = (list) => list.filter((f) => !going.includes(f));
+      if (LUM.replyTo === key) {
+        LUM.replyFiles = unsent(LUM.replyFiles);
+        reply.value = after(reply.value);
+        drawFiles();
+      } else if (LUM.drafts[key]) {
+        LUM.drafts[key] = { text: after(LUM.drafts[key].text), files: unsent(LUM.drafts[key].files) };
+      }
       toast(_("Sent to the task"));
       luWorkSoon();
     } finally { delete send.dataset.busy; }
@@ -567,13 +578,19 @@ function luMarkNav(sec) {
     if (!r.approval && !r.suggestion && r.task) return taskDialog(Object.assign({}, r.task, { responsibility: (r.task.responsibility || "") + "\n" + v }));
     reply.value = "";
     fit();
-    const back = () => { if (!reply.value) { reply.value = v; fit(); } };
+    const back = () => {  // the words go back to their own task's reply, also when another task is open by now
+      if (LUM.replyTo !== r.key) LUM.drafts[r.key] = { text: (LUM.drafts[r.key] || {}).text || v, files: [] };
+      else if (!reply.value) { reply.value = v; fit(); }
+    };
     if (r.approval) taskCall("answer", { id: r.approval.id, decision: "reply", reply: v }).then((a) => { if (!taskAfter(_("answer sent"))(a)) back(); });
     else if (r.suggestion) {  // a note on a suggestion starts it with the note added
       const g = r.suggestion;
       const s = await luWorkAct("start", { text: g.prompt + "\n\n" + v, title: g.title }, _("Started as a task"));
       if (!s || !s.id) return back();
+      const stayed = LUM.pageTask === r.key;
       await luWorkAct("dismiss", { id: g.id });  // only now: when the start failed, the suggestion was gone too
+      // another task opened meanwhile stays; null: the page closed because the suggestion left the list
+      if (!stayed || (LUM.pageTask && LUM.pageTask !== r.key)) return;
       LUM.pageTask = "w:" + s.id;
       drawPane();
     }
@@ -1393,10 +1410,11 @@ function luSceneDialog(c) {
       const body = { name: name.value.trim(), purpose: purpose.value.trim(), tint: v.tint };
       if (c) body.id = c.id;
       if (!c && S.proj) closeProject();
+      const from = chatKey();
       const r = await api("/api/channel", body);
       if (!r || !r.ok) { ok.disabled = false; return toast((r && r.error) || _("Could not save the scene")); }
       closeDialog();
-      if (!c) { leaveChat(); if (typeof leaveCloud === "function") leaveCloud(); clearChat(); applyStatus(r); markSection("chat"); }
+      if (!c) { leaveChat(from); if (typeof leaveCloud === "function") leaveCloud(); clearChat(); applyStatus(r); markSection("chat"); }
       await loadSessions();
       luMarkScene();
       if (!c) input.focus();
@@ -1475,10 +1493,13 @@ function luMarkMain() {
 async function luGoMain() {
   if (S.proj) closeProject();
   markSection("chat");
-  if (LUM.main && S.status.session !== LUM.main) {
+  // Like resume: while another chat is on its way the main one is asked for again, and the last click wins.
+  if (LUM.main && (S.status.session !== LUM.main || OPENING.from !== null)) {
+    const mine = opening(), from = mine.from;
     const r = await api("/api/resume", { id: LUM.main });
-    if (r.ok) { leaveChat(); if (typeof leaveCloud === "function") leaveCloud(); renderHistory(r.history); applyStatus(r); takeDraft(); refreshChanges(); }
-    else { await newChat(); luSetMain(S.status.session, true); }
+    if (mine.late()) return;
+    if (r.ok) { leaveChat(from); if (typeof leaveCloud === "function") leaveCloud(); S.status.session = r.session || LUM.main; renderHistory(r.history); applyStatus(r); takeDraft(); refreshChanges(); }
+    else if (await newChat()) luSetMain(S.status.session, true);
     if (app.dataset.sec !== "chat") return;  // they went on to another page while she looked it up
   }
   showChat();
@@ -2062,9 +2083,12 @@ function luResumeCard(card) {
   else {
     const act = async (action) => {
       const r = await api("/api/feed/answer", { id: card.id, action });
-      if (!r || r.ok === false) toast((r && r.error) || _("Didn't work"));
+      if (r && r.ok !== false) return;
+      toast((r && r.error) || _("Didn't work"));
+      btns.querySelectorAll("button").forEach((b) => { b.disabled = false; });
     };
-    c.appendChild(luCardBtns([[_("Continue now"), () => act("now"), true], [_("Cancel"), () => act("cancel")]]));
+    const btns = luCardBtns([[_("Continue now"), () => act("now"), true], [_("Cancel"), () => act("cancel")]]);
+    c.appendChild(btns);
   }
   return row;
 }

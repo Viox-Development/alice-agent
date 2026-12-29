@@ -44,7 +44,7 @@ def test_the_record_gets_a_screen_send_only_when_the_step_succeeded(fails):
     agent = SimpleNamespace(
         ui=SimpleNamespace(tool_start=lambda *a: None, tool_end=lambda *a: None), _watch=lambda t, a: None, _run_tool=run,
         _note_read=lambda *a: None, cloud=True, kasa=False, is_child=False, hooks=SimpleNamespace(has=lambda n: False),
-        _log_outward=Agent._log_outward, _fence=lambda t, r: r)
+        _log_outward=Agent._log_outward, _fence=lambda t, r: r, _keep=lambda c, r: r)
     tool = SimpleNamespace(name="hands", risk_for=lambda a: "computer")
     Agent._execute(agent, {"id": "1"}, tool, {"steps": [{"do": "click"}], "note": "private words"}, "hands")
     rows = actionlog.recent()

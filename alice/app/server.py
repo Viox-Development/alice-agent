@@ -40,7 +40,6 @@ from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app import chat_pictures, once
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.app.pc_keys import PcKeys
-from alice.app.web_notes import WebNotes
 from alice.app.statics import _GZIP_MIN, CSP, _accepts_gzip, _page, static_answer
 from alice.app.statics import STATIC, STATIC_FILES, _catalog_script, _static_entry  # noqa: F401 - tests and scripts take them here
 from alice.config import Config, alice_home
@@ -170,13 +169,19 @@ def int_field(d: dict[str, Any], key: str, default: int = 0) -> int:
 
 
 # ----------------------------------------------------------------------- events
+class Subscriber(queue.Queue):
+    """One listener's events. `behind`: it did not keep up and gets no more; whoever reads it ends its stream."""
+
+    behind = False
+
+
 class EventBus:
     def __init__(self) -> None:
-        self._subs: list[queue.Queue] = []
+        self._subs: list[Subscriber] = []
         self._lock = threading.Lock()
 
-    def subscribe(self) -> queue.Queue:
-        q: queue.Queue = queue.Queue(maxsize=5000)
+    def subscribe(self) -> Subscriber:
+        q = Subscriber(maxsize=5000)
         with self._lock:
             self._subs.append(q)
         return q
@@ -192,8 +197,9 @@ class EventBus:
         for q in subs:
             try:
                 q.put_nowait(event)
-            except queue.Full:
-                pass  # a slow subscriber misses this event; it gets the next state
+            except queue.Full:  # a gap would leave a chat with missing text: the page reconnects and reads it again
+                q.behind = True
+                self.unsubscribe(q)
 
 
 class RestingWindow:
@@ -240,6 +246,7 @@ class AppUI:
         self.pending: dict[str, dict[str, Any]] = {}
         self._answers: dict[str, str] = {}
         self._events: dict[str, threading.Event] = {}
+        self._answer_lock = threading.Lock()
         self.agent: Agent | None = None
         # A task ALICE started (session tool): the agent of the chat that started it, looked up when asked, and what
         # the parent reads about the task. Its permission questions go to that parent first (#1059).
@@ -360,12 +367,17 @@ class AppUI:
         return result
 
     def answer(self, pid: str, ans: str) -> bool:
-        ev = self._events.get(pid)
-        if ev is None:
-            return False
-        self._answers[pid] = ans if ans in ("y", "n", "a", "p") else "n"
-        ev.set()
-        return True
+        return self._take_answer(pid, ans if ans in ("y", "n", "a", "p") else "n")
+
+    def _take_answer(self, pid: str, ans: str) -> bool:
+        """The first answer counts: the same question is on the computer and on the phone."""
+        with self._answer_lock:
+            ev = self._events.get(pid)
+            if ev is None or ev.is_set():
+                return False
+            self._answers[pid] = ans
+            ev.set()
+            return True
 
     def ask_choice(self, question: str, options: list[str], multi: bool = False, later: "OpenQuestion | None" = None) -> str:
         """Multiple choice question card; answer arrives via /api/choice (empty = cancelled)."""
@@ -400,12 +412,7 @@ class AppUI:
         return q
 
     def answer_choice(self, pid: str, ans: str) -> bool:
-        ev = self._events.get(pid)
-        if ev is None:
-            return False
-        self._answers[pid] = str(ans)[:2000]
-        ev.set()
-        return True
+        return self._take_answer(pid, str(ans)[:2000])
 
     def info(self, msg: str, level: str = "") -> None:
         self.publish({"type": "info", "text": str(msg), "level": level_of(msg, level)})
@@ -1029,8 +1036,10 @@ class Chat:
         self.agent.checkpoints = {}
         # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
-        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside"):
+        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside",
+                  "linked_sessions"):
             self.ctx.state.pop(k, None)
+        self._titled = False
         self.held, self.told, self.trouble = None, "", ""
         self.set_sid(sid)
         getattr(self.app, "deleted_sids", set()).discard(sid)
@@ -1265,21 +1274,18 @@ def link_task(app: "AppState", chat: "Chat", parent_sid: str, title: str, job: s
     (alice/child_permissions.py), and its mode follows that chat's mode as it is now (#1207): a mode ALICE picked for
     it stays capped by the parent's, and with none picked it is the parent's, so raising or lowering the chat's mode
     reaches its running tasks. Before, a task without a pick kept the mode its parent had when it started. The parent
-    is looked up when needed; when it is no longer open, its saved mode counts (the front chat answers questions)."""
+    is looked up when needed; when it is no longer open, its saved mode counts and the user answers questions."""
     from alice.subagents import ChildPermissions
 
     def live_parent() -> Any:
         live = app.find_chat(parent_sid)
         return live.agent if live is not None else None
 
-    def parent_agent() -> Any:
-        return live_parent() or app.chat.agent
-
     def saved_mode() -> str:
         mode = str(sess.load_extra(parent_sid).get("permission_mode") or "")
         return mode if mode in MODES and mode != "plan" else app.new_mode()
 
-    chat.ui.task_parent = parent_agent
+    chat.ui.task_parent = live_parent
     chat.ui.task_who, chat.ui.task_job = f"task '{title}'", job or title
     parent = _ParentPermissions(live_parent, saved_mode)
     # no pick: "yolo" capped by the parent is exactly the parent's mode
@@ -1613,7 +1619,11 @@ class AppState:
                 self.router.role_overrides[role] = [pin]
         self.decider = Decider.from_config(cfg, self.router)
         self.pc_keys = PcKeys(self._keys_changed)  # on the web: the keys of the person's own computer
-        self.web_notes = WebNotes(cfg)  # and the memory they share with it
+        if hosts.place() == hosts.WEB:  # and the memory they share with it
+            # here only: the sync modules bring the cryptography library, which a computer's start doesn't need
+            from alice.app.web_notes import WebNotes
+
+            self.web_notes = WebNotes(cfg)
         from alice.prompts import prune_scratch
 
         threading.Thread(target=prune_scratch, daemon=True, name="alice-scratch").start()  # model's old throwaway files
@@ -2075,10 +2085,21 @@ class AppState:
                                sess.load_archive(loaded[0]), work.feed_for(loaded[0]))
 
     # ------------------------------------------------------------------ chat switching
+    @staticmethod
+    def _at_work(chat: Chat) -> bool:
+        """Its turn, its helpers, or a background command whose end it still has to hear about."""
+        return chat.busy or chat.working or shell.pending(chat.ctx)
+
     def _make_room(self) -> str | None:
-        """Move foreground chat to background if running. Returns error string if no room."""
-        if not self.chat.busy and not self.chat.working:
-            return None
+        """Move foreground chat to background if it is at work or a request holds it. None: the front chat is free to
+        be reused. Returns error string if no room."""
+        if not self._at_work(self.chat):
+            if not self.chat.holds:
+                return None
+            # A request is in the middle of working with it: it must not turn into another chat under its hands.
+            self.background[self.chat.sid] = self.chat
+            self.chat.passing = True  # the last of those requests closes it
+            return ""
         if len(self.running()) >= self.MAX_BACKGROUND:
             return _("the limit of {n} background chats is reached; you can't switch to a new one until one finishes",
                      n=self.MAX_BACKGROUND)
@@ -2122,13 +2143,29 @@ class AppState:
 
             for s in list(subagents.registry(live.ctx).values()):
                 subagents.stop(s)
+            self._retire(live)
         f.unlink(missing_ok=True)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        sess.delete_pictures(sid)
         traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
         return {"ok": True}
+
+    def _retire(self, chat: Chat) -> None:
+        """Close a deleted chat that is not running a turn: nothing of it (a command, a report it waits for) goes on."""
+        with self._chats_lock:
+            if chat.busy or (chat is self.chat and not self._at_work(chat)):
+                return  # an idle front chat stays: the window goes on in a new one with it
+            chat.abandoned = True
+            chat.held = None
+            self.background.pop(chat.sid, None)
+            if chat is self.live:
+                self.live = None
+            if chat is self.chat:
+                self.chat = Chat(self, chat.ctx.cwd, self.new_mode())
+        chat.close()
 
     def clear_session(self, sid: str = "") -> dict[str, Any]:
         """/clear: empty this chat in place. Its messages, the model's context, the summarized archive, rewind
@@ -2158,6 +2195,7 @@ class AppState:
                 chat._ckpt_sig = (0, 0)
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
+        sess.delete_pictures(sid)
         traces.delete(sid)
         sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
         if chat is not None:
@@ -2198,7 +2236,7 @@ class AppState:
                 return True
             if sid in self.background:  # return to chat running in background: from live instance, not disk
                 target = self.background.pop(sid)
-                busy = self.chat.busy or self.chat.working
+                busy = self._at_work(self.chat) or bool(self.chat.holds)
                 if busy and self._make_room():
                     self.background[sid] = target
                     return False
@@ -2326,7 +2364,7 @@ class AppState:
         try:
             t = (sess.load_meta().get(sid) or {}).get("task")
             if isinstance(t, dict) and t.get("outcome") == "limit":
-                sess.set_meta(sid, task={**t, "outcome": "stopped"})
+                sess.change_task(sid, lambda now: {**now, "outcome": "stopped"})
                 ended = True
         except OSError:
             pass  # the row reads as stopped anyway (waits_for_limit): only the saved outcome stays behind
@@ -2415,6 +2453,10 @@ class AppState:
         if chat.held is not None:  # stopped by hand: no report comes, now or at the next start
             chat.held, chat.outcome = None, "stopped"
             self._note_outcome(chat)
+        chat.agent.take_inbox()  # dropped, as after any Stop: the page must not show them as queued for ever
+        for rid in chat.agent.taken_ids:
+            chat.ui.publish({"type": "receipt", "mid": rid, "state": "dropped"})
+        chat.agent.taken_ids = []
         with self._chats_lock:
             chat.abandoned = True
             chat.ui.publish = lambda event: None
@@ -2428,6 +2470,7 @@ class AppState:
             if chat is self.chat:
                 self.chat = Chat(self, chat.ctx.cwd, chat.agent.permissions.mode, sid=chat.sid, messages=msgs)
                 self._relink_task(self.chat)
+        self._deliver_later(chat, reopened=True)  # what waited for the turn goes to the reopened chat
         self._parent_waits_no_more(chat)
         self.bus.publish({"type": "info", "level": "warn", "text": _("a tool could not be stopped; the chat was saved and reopened where it left off"),
                           "sid": chat.sid})
@@ -2612,21 +2655,22 @@ class AppState:
     def tools_switch(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Turn one tool, or every tool of one MCP server (name "mcp__<server>__*"), on or off (#1158). The list is
         [agent] tools_off in config.toml, which every chat and the core read again at each turn."""
-        from alice.config import set_config_value
+        from alice.config import _WRITE_LOCK, set_config_value
 
         name, on = str(d.get("name", "")).strip(), bool(d.get("on"))
-        off = self.agent.tools_off()
-        known = name in self.agent.tools or (name.startswith("mcp__") and name.endswith("__*") and any(
-            t.startswith(name[:-1]) for t in self.agent.tools))
-        if not known and not (on and name in off):  # one that is gone can still be taken off the list
-            return {"ok": False, "error": _("no such tool: {name}", name=name)}, 404
-        if on and name not in off and tool_is_off(name, off):
-            return {"ok": False, "error": _("{name} is off with its whole MCP server; turn the server on first",
-                                            name=name)}, 400
-        new = [o for o in off if o != name] + ([] if on else [name])
-        self.cfg.data.setdefault("agent", {})["tools_off"] = new
-        set_config_value("agent", "tools_off", new)
-        return {"ok": True}, 200
+        with _WRITE_LOCK:  # read and write in one piece: two switches at once lost one of them
+            off = self.agent.tools_off()
+            known = name in self.agent.tools or (name.startswith("mcp__") and name.endswith("__*") and any(
+                t.startswith(name[:-1]) for t in self.agent.tools))
+            if not known and not (on and name in off):  # one that is gone can still be taken off the list
+                return {"ok": False, "error": _("no such tool: {name}", name=name)}, 404
+            if on and name not in off and tool_is_off(name, off):
+                return {"ok": False, "error": _("{name} is off with its whole MCP server; turn the server on first",
+                                                name=name)}, 400
+            new = [o for o in off if o != name] + ([] if on else [name])
+            self.cfg.data.setdefault("agent", {})["tools_off"] = new
+            set_config_value("agent", "tools_off", new)
+            return {"ok": True}, 200
 
     def subagents_view(self, chat: Chat | None = None) -> dict[str, Any]:
         """Agents panel: the chat's subagents (the front one's without it) and custom subagent definitions."""
@@ -2697,7 +2741,7 @@ class AppState:
         computer's front chat. A list for the callers' loops; empty when it can't be opened."""
         if not sid or sid == self.chat.sid:
             return [self.chat]
-        chat = self.chat_for(sid)
+        chat = self.chat_for(sid, room=False)  # only set: a pick needs no room to work
         return [chat] if chat is not None else []
 
     def keep_pick(self, chat: Chat) -> None:
@@ -4173,6 +4217,8 @@ class AppState:
 
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
+        if background and sid in self.deleted_sids:  # a late report would bring the chat back
+            return False, _("this chat was deleted")
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         aside = text.split(" ", 1)[0].lower() == "/btw"  # a side question is no turn: the waiting work still goes on by itself
         if chat is not None and not background and not aside:
@@ -4723,7 +4769,7 @@ class AppState:
                 continue
             held, parent = str(t.get("held") or ""), str(t.get("parent") or "")
             try:
-                sess.set_meta(sid, task={**{k: v for k, v in t.items() if k != "held"}, "outcome": "unfinished"})
+                sess.change_task(sid, lambda now: {**{k: v for k, v in now.items() if k != "held"}, "outcome": "unfinished"})
             except OSError:
                 continue  # it would be told at every start
             if parent and all((sess.sessions_dir() / f"{x}.json").exists() for x in (sid, parent)):  # not deleted
@@ -4894,15 +4940,14 @@ class AppState:
         if chat.held is not None and self._update_stop.is_set():
             return  # closing stopped the turn, not the user: the meta keeps saying what it waited for
         try:
-            t = (sess.load_meta().get(chat.sid) or {}).get("task")
-            if not isinstance(t, dict):
-                return
-            new = {**t, "outcome": chat.outcome or t.get("outcome") or ""}
-            new.pop("held", None)
-            if chat.held is not None:
-                new["held"] = chat.held[:3000]
-            if new != {"outcome": "", **t}:
-                sess.set_meta(chat.sid, task=new)
+            def kept(t: dict[str, Any]) -> dict[str, Any]:
+                new = {**t, "outcome": chat.outcome or t.get("outcome") or ""}
+                new.pop("held", None)
+                if chat.held is not None:
+                    new["held"] = chat.held[:3000]
+                return t if new == {"outcome": "", **t} else new
+
+            sess.change_task(chat.sid, kept)
         except OSError:
             pass  # best effort: the live chat still knows its outcome until it is closed
 
@@ -4978,6 +5023,8 @@ class AppState:
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
                 given = list(images)
+                saved = chat_pictures.keep(chat.sid, images)  # so the chat can show them again after a restart
+                chat.ctx.state["msg_picture_files"] = saved
                 if files:
                     from alice.app import attachments
 
@@ -4986,7 +5033,7 @@ class AppState:
                     chat.ctx.state["msg_attached"], pictures = attachments.render(
                         files, room, attachments.MAX_IMAGES - len(given))
                     given += pictures
-                    chat.ctx.state["msg_picture_files"] = [  # so the chat can show them again (chat_pictures.py)
+                    chat.ctx.state["msg_picture_files"] = saved + [  # attached picture files are kept already
                         f["path"] for f in files if str(f.get("path", "")).lower().endswith(chat_pictures.SUFFIXES)]
                 chat.outcome, chat.last_final, chat.last_error = "", "", ""
                 # The chat's own model unavailable (key removed, server down): the default answers this turn, said in
@@ -5114,13 +5161,13 @@ class AppState:
         if isinstance(clock, request.RequestClock):
             request.write(clock.finish(chat.outcome or "done"))
 
-    def _deliver_later(self, chat: Chat) -> None:
+    def _deliver_later(self, chat: Chat, reopened: bool = False) -> None:
         """The turn is over: the results and notes that waited for it go in, each as a turn of its own (#1219). Also
         after a Stop: the user stopped this turn, not the task whose result was waiting. Results that came in together are
         read in one turn (#1390, #1710)."""
         with chat.later_lock:
             later, chat.later = chat.later, []
-            chat.delivering = bool(later) and not chat.abandoned
+            chat.delivering = bool(later) and (reopened or not chat.abandoned)
         if not chat.delivering:
             return
         results = [t for t in later if sess.injected_kind(t) == sess.TASK_RESULT]
@@ -6025,13 +6072,14 @@ def make_handler(state: AppState):
             try:
                 self.wfile.write(f"data: {json.dumps({'type': 'status', **state.status(sid)})}\n\n".encode())
                 self.wfile.flush()
-                while True:
+                while not getattr(q, "behind", False):
                     try:
                         ev = q.get(timeout=15)
                         self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
                     except queue.Empty:
                         self.wfile.write(b'data: {"type": "beat"}\n\n' if beat else b": ping\n\n")
                     self.wfile.flush()
+                self.close_connection = True  # fallen behind: the end of the stream is what makes the page read again
             except (BrokenPipeError, ConnectionResetError, OSError):
                 pass  # the client closed the event stream
 
@@ -6094,7 +6142,11 @@ def make_handler(state: AppState):
                 except ValueError as e:  # invalid message index: client error
                     return self._json({"ok": False, "error": str(e)}, 400)
                 return self._json({"ok": True, **out, "history": state.history_for(sid), **state.status(sid)})
-            ok = revert_change(chat.agent.checkpoints, str(d.get("path", "")))
+            path = str(d.get("path", ""))
+            try:
+                ok = revert_change(chat.agent.checkpoints, path)
+            except OSError as e:  # open in another program, or write-protected
+                return self._json({"ok": False, "error": _("could not restore: {path} ({error})", path=path, error=e)}, 500)
             return self._json({"ok": ok, "changes": session_changes(chat.agent.checkpoints, chat.ctx.cwd)}, 200 if ok else 404)
 
         # -------------------------------------------------------------- POST
@@ -6140,27 +6192,30 @@ def make_handler(state: AppState):
 
                     act, wid = str(d.get("action") or ""), str(d.get("id") or "")
                     if act in ("archive", "unarchive"):
-                        m = (sess.load_meta().get(wid) or {}).get("task")
-                        if not isinstance(m, dict):
+                        def mark(m: dict) -> dict:
+                            if act == "archive":
+                                m["archived"] = time.time()
+                            else:
+                                m.pop("archived", None)
+                            return m
+
+                        if sess.change_task(wid, mark) is None:
                             return self._json({"ok": False, "error": _("no such task")}, 404)
-                        m = dict(m)
-                        if act == "archive":
-                            m["archived"] = time.time()
-                        else:
-                            m.pop("archived", None)
-                        sess.set_meta(wid, task=m)
                     elif act in ("accept", "dismiss"):
                         row = work.take_suggestion(wid) if act == "accept" else work.dismiss_suggestion(wid)
                         if row is None:
                             return self._json({"ok": False, "error": _("no such suggestion")}, 404)
                         if act == "accept":
-                            with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
-                                api = SessionsAPI(state, chat)
-                                api.words = ACCEPTED_NOTE.format(title=row["title"])
-                                new, err = api.start(row["prompt"], row["title"], False)
+                            new, err = "", "not started"
+                            try:
+                                with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
+                                    api = SessionsAPI(state, chat)
+                                    api.words = ACCEPTED_NOTE.format(title=row["title"])
+                                    new, err = api.start(row["prompt"], row["title"], False)
+                            finally:
+                                if err:  # refused or failed: the card stays as it was
+                                    work.put_back(row)
                             if err:
-                                work.add_suggestion(row["title"], row["prompt"], row.get("why", ""), row.get("source", ""),
-                                                    row.get("source_id", ""))
                                 return self._json({"ok": False, "error": err}, 409)
                             state.bus.publish({"type": "work"})
                             return self._json({"ok": True, "id": new})
@@ -6810,7 +6865,7 @@ def make_handler(state: AppState):
 
                     try:
                         with state.at(sid) as chat:
-                            cwd, busy = chat.ctx.cwd, chat.busy
+                            cwd, busy, of = chat.ctx.cwd, chat.busy, chat.sid
                         if p == "/api/git/branches":
                             return self._json({"ok": True, "branches": list_branches(
                                 cwd, fetch=True, token=github_token(state.cfg))[:60]})
@@ -6818,6 +6873,8 @@ def make_handler(state: AppState):
                             # Background chats might read/write the same repo: don't switch branch under them.
                             return self._json({"ok": False, "error": _("the branch can't be switched while ALICE is working; "
                                                  "let jobs finish, background ones included, or stop them")}, 409)
+                        if closed := state.read_only(of):
+                            return self._json({"ok": False, "error": closed}, 409)
                         note = switch_branch(cwd, str(d.get("branch", "")), bool(d.get("create")),
                                              github_token(state.cfg))
                     except ToolError as e:

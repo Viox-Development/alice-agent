@@ -133,6 +133,7 @@ class SimHub:
 
             self._parts.append(WarThunderPoller(wt_feed, lambda c=comp: self._session_end(c),
                                                 lambda rows: self.store.add_many(rows), running=running,
+                                                on_hud=comp.combat_log,
                                                 nick=str(self.cfg.get("warthunder_nick") or "") or None).start())
         ACTIVE = self
         return self

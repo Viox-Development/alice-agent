@@ -1045,3 +1045,106 @@ def test_a_page_of_a_file_reaches_the_live_model_whole():
                     sent.append)
     got = [json.loads(m["item"]["output"])["result"] for m in sent if m["type"] == "conversation.item.create"]
     assert got == [page, page[:4000]]
+
+
+def test_news_of_a_job_waits_until_the_request_is_answered_and_comes_one_at_a_time():
+    """A second response.create while one is on its way is refused: the user's question, or the news, went unsaid."""
+    s = make_session()
+    asked_at: list[int] = []
+
+    class WS(FakeWS):
+        def recv(self, timeout=None):
+            asked_at.append(sum(m["type"] == "response.create" for m in self.sent))
+            return super().recv(timeout)
+
+    delta = {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}
+    ws = WS([{"type": "session.created"}, {"type": "response.created"}, delta, {"type": "response.done"},
+             {"type": "response.created"}, delta, {"type": "response.done"}])
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s.tell("the first file is ready")
+    s.tell("the second file is ready")
+    s.converse("what time is it", queue.Queue(), threading.Event())
+    # session.created, then the request's own answer (created, sound, done): only the request was asked for
+    assert asked_at[1:4] == [1, 1, 1]
+    # then one piece of news, and the other only when the answer about the first is over
+    assert asked_at[4:7] == [2, 2, 2]
+    assert sum(m["type"] == "response.create" for m in ws.sent) == 3
+
+
+
+def test_a_refused_request_does_not_hold_back_later_news():
+    s = make_session()
+    delta = {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}
+    ws = FakeWS([{"type": "session.created"}, {"type": "response.created"}, delta, {"type": "response.done"},
+                 {"type": "error", "error": {"code": "server_error", "message": "try again"}},
+                 {"type": "session.updated"}])  # no other answer begins
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s.tell("the first file is ready")
+    s.tell("the second file is ready")
+    s.converse("what time is it", queue.Queue(), threading.Event())
+    assert any("the second file is ready" in json.dumps(m) for m in ws.sent)
+
+
+def test_news_waits_for_the_answer_to_a_followup_that_was_judged_to_be_for_alice():
+    s = make_session()
+    delta = {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}
+    heard = {"type": "conversation.item.input_audio_transcription.completed", "item_id": "i2", "transcript": "and tomorrow"}
+
+    class WS(FakeWS):
+        def recv(self, timeout=None):
+            if sum(m["type"] == "response.create" for m in self.sent) == 2:
+                s.tell("the file is ready")  # the follow-up is asked for, its answer has not begun
+            return super().recv(timeout)
+
+    ws = WS([{"type": "session.created"}, {"type": "response.created"}, delta, {"type": "response.done"}, heard,
+             {"type": "session.updated"}, {"type": "session.updated"}])
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s._addressed = lambda *a: True  # noqa: SLF001
+    s.converse("what time is it", queue.Queue(), threading.Event(), check_addressed=True)
+    assert sum(m["type"] == "response.create" for m in ws.sent) == 2  # no third one while the second is on its way
+
+
+def test_news_waits_while_a_followup_is_being_judged():
+    s = make_session()
+    delta = {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}
+    heard = {"type": "conversation.item.input_audio_transcription.completed", "item_id": "i2", "transcript": "and tomorrow"}
+
+    class WS(FakeWS):
+        def recv(self, timeout=None):
+            if self.events and self.events[0] is heard:
+                s.tell("the file is ready")  # stopped speaking, the words are not here yet
+                if not hasattr(self, "waited"):
+                    self.waited = True
+                    return json.dumps({"type": "session.updated"})
+            return super().recv(timeout)
+
+    ws = WS([{"type": "session.created"}, {"type": "response.created"}, delta, {"type": "response.done"},
+             {"type": "input_audio_buffer.speech_stopped"}, heard, {"type": "session.updated"}])
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s._addressed = lambda *a: True  # noqa: SLF001
+    s.converse("what time is it", queue.Queue(), threading.Event(), check_addressed=True)
+    assert "the file is ready" not in json.dumps(ws.sent)
+
+
+def test_an_error_on_the_only_request_does_not_hold_back_news():
+    s = make_session()
+    ws = FakeWS([{"type": "session.created"}, {"type": "error", "error": {"code": "server_error", "message": "try again"}},
+                 {"type": "session.updated"}])
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s.tell("the file is ready")
+    s.converse("what time is it", queue.Queue(), threading.Event())
+    assert "the file is ready" in json.dumps(ws.sent)
+
+
+def test_a_hold_that_is_cut_short_is_not_said_to_be_whole(monkeypatch):
+    from alice.tools import computer
+
+    held = []
+    monkeypatch.setattr(computer, "press_keys_game", lambda keys, hold: held.append(hold))
+    res = make_session()._press_key(json.dumps({"keys": "w", "hold_seconds": 30}))  # noqa: SLF001
+    assert held == [10.0] and "10 s" in res.text

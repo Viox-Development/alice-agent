@@ -78,6 +78,8 @@ class WebNotify:
     def _run(self, events: queue.Queue) -> None:
         while True:
             try:
+                if events.behind and events.empty():  # the bus let go of it: listen again
+                    events = self.bus.subscribe()
                 self.tell(from_event(events.get()))
             except Exception:  # noqa: BLE001 - an event that can't be told is still on the page
                 continue

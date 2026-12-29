@@ -347,6 +347,53 @@ def _listing(rows: list[tuple[str, int]], total: int, more: bool = False) -> str
     return "\n".join(lines)
 
 
+def _word_extras(z: zipfile.ZipFile) -> str:
+    """What a Word file holds beside its body, each part under its own mark."""
+    from alice.app import office_preview as office
+
+    out: list[str] = []
+    seen: set[tuple[str, str]] = set()  # each section of a document can have its own copy of the same header
+    for mark, pattern in (("header", r"header\d*"), ("footer", r"footer\d*"), ("footnotes", "footnotes"),
+                          ("endnotes", "endnotes"), ("comments", "comments")):
+        lines = []
+        for n in sorted(n for n in z.namelist() if re.fullmatch(f"word/{pattern}\\.xml", n)):
+            text = "\n".join(x for x in (html_text(office._para_html(e)) for e in _xml(_member(z, n)).iter(office.W + "p")) if x)
+            if text and (mark, text) not in seen:
+                seen.add((mark, text))
+                lines.append(text)
+        if lines:
+            out.append(f"--- {mark} ---\n" + "\n".join(lines))
+    return "\n\n".join(out)
+
+
+def _speaker_notes(z: zipfile.ZipFile) -> str:
+    """The notes under each slide, with the number the slide has in the presentation."""
+    from alice.app import office_preview as office
+
+    names = z.namelist()
+    slides = sorted((n for n in names if re.fullmatch(r"ppt/slides/slide\d+\.xml", n)), key=lambda n: (len(n), n))
+    out: list[str] = []
+    for i, slide in enumerate(office._slide_order(z, slides), 1):
+        rels = slide.replace("slides/", "slides/_rels/") + ".rels"
+        if rels not in names:
+            continue
+        for r in _xml(_member(z, rels)):
+            if not r.get("Type", "").endswith("/notesSlide"):
+                continue
+            target = r.get("Target", "")
+            part = target.lstrip("/") if target.startswith("/") else "ppt/" + target.removeprefix("../")
+            said = []
+            for shape in _xml(_member(z, part)).iter(office.P + "sp"):
+                # the notes page also repeats the slide's number, date and footer
+                if any(e.get("type") in ("sldNum", "dt", "hdr", "ftr") for e in shape.iter(office.P + "ph")):
+                    continue
+                for para in shape.iter(office.A + "p"):
+                    said.append("".join(t.text or "" for t in para.iter(office.A + "t")).strip())
+            if any(said):
+                out.append(f"--- speaker notes, slide {i} ---\n" + "\n".join(x for x in said if x))
+    return "\n\n".join(out)
+
+
 def _zipped(p: Path, limit: int) -> Doc:
     from alice.app import office_preview as office
 
@@ -354,12 +401,15 @@ def _zipped(p: Path, limit: int) -> Doc:
         infos = z.infolist()
         names = {i.filename for i in infos}
         kind, read = "", None
+        left: list[str] = []  # sheets with more rows or columns than are read
         if "word/document.xml" in names:
-            kind, read = "Word document", lambda: html_text(office.docx_html(z))
+            kind = "Word document"
+            read = lambda: "\n\n".join(filter(None, (html_text(office.docx_html(z)), _word_extras(z))))  # noqa: E731
         elif "xl/workbook.xml" in names:
-            kind, read = "Excel workbook", lambda: html_text(office.xlsx_html(z, SHEET_ROWS, SHEET_COLS))
+            kind, read = "Excel workbook", lambda: html_text(office.xlsx_html(z, SHEET_ROWS, SHEET_COLS, left))
         elif "ppt/presentation.xml" in names:
-            kind, read = "PowerPoint presentation", lambda: html_text(office.pptx_html(z))
+            kind = "PowerPoint presentation"
+            read = lambda: "\n\n".join(filter(None, (html_text(office.pptx_html(z)), _speaker_notes(z))))  # noqa: E731
         elif "mimetype" in names and "content.xml" in names:
             what = _member(z, "mimetype")[:100].decode("ascii", "replace")
             kind = ("OpenDocument spreadsheet" if "spreadsheet" in what else "OpenDocument presentation"
@@ -375,7 +425,10 @@ def _zipped(p: Path, limit: int) -> Doc:
                 text = read()
             except (Unreadable, office.OfficeError) as e:
                 return Doc(kind, note=f"it could not be read ({e})")
-            return Doc(kind, text, note="" if text else "there is no text in it")
+            note = "" if text else "there is no text in it"
+            if left:
+                note = f"only the first {SHEET_ROWS} rows and {SHEET_COLS} columns of a sheet are read; {len(left)} sheet(s) have more"
+            return Doc(kind, text, cut=bool(left), note=note)
         files = [i for i in infos if not i.is_dir()]
         locked = any(i.flag_bits & 1 for i in files)
         kind = "Java archive" if p.suffix.lower() == ".jar" else "Android app" if p.suffix.lower() == ".apk" else "ZIP archive"

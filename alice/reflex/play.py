@@ -53,6 +53,8 @@ def directions(text: str) -> list[str]:
         return []
     if "right" in words and set(words) <= {"right", "now", "ok", "okay", "alice", "then"} and len(words) > 1:
         return []  # "right now", "ok, right": talk, not a move
+    if {"turn", "it"} <= set(words) or words == ["asagi", "yukari"]:
+        return []  # "turn it up" is the volume, "aşağı yukarı" is "more or less"
     out: list[str] = []
     times = 1
     for word in words:

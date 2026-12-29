@@ -332,3 +332,17 @@ def test_list_models_errors(sdk):
     with pytest.raises(ProviderError) as e:
         provider(NS(models=NS(list=down))).list_models()
     assert e.value.kind == "network"
+
+
+@pytest.mark.parametrize("model", ["claude-opus-4-1-20250805", "claude-opus-4-20250514", "claude-sonnet-4-20250514"])
+def test_models_without_adaptive_thinking_are_not_asked_for_it(model):
+    kw = provider()._params(model, [{"role": "user", "content": "hi"}], None, None, None, {}, False)
+    assert "thinking" not in kw
+
+
+@pytest.mark.parametrize(("asked", "served", "switched"), [
+    ("claude-opus-5-5", "claude-opus-5-5", ""), ("claude-haiku-4-5", "claude-haiku-4-5-20251001", ""),
+    ("claude-3-7-sonnet-latest", "claude-3-7-sonnet-20250219", ""),
+    ("claude-fable-5-1", "claude-opus-4-8", "claude-opus-4-8")])
+def test_another_model_answering_is_reported(asked, served, switched):
+    assert aa.switched_model(asked, served) == switched

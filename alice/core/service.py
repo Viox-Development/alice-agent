@@ -81,8 +81,22 @@ def read_state() -> dict[str, Any]:
     except (OSError, ValueError):
         return {"running": False}
     pid = data.get("pid")
-    data["running"] = bool(pid) and psutil.pid_exists(pid) and time.time() - data.get("ts", 0) < 300
+    data["running"] = bool(pid) and time.time() - data.get("ts", 0) < 300 and is_core(pid)
     return data
+
+
+def is_core(pid: Any) -> bool:
+    """Is this process a core? After a crash or a restart of the computer its number can belong to another program."""
+    pid = int(pid)
+    if pid == os.getpid():
+        return True
+    if not psutil.pid_exists(pid):
+        return False
+    try:
+        cmd = " ".join(psutil.Process(pid).cmdline()).lower()
+    except psutil.Error:
+        return False  # unreadable process: treat it as not ours
+    return "alice" in cmd and ("core" in cmd or "server account" in cmd)  # an account's core on the server
 
 
 def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], str]:
@@ -982,21 +996,30 @@ class Core:
 
 
 # ----------------------------------------------------------- single-instance lock
+def lock_holder() -> int | None:
+    """The pid of another live core that holds core.pid, else None."""
+    try:
+        pid = int((alice_home() / "core.pid").read_text().strip())
+        if pid != os.getpid() and is_core(pid):
+            return pid
+    except (OSError, ValueError):
+        pass  # no lock file, or not a number in it
+    return None
+
+
 def acquire_lock() -> bool:
     """Only one core runs at a time. Returns False if another live core is running."""
     lock = alice_home() / "core.pid"
     lock.parent.mkdir(parents=True, exist_ok=True)
-    try:
-        pid = int(lock.read_text().strip())
-        if pid != os.getpid() and psutil.pid_exists(pid):
-            try:
-                cmd = " ".join(psutil.Process(pid).cmdline()).lower()
-            except psutil.Error:
-                cmd = ""
-            if "alice" in cmd and "core" in cmd:
-                return False
-    except (OSError, ValueError):
-        pass  # unreadable process: treat it as not ours
+    pid = lock_holder()
+    if pid is not None:
+        # A core started in the background has no stdout: without this line in core.log it ends without a trace.
+        try:
+            print(f"=== {time.strftime('%Y-%m-%d %H:%M:%S')} core not started (pid {os.getpid()}): "
+                  f"another core (pid {pid}) is still running", file=sys.stderr, flush=True)
+        except Exception:  # noqa: BLE001 - no stderr, so it doesn't matter
+            pass
+        return False
     lock.write_text(str(os.getpid()))
     return True
 

@@ -331,6 +331,7 @@ class CloudChat:
         # told from a kept one.
         self.cleaned = folder_cleaned(hub.account, sid, extra.get("workspace_used"))
         self.opened = True
+        self.deleted = False  # its turn may still be running: nothing of it is written again (save)
         folder, confined = chat_folder(hub.account, hub.home, sid)
         self.confined = confined
         self.limited = hub.limited()
@@ -381,10 +382,13 @@ class CloudChat:
 
     def save(self) -> None:
         self.name_files()
-        sess.save(self.sid, self.agent.messages, self.ctx.cwd,
-                  {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
-                   "permission_mode": self.agent.permissions.mode,
-                   "workspace_used": self.ctx.state.get("workspace_used")}, account=self.account)
+        with sess._save_lock:  # so a delete can't fall between the look and the write
+            if self.deleted:  # its turn ended after the delete: the file must not come back
+                return
+            sess.save(self.sid, self.agent.messages, self.ctx.cwd,
+                      {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
+                       "permission_mode": self.agent.permissions.mode,
+                       "workspace_used": self.ctx.state.get("workspace_used")}, account=self.account)
 
     def bring_notes(self) -> None:
         """With the first message after the chat was opened, the model gets what ALICE remembers of the person."""
@@ -452,6 +456,7 @@ class Chats:
                 CREATE TABLE IF NOT EXISTS turns (mid TEXT PRIMARY KEY, sid TEXT NOT NULL, text TEXT NOT NULL,
                                                   state TEXT NOT NULL, created REAL NOT NULL);
                 CREATE INDEX IF NOT EXISTS turns_sid ON turns(sid);
+                CREATE TABLE IF NOT EXISTS deleted_sends (created REAL NOT NULL);  -- they still count for the hour
                 CREATE TABLE IF NOT EXISTS reports (id INTEGER PRIMARY KEY, sid TEXT NOT NULL, text TEXT NOT NULL,
                                                     quiet INTEGER NOT NULL);
                 UPDATE turns SET state = 'interrupted' WHERE state = 'running';
@@ -827,7 +832,8 @@ class Chats:
                 return moved
             if full:
                 return 507, {"ok": False, "error": full, "code": "full"}
-            if self.db.execute("SELECT count(*) FROM turns WHERE created > ?",
+            if self.db.execute("SELECT (SELECT count(*) FROM turns WHERE created > ?1) + "
+                               "(SELECT count(*) FROM deleted_sends WHERE created > ?1)",
                                (time.time() - 3600,)).fetchone()[0] >= SENDS_PER_HOUR:
                 return 429, {"ok": False, "error": "Too many messages in an hour; try again a little later.",
                              "code": "too_many"}
@@ -860,8 +866,16 @@ class Chats:
         self.wake.set()
 
     def _write_report(self, n: int, sid: str, text: str, quiet: int) -> None:
+        with self.lock:
+            if not self._known(sid):  # deleted since the worker took it: its rows went with it
+                return
         try:
             chat = self._chat(sid)
+            with self.lock:
+                gone = not self._known(sid)
+            if gone:  # deleted while it was being opened
+                self.delete(sid)
+                return
             # Shown, never sent to a model (_display_only): the job may have read web pages, and this chat didn't.
             chat.agent.messages.append({"role": "assistant", "content": text, "_notice": True, "_display_only": True})
             chat.save()
@@ -870,6 +884,8 @@ class Chats:
             self._skip = n
             return
         with self.lock, self.db:
+            if not self._known(sid):
+                return
             self.db.execute("DELETE FROM reports WHERE id = ?", (n,))
             self.db.execute("UPDATE chats SET updated = ? WHERE id = ?", (time.time(), sid))
         if not quiet:  # the events of a reply: an open chat shows it, and the phone app notifies when it isn't in front
@@ -882,7 +898,7 @@ class Chats:
         """Stop the chat's running turn and drop its waiting messages; no sid: everything of the account."""
         with self.lock, self.db:
             dropped = self.db.execute(
-                "SELECT mid, sid FROM turns WHERE state = 'queued' AND (sid = ? OR ? = '')", (sid, sid)).fetchall()
+                "SELECT mid, sid, files FROM turns WHERE state = 'queued' AND (sid = ? OR ? = '')", (sid, sid)).fetchall()
             for row, pictures in self.db.execute("SELECT rowid, images FROM turns WHERE state = 'queued' AND "
                                                  "(sid = ? OR ? = '')", (sid, sid)).fetchall():
                 self.db.execute("UPDATE turns SET state = 'stopped', images = ? WHERE rowid = ?", (_digest(pictures), row))
@@ -892,9 +908,11 @@ class Chats:
             running = self._running()
         if active is not None:
             active[2].agent.stop()
-        for mid, chat in dropped:
+        for _mid, _chat, files in dropped:  # it never runs: its files don't wait on the server any longer
+            _drop(_files(files))
+        for mid, chat, _given in dropped:
             self.publish(chat, "turn_done", client_message_id=mid, outcome="stopped")
-        for chat in {c for _m, c in dropped} | ({sid} if sid else set()):
+        for chat in {c for _m, c, _f in dropped} | ({sid} if sid else set()):
             if chat not in running:
                 self.publish(chat, "busy", value=False)
 
@@ -907,18 +925,25 @@ class Chats:
             chat = self.live.pop(sid, None)
             given = [r[0] for r in self.db.execute("SELECT files FROM turns WHERE sid = ?", (sid,))]
             with self.db:
+                hour = time.time() - 3600
+                self.db.execute("DELETE FROM deleted_sends WHERE created <= ?", (hour,))
+                self.db.execute("INSERT INTO deleted_sends SELECT created FROM turns WHERE sid = ? AND created > ?",
+                                (sid, hour))
                 self.db.execute("DELETE FROM turns WHERE sid = ?", (sid,))
                 self.db.execute("DELETE FROM reports WHERE sid = ?", (sid,))
                 self.db.execute("DELETE FROM chats WHERE id = ?", (sid,))
         for files in given:  # what a message that never ran left waiting
             _drop(_files(files))
         if chat is not None:
+            with sess._save_lock:
+                chat.deleted = True
             chat.close()
         f = sess.sessions_dir() / f"{sid}.json"
         if f.parent == sess.sessions_dir():
             f.unlink(missing_ok=True)
             sess.archive_path(sid).unlink(missing_ok=True)
             sess.checkpoints_path(sid).unlink(missing_ok=True)
+            sess.delete_pictures(sid)
             traces.delete(sid)
         try:
             sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
@@ -988,7 +1013,12 @@ class Chats:
                 images = [str(i) for i in json.loads(pictures or "[]")]
             except ValueError:
                 images = []
-            outcome = self._turn(mid, sid, text, images, _files(given))
+            try:
+                outcome = self._turn(mid, sid, text, images, _files(given))
+            except Exception:  # noqa: BLE001 - there is one worker: what breaks a turn must not end it
+                _log()
+                outcome = "error"
+                self.publish(sid, "error", code="internal", text="Something went wrong in this turn on the server.")
             _drop(_files(given))
             with self.lock:
                 if self.closing:
@@ -1121,7 +1151,12 @@ class Chats:
             self.publish(sid, "error", code="internal", text="This chat couldn't be opened on the server.")
             return "error"
         with self.lock:
-            self.active = (sid, mid, chat)
+            gone = not self._known(sid)
+            if not gone:
+                self.active = (sid, mid, chat)
+        if gone:  # deleted while it was being opened
+            self.delete(sid)
+            return "stopped"
         agent = chat.agent
         agent.stop_check = lambda: mid in self.stopped
         if mid in self.stopped:
@@ -1137,11 +1172,11 @@ class Chats:
         note = chat.router.begin_turn()
         if note:
             chat.ui.info(note, "warn")
-        chat.check_folder()
-        chat.bring_notes()
         agent.halt_reason = ""
         raised = False
         try:
+            chat.check_folder()
+            chat.bring_notes()
             if files:
                 from alice.app import attachments
 

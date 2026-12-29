@@ -169,6 +169,7 @@ def test_a_signed_out_pc_says_so(app, tmp_path):  # noqa: F811 - the cloud fixtu
     status, answer = cloud_chats.call(pc, "POST", "new", data={})
     assert status == 200 and answer["ok"] and pc._tokens["access"] != "stale"
     pc._tokens = {"access": "stale", "refresh": "gone"}  # the server no longer knows this sign-in
+    pc._path.unlink()  # nor does another process of this computer have newer tokens
     status, answer = cloud_chats.call(pc, "POST", "new", data={})
     assert status == 401 and answer["code"] == "signed_out"
 

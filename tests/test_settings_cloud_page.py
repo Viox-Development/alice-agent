@@ -599,7 +599,7 @@ Object.assign(ctx, {
   atIc: (i) => { const n = new Node_("i"); n.dataset.ic = i; return n; },
   luIconBtn: (i, label, f) => { const b = new Node_("button"); b.title = label; b.addEventListener("click", f); return b; },
   S: { sessions: [], pcSessions: [], status: {} }, drawSessions() {}, markSection() {}, closeProject() {},
-  leaveChat() {}, takeDraft() {}, renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
+  leaveChat() {}, takeDraft() {}, opening: () => ({ late: () => false }), renderHistory() {}, applyStatus() {}, drawChatTitle() {}, handlers: {}, TOKEN: "t", showWorking() {},
   EventSource: class { close() {} }, sessionStorage: { getItem: () => null, removeItem() {} },
 });
 const shown = [];
@@ -855,3 +855,38 @@ def test_the_app_asks_at_its_start_but_not_over_the_setup_or_settings():
     boot = main[main.index("(async function boot()"):main.index("/* \"While you were away\"")]
     assert boot.index("const setup = maybeWizard();") < boot.index("await setup;") < boot.index("sxAsk();")
     assert 'if ((!wizard || wizard.hidden) && $("#setLayer").hidden) sxAsk();' in boot
+
+
+SENDING = {"ok": True, "sid": "20260101-000000-aaaa", "session": "20260101-000000-aaaa"}
+
+
+@node
+def test_a_second_enter_does_not_send_a_cloud_message_twice():
+    cloud(
+        {"/api/cloud/status": {"ok": True, "signed_in": False, "state": ""}, "/api/cloud/send": {"ok": True}},
+        f"""
+        ctx.crypto = require("crypto").webcrypto;
+        ctx.enterCloud("{SENDING['sid']}", [], {json.dumps(SENDING)});
+        const both = await Promise.all([ctx.cloudSubmit("hello", [], []), ctx.cloudSubmit("hello", [], [])]);
+        eq(both, [true, false]);
+        eq(calls.filter((c) => c[0] === "/api/cloud/send").length, 1);
+        eq(await ctx.cloudSubmit("again", [], []), true);
+        """,
+    )
+
+
+@node
+def test_a_cloud_message_stays_with_the_chat_it_was_sent_from():
+    cloud(
+        {"/api/cloud/status": {"ok": True, "signed_in": False, "state": ""}, "/api/cloud/send": {"ok": True}},
+        f"""
+        ctx.crypto = require("crypto").webcrypto;
+        ctx.enterCloud("{SENDING['sid']}", [], {json.dumps(SENDING)});
+        const going = ctx.cloudSubmit("hello", ["AAAA"], []);  // the picture is being looked at
+        ctx.enterCloud("20260101-000000-bbbb", [], {{ ok: true }});
+        eq(await going, true);  // it went; submit takes it out of that chat's draft, not the open composer
+        const sent = calls.filter((c) => c[0] === "/api/cloud/send");
+        has(JSON.stringify(sent), "{SENDING['sid']}");
+        hasNot(JSON.stringify(sent), "000000-bbbb");
+        """,
+    )

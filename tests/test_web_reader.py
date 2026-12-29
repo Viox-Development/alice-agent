@@ -106,6 +106,7 @@ class _Resp:
         self.url, self.text, self.status_code = url, text, status
         self.content = text.encode()
         self.headers = {"content-type": ctype}
+        self.charset_encoding = "utf-8" if "charset" in ctype else None
 
 
 def test_blocked_page_is_rendered_in_the_stealth_browser(monkeypatch, workdir):

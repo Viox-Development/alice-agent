@@ -193,6 +193,7 @@ class RealtimeSession(CutIn):
 
     TOOL_TIMEOUT = 300.0
     PREFETCH_WAIT = 10.0
+    JUDGE_LONGEST = 8.0  # s news waits for the words of a sentence still to be judged
     STOP_LONGEST = 3.0  # s after "dur" with the user still speaking: the words come in one piece, when they have finished
 
     def __init__(self, cfg, agent, log: Callable[[str], None] = lambda s: None,
@@ -572,7 +573,9 @@ class RealtimeSession(CutIn):
                  # and "DoorDash" reached the open session, were answered and DoorDash was opened.
                  "gating": check_addressed, "answered_items": set(), "barge_wait": False, "was_playing": False,
                  "open": True,  # the last request has no answer and no step yet
-                 "speaking": False, "leaving": None}  # the user speaks now; "dur" was heard: (words, until when more may follow)
+                 "speaking": False, "leaving": None,  # the user speaks now; "dur" was heard: (words, until when more may follow)
+                 "asked": False,  # an answer was asked for that has not begun yet
+                 "judging": 0.0}  # until when a finished sentence may still be judged (its words are not here yet)
         self.declined = False
         # think routes on what the user said, not on the live model's retelling (see _think).
         self._user_words = lambda: str(state["heard"]).strip()
@@ -607,7 +610,8 @@ class RealtimeSession(CutIn):
         def over(why: str) -> bool:
             """The connection is gone. True: something was answered or done on it, so the first request must not be done
             again, as it was: "Alarmı 7'ye kur" twice, or a message sent twice."""
-            if not (state["answered"] or state["said_parts"] or state["tools"]):
+            if not (state["answered"] or state["said_parts"] or tool_thread is not None):
+                state["tools"].clear()  # asked for, not run yet: nothing was done
                 return False
             self.log(f"{why}; not starting over")
             if state["open"] and callable(self.announce):
@@ -652,9 +656,19 @@ class RealtimeSession(CutIn):
                     # between the end of "Alice ..." and the first sound, Dec 1 measurement).
                     pending_audio += b"\0\0" * (24000 * self.silence_ms // 1000)
             while not stop.is_set() and not state["done"] and not self.hushed:
-                if not (state["responding"] or self.playing or state["speaking"] or self._news.empty()):
-                    say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
-                             f"their language.)\n{self._news.get_nowait()}")
+                # Only between answers: a second response.create is refused, and the user's sentence or the news went unsaid
+                busy = (state["responding"] or state["asked"] or state["open"] or state["speaking"] or self.playing
+                        or time.monotonic() < state["judging"]
+                        or (tool_thread is not None and tool_thread.is_alive()))
+                if not (busy or self._news.empty()):
+                    state["asked"] = True
+                    news = self._news.get_nowait()
+                    try:
+                        say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
+                                 f"their language.)\n{news}")
+                    except LiveError:
+                        self._news.put(news)  # for the next talk
+                        raise
                 if state["leaving"] is not None and time.monotonic() > state["leaving"][1]:
                     leave(state["leaving"][0])
                     break
@@ -737,7 +751,7 @@ class RealtimeSession(CutIn):
                 ev = self._decode(raw)
                 kind = ev.get("type", "")
                 if kind == "response.created":
-                    state.update(muted=False, responding=True)  # a new answer (also after an interruption)
+                    state.update(muted=False, responding=True, asked=False)  # a new answer (also after an interruption)
                     if not state["barge_wait"]:
                         state["barged"] = False
                     if self.single_turn and not state["gating"]:
@@ -778,6 +792,7 @@ class RealtimeSession(CutIn):
                                 pass
                     state["said"] = ""
                 elif kind == "conversation.item.input_audio_transcription.completed":
+                    state["judging"] = 0.0
                     text = str(ev.get("transcript") or "").strip()
                     item = str(ev.get("item_id") or "")
                     turn = self._turn
@@ -816,6 +831,7 @@ class RealtimeSession(CutIn):
                             if self._addressed(text):
                                 state["gate"] = "open"
                                 state["heard"] += " " + text
+                                state["asked"] = True
                                 send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
                             else:
                                 self.declined = True
@@ -831,6 +847,7 @@ class RealtimeSession(CutIn):
                                         send({"type": "response.cancel"})
                                     state.update(output_until=0.0, finish=False, muted=state["responding"])
                                 state["barge_wait"] = False
+                                state["asked"] = True
                                 send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
                             else:
                                 self.log("realtime: sentence said to someone else, no answer")
@@ -867,6 +884,8 @@ class RealtimeSession(CutIn):
                     touch()
                 elif kind == "input_audio_buffer.speech_stopped":
                     state["speaking"] = False
+                    if state["gating"] or state["gate"] == "pending":
+                        state["judging"] = time.monotonic() + self.JUDGE_LONGEST
                     self.prepared = pipe.endpoint()  # "thinking" now, before the model's first word
                     if self._turn["ended"] is None:
                         self._turn["ended"] = time.monotonic() - self.silence_ms / 1000  # the server waits that long
@@ -889,9 +908,17 @@ class RealtimeSession(CutIn):
                         self.log(f"realtime answer ended early: {status}")
                     calls = [c for c in state["calls"].values() if c["function"]["name"]]
                     state["calls"] = {}
+                    if calls and status == "cancelled":  # "dur", or they spoke into it: not wanted any more
+                        for c in calls:
+                            send({"type": "conversation.item.create", "item": {
+                                "type": "function_call_output", "call_id": c["id"],
+                                "output": "NOT DONE: the user cut in before this ran. Don't call it again unless they ask."}})
+                        del state["tools"][-len(calls):]
+                        calls = []
                     if calls:
                         if tool_thread is not None and tool_thread.is_alive():
                             tool_thread.join(5)
+                        state["asked"] = True  # the tools' results ask for the next answer
                         tool_thread = threading.Thread(target=self._handle_calls, args=(calls, send), daemon=True)
                         tool_thread.start()
                     else:
@@ -926,6 +953,8 @@ class RealtimeSession(CutIn):
                         raise LiveError(f"realtime quota/rate limit: {err}. {msg[:160]}")
                     if err in ("invalid_model",):
                         raise LiveError(f"realtime model is not supported: {msg[:160]}")
+                    # The session goes on. What was refused brings no answer: waiting for one, news would never be told.
+                    state["asked"] = state["open"] = False
         finally:
             pipe.reset()
             self.agent.ui = old_ui
@@ -1172,6 +1201,9 @@ class RealtimeSession(CutIn):
             return ToolResult("press_key: the arguments are not valid JSON", is_error=True)
         if not keys:
             return ToolResult("press_key: keys is empty", is_error=True)
+        cut = hold is not None and hold > 10.0  # nothing but double Esc ends a hold from here
+        if cut:
+            hold = 10.0
         try:
             title = ""
             if window:
@@ -1181,7 +1213,8 @@ class RealtimeSession(CutIn):
         except Exception as e:  # noqa: BLE001 - ToolError or an OS error: the model tells the user
             return ToolResult(f"press_key failed: {e}", is_error=True)
         self.log(f"realtime keys: {keys}{' -> ' + title if title else ''}")
-        return ToolResult(f"pressed {keys}" + (f" in '{title}'" if title else ""))
+        return ToolResult(f"pressed {keys}" + (f" in '{title}'" if title else "")
+                          + (", held for 10 s only, the longest here" if cut else ""))
 
     def _think(self, raw: str) -> ToolResult:
         """The fast voice model hands the job to the strong model: the ALICE agent runs the request with its tools.

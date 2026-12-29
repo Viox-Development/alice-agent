@@ -10,6 +10,7 @@ import base64
 import dataclasses
 import json
 import os
+import queue
 import socket
 import threading
 import time
@@ -24,6 +25,7 @@ from alice import cloud, hosts
 from alice.account import api, cloud_app, cloud_chat, crypto, device, passwords, serve
 from alice.config import Config, alice_home
 from alice.providers.openai_compat import ChatResult, ProviderError
+from alice.providers.router import ChatRouter
 
 
 @pytest.fixture(autouse=True)
@@ -1132,3 +1134,114 @@ def test_the_persons_time_zone_is_kept_and_taken_on_again(app, monkeypatch):
     assert (chats.home / cloud_chat.ZONE_NAME).read_text(encoding="utf-8") == "Europe/Istanbul"
     app.start(phone)  # a new core for the same account
     assert taken == ["Europe/Istanbul"] * 2
+
+
+def test_a_turn_that_ends_after_its_chat_was_deleted_writes_nothing_back(monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+    chats = cloud_chat.Chats("acc", tmp_path, Config({"providers": {}, "roles": {"brain": ["auto"]}}))
+    try:
+        sid = "20261219-210000-ab12"
+        chat = chats._chat(sid)
+        chat.agent.messages.append({"role": "user", "content": "keep this to yourself"})
+        chat.save()
+        path = alice_home() / "sessions" / f"{sid}.json"
+        assert path.is_file()
+        chats.delete(sid)
+        chat.save()  # what the worker does when the stopped turn comes to its end
+        assert not path.exists()
+    finally:
+        chats.close()
+
+
+def test_stop_frees_the_files_of_a_message_that_was_waiting(app, files):
+    from alice.app import attachments
+
+    phone = Phone(app.server)
+    phone.signup("stopfiles")
+    chats = app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    a = _up(phone, "a.txt", b"x")
+    with chats.db:  # waiting, and the worker isn't woken for it
+        chats.db.execute("INSERT INTO turns (mid, sid, text, state, created, files) VALUES ('m', ?, 'x', 'queued', 0, ?)",
+                         (sid, json.dumps([a])))
+    assert phone.call("stop", {"sid": sid}) == {"ok": True}
+    assert attachments.find(a["id"]) is None
+
+
+@pytest.mark.parametrize("while_opening", [False, True])
+def test_a_report_for_a_chat_that_was_deleted_does_not_bring_it_back(monkeypatch, tmp_path, while_opening):
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+    chats = cloud_chat.Chats("acc", tmp_path, Config({"providers": {}, "roles": {"brain": ["auto"]}}))
+    try:
+        sid = "20261219-220000-ab12"
+        with chats.lock, chats.db:
+            chats.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, 1, 1)", (sid,))
+        if while_opening:
+            opened = chats._chat
+
+            def open_then_delete(chat_id):
+                chats.delete(chat_id)
+                return opened(chat_id)
+
+            monkeypatch.setattr(chats, "_chat", open_then_delete)
+        else:
+            chats.delete(sid)
+        chats._write_report(1, sid, "the job's result", 0)  # the worker had taken it before the delete
+        assert not (alice_home() / "sessions" / f"{sid}.json").exists()
+        assert sid not in chats.live
+    finally:
+        chats.close()
+
+
+@pytest.mark.parametrize("broken", ["check_folder", "bring_notes", "_turn"])
+def test_a_turn_that_breaks_does_not_end_the_worker(monkeypatch, tmp_path, broken):
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+
+    def fail(*args, **kwargs):
+        raise OSError("the disk said no")
+
+    monkeypatch.setattr(cloud_chat.Chats if broken == "_turn" else cloud_chat.CloudChat, broken, fail)
+    chats = cloud_chat.Chats("acc", tmp_path, Config({"providers": {}, "roles": {"brain": ["auto"]}}))
+    try:
+        if broken != "_turn":  # a model that is set up, so the turn gets as far as the notes
+            monkeypatch.setattr(chats.router, "providers_cfg", {"x": SimpleNamespace(enabled=True)})
+            monkeypatch.setattr(ChatRouter, "chain", lambda self, role: ["x:y"])
+        sid = "20261219-220000-ab12"
+        with chats.lock, chats.db:
+            chats.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, 1, 1)", (sid,))
+        events: queue.Queue = queue.Queue()
+        chats.subscribe(sid, sid, events)
+        for mid in ("m-one", "m-two"):  # the second one shows the worker is still there
+            assert chats.send(sid, "hello", mid)[0] == 200
+            seen = []
+            while not seen or seen[-1]["type"] != "turn_done":
+                seen.append(events.get(timeout=10))
+            assert (seen[-1]["client_message_id"], seen[-1]["outcome"]) == (mid, "error")
+            state = chats.db.execute("SELECT state FROM turns WHERE mid = ?", (mid,)).fetchone()[0]
+            assert state == "error"
+    finally:
+        chats.close()
+
+
+def test_a_chat_deleted_while_its_turn_opened_it_is_not_kept_open(monkeypatch, tmp_path):
+    monkeypatch.setattr(cloud_chat, "workspace", lambda: None)
+    chats = cloud_chat.Chats("acc", tmp_path, Config({"providers": {}, "roles": {"brain": ["auto"]}}))
+    try:
+        sid = "20261219-220000-ab12"
+        with chats.lock, chats.db:
+            chats.db.execute("INSERT INTO chats (id, created, updated) VALUES (?, 1, 1)", (sid,))
+        with chats.lock, chats.db:  # the worker has taken the message
+            chats.db.execute("INSERT INTO turns (mid, sid, text, state, created, images, files) "
+                             "VALUES ('m-one', ?, 'hello', 'running', 1, '[]', '[]')", (sid,))
+        opened = chats._chat
+
+        def delete_then_open(chat_id):
+            chats.delete(chat_id)
+            return opened(chat_id)
+
+        monkeypatch.setattr(chats, "_chat", delete_then_open)
+        assert chats._turn("m-one", sid, "hello") == "stopped"  # the worker had taken it before the delete
+        assert sid not in chats.live
+        assert not (alice_home() / "sessions" / f"{sid}.json").exists()
+    finally:
+        chats.close()

@@ -428,3 +428,29 @@ def test_pr_project_members_added_before_start_work_in_the_project_branch(tmp_pa
     assert "alice-team/" in branches  # the agent branch is in the same repo, but its worktree is inside the project copy
     assert subprocess.run(["git", "status", "--porcelain"], cwd=work, capture_output=True,
                           text=True).stdout.strip() == ""
+
+
+@pytest.mark.parametrize("how", ["refused", "raised"])
+def test_a_report_that_cannot_be_delivered_is_said_and_kept(workdir, how):
+    def script(model, messages, tools, **kw):
+        if _user(messages) == "ilk iş":
+            return "ilk bulgu: X"
+        if messages[-1]["role"] == "tool":
+            return "tamam"
+        return tool_call("task", {"prompt": "ilk iş", "background": True, "name": "tarama"})
+
+    def deliver(text):
+        if how == "raised":
+            raise OSError("the chat file is gone")
+        return "no room"
+
+    agent, _, _ = make_agent(script, workdir)
+    said: list[tuple] = []
+    agent.ctx.emit = lambda *a: said.append(a)
+    agent.ctx.state["deliver"] = deliver
+    agent.run_turn("arka planda tara")
+    sub = next(iter(subagents.registry(agent.ctx).values()))
+    sub.thread.join(10)
+    assert any("tarama" in a[0] and a[1] == "warn" for a in said), said
+    assert any("ilk bulgu: X" in n for n in agent.ctx.state.get("bg_notes", []))
+    assert not sub.telling

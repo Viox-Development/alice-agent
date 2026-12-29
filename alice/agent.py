@@ -24,10 +24,11 @@ from alice.i18n import _
 from alice.mediatype import data_url
 from alice.modes.interject import Interjection
 from alice.permissions import Permissions, cannot_be_undone
+from alice.limitwait import RESUME_TEXT
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
-from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT,
+from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT, injected_kind,
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
@@ -341,6 +342,15 @@ def _is_request(m: dict[str, Any]) -> bool:
             and bool(c.strip()) and not is_summary(c) and not c.startswith(OWN_STEP))
 
 
+def _asks(m: dict[str, Any]) -> bool:
+    """A request the work can be "for": not a background report, a watch event or the planned resume after a usage
+    limit. A task chat's own instructions count, though ALICE sent them (they carry _kind too)."""
+    if not _is_request(m) or m.get("_kind") == TASK_RESULT:
+        return False
+    text = _request_text(m)
+    return not (thinking.from_background(text) or injected_kind(text) or text == RESUME_TEXT)
+
+
 RUNNING_HEAD = "## Ongoing work: the user's latest request (verbatim)"
 OLD_RUNNING_HEAD = "## Süren iş: kullanıcının son isteği (birebir)"
 
@@ -352,7 +362,7 @@ def _last_request(messages: list[dict[str, Any]]) -> str:
             for head in (RUNNING_HEAD, OLD_RUNNING_HEAD):
                 if head in c:
                     return c.split(head, 1)[1].strip()  # an earlier summary already carried it: carry it on
-        if _is_request(m):
+        if _asks(m):
             c = m.get("_display") or m.get("content")
             if isinstance(c, list):
                 c = next((p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
@@ -1318,6 +1328,7 @@ class Agent:
             self.checkpoints[len(self.messages)] = {}
             self.ctx.state["checkpoint"] = self.checkpoints[len(self.messages)]
         msg: dict[str, Any] = {"role": "user", "content": content}
+        self._turn_msg = msg
         if not self.is_child:
             from alice import selfaware
 
@@ -1360,9 +1371,8 @@ class Agent:
         nudges = 0
         verified = False
         checking = False  # after the evidence-check note: nothing the model writes is streamed or shown
-        check_from = 0
         answered = ""  # the answer given before the evidence-check reminder
-        kasa_from = 0  # where the memory vault's reminder went: its round is hidden and leaves the history (#1074)
+        kasa_round = False  # the memory vault's reminder is being answered: its round is hidden (#1074)
         self._turn_start = len(self.messages) - 1
         self.stats["turns"] += 1
         self._trace_begin_turn(user_text)
@@ -1381,15 +1391,15 @@ class Agent:
                     break
                 if self.cancel.is_set():
                     raise Cancelled
-                if (self._take_answers() | self._drain_inbox()) and (checking or kasa_from):
+                if (self._take_answers() | self._drain_inbox()) and (checking or kasa_round):
                     # The user wrote while a hidden follow-up ran: the reply to them is a normal answer.
-                    checking, kasa_from = False, 0
+                    checking, kasa_round, answered = False, False, ""
                 self._early_clear()
                 self._maybe_compact()
                 self._prune_images()
                 self._shrink_old_outputs()
                 sink.parts.clear()
-                hidden = checking or bool(kasa_from)
+                hidden = checking or kasa_round
                 if not hidden and not held:
                     self.ui.stream_start()
                 sent = len(self.messages)
@@ -1453,12 +1463,12 @@ class Agent:
                 pt = int((res.usage or {}).get("prompt_tokens") or 0)
                 self._last_prompt = (pt, sent, self.messages[sent - 1]) if pt else None
                 confirmed = False
-                if kasa_from and not msg.get("tool_calls"):
+                if kasa_round and not msg.get("tool_calls"):
                     # The reply to the vault's receipt or knowledge reminder ("no separate knowledge note is needed",
                     # "I wrote the receipt") is bookkeeping (#1074): it, the note and its steps leave the history, and
                     # the turn ends on the answer the user saw. The vault itself keeps what was written.
-                    del self.messages[kasa_from:]
-                    kasa_from = 0
+                    self._drop_hidden()
+                    kasa_round = False
                     sink.parts.clear()
                     msg = {"role": "assistant", "content": final}
                     confirmed = True
@@ -1472,7 +1482,7 @@ class Agent:
                     said = str(msg.get("content") or "").strip()
                     if said and said.strip(" .`*\"'").upper() != CHECK_OK:
                         log.info("claim check reply (not shown): %s", said[:300])
-                    del self.messages[check_from:]
+                    self._drop_hidden()
                     sink.parts.clear()
                     final = answered
                     answered = ""
@@ -1492,14 +1502,14 @@ class Agent:
                         self.ui.stream_end(msg.get("content") or "", f"{res.provider}:{res.model}")
                     if msg.get("content") and not hidden and not step_text:  # a hidden round's steps never become the answer
                         final = cut_text + msg["content"]
-                if (not confirmed and not msg.get("tool_calls") and getattr(res, "finish", "") == "length"
-                        and cutoffs < MAX_CUTOFFS):
+                if (not confirmed and not msg.get("tool_calls") and cutoffs < {"length": MAX_CUTOFFS, "cut": 1}.get(getattr(res, "finish", ""), 0)):  # "cut": some servers never mark the end
                     # The answer was cut off mid-text: don't count the partial text as the final answer, have it continue from there.
                     cutoffs += 1
-                    cut_text = final
+                    cut_text += msg.get("content") or ""
                     self.messages.append({"role": "user", "content": NUDGE_PREFIX + CUTOFF_NOTE, "_nudge": True})
                     continue
                 if not msg.get("tool_calls"):
+                    cut_text = ""  # this answer is whole: a later one of the turn starts clean
                     if self._drain_inbox():
                         continue  # the user said something new while the answer was being written: handle it before the turn ends
                     if self._take_answers(wait=True):
@@ -1512,8 +1522,9 @@ class Agent:
                         back = self._kasa_stop(kasa_stops < KASA_STOPS)
                         if back:
                             kasa_stops -= 1
-                            kasa_from = len(self.messages)
-                            self.messages.append({"role": "user", "content": NUDGE_PREFIX + back, "_nudge": True})
+                            kasa_round = True
+                            self.messages.append({"role": "user", "content": NUDGE_PREFIX + back, "_nudge": True,
+                                                  "_hidden": True})
                             continue
                     if stop_hooks and self.hooks.has("Stop") and not self.is_child:
                         from alice.hooks import feedback
@@ -1531,7 +1542,6 @@ class Agent:
                         if nudge:
                             answered = final  # the answer the user saw: the turn ends on it
                             checking = True
-                            check_from = len(self.messages)  # the note goes here: removed again when the check ends
                     if not nudge:
                         # When the correction written after the evidence check was logged on its own, the original answer was lost,
                         # leaving broken turns in memory like "Merhaba" -> "Haklısın, doğrulama başarısız oldu" (you're right, verification failed).
@@ -1539,7 +1549,8 @@ class Agent:
                             final = answered + "\n\n" + final
                         return final
                     nudges += 1
-                    self.messages.append({"role": "user", "content": nudge, "_nudge": True})
+                    self.messages.append({"role": "user", "content": nudge, "_nudge": True,
+                                          **({"_hidden": True} if checking else {})})  # removed when the check ends
                     continue
                 self._turn_tools.update(c["function"]["name"] for c in msg["tool_calls"])
                 self._idle = 0
@@ -1587,8 +1598,11 @@ class Agent:
             if partial and not (self.messages[-1]["role"] == "assistant" and self.messages[-1].get("content") == partial):
                 self.messages.append({"role": "assistant", "content": partial + " [" + _("stopped") + "]"})
                 self.ui.stream_end(partial, "")
-            self._repair_after_interrupt()
-            self._close_request(STOPPED_NOTE)
+            if checking or kasa_round:
+                self._drop_hidden()  # the answer is out: stopping the follow-up leaves nothing undone
+            else:
+                self._repair_after_interrupt()
+                self._close_request(STOPPED_NOTE)
             self.ui.info(_("stopped"), "warn")
             return final
         except AllProvidersFailed as e:
@@ -1645,6 +1659,17 @@ class Agent:
                 self._steering = self._expected = False
             self.busy = False
             self._release_desktop()
+
+    def _drop_hidden(self) -> None:
+        """Take a hidden follow-up (its note and what came after it) out of the history. The note is looked up, not
+        remembered by its number: summarizing during the follow-up renumbers the messages."""
+        at = next((i for i in range(len(self.messages) - 1, 0, -1) if self.messages[i].get("_hidden")), 0)
+        if at:
+            del self.messages[at:]
+            return
+        # Summarizing folded the note in: what was kept after the summary is all the follow-up's.
+        del self.messages[2:]
+        self.messages.append({"role": "assistant", "content": ACK_SUMMARY})
 
     def _first_step(self, first: dict[str, Any]) -> str | None:
         """Take the step that was known before the turn began. The final answer, or None: the model goes on from here
@@ -2335,7 +2360,25 @@ class Agent:
     def _run_tools(self, calls: list[dict[str, Any]]) -> None:
         # A tool from an unsent group was called (the model knows it from the system prompt): keep the group open.
         self._enable_groups_for(tool_names=tuple(c["function"]["name"] for c in calls))
-        results = self._execute_calls(calls)
+        done = self._finished = {}  # results by call id, as they come in
+        try:
+            results = self._execute_calls(calls)
+            self._add_results(calls, results)
+        except BaseException:
+            # A call that ran is not marked as stopped: a sent message would be sent again.
+            have = {m.get("tool_call_id") for m in self.messages[-len(calls):] if m["role"] == "tool"}
+            for c in calls:
+                if c["id"] in done and c["id"] not in have:
+                    text = done[c["id"]].text[:self.output_limit]
+                    if done[c["id"]].is_error:
+                        text = f"{ERROR_PREFIX} {text}"
+                    self.messages.append({"role": "tool", "tool_call_id": c["id"], "name": c["function"]["name"],
+                                          "content": text})
+            raise
+
+    def _add_results(self, calls: list[dict[str, Any]], results: list[ToolResult]) -> None:
+        from alice import guard
+
         pending_images: list[tuple[str, list[str]]] = []
         for call, result in zip(calls, results, strict=True):
             name = call["function"]["name"]
@@ -2349,7 +2392,11 @@ class Agent:
                 if self._brain_sees_images():
                     pending_images.append((name, result.images))
                 else:
-                    text += "\n\n[image description - vision model]\n" + self._describe_images(result.images)
+                    seen = self._describe_images(result.images)
+                    if getattr(self.tools.get(name), "untrusted", False) and guard.enabled(self.ctx):
+                        guard.mark(self.ctx, name)  # what the picture says is outside content, as the text is
+                        seen = guard.wrap(name, seen)
+                    text += "\n\n[image description - vision model]\n" + seen
             tool_msg: dict[str, Any] = {"role": "tool", "tool_call_id": call["id"], "name": name, "content": text}
             self._trace_result(call, name, text, result)
             tu = self.usage_tools.setdefault(name, {"calls": 0, "tokens": 0, "errors": 0})
@@ -2404,8 +2451,8 @@ class Agent:
                 self.ui.tool_start(calls[i]["id"], tool.name, summary)
                 res = self._await(fut)
                 self._note_read(tool, args, res)
+                results[i] = self._keep(calls[i], self._fence(tool, res))
                 self.ui.tool_end(calls[i]["id"], tool.name, res)
-                results[i] = self._fence(tool, res)
                 i += 1
                 continue
             prep = self._prepare(calls[i])
@@ -2432,7 +2479,7 @@ class Agent:
                     batch.append((j, nxt))
                     j += 1
             if len(batch) == 1:
-                results[i] = self._execute(calls[i], *prep)
+                results[i] = self._keep(calls[i], self._execute(calls[i], *prep))
             else:
                 for idx, (tool, _args, summary) in batch:
                     self.ui.tool_start(calls[idx]["id"], tool.name, summary)
@@ -2440,10 +2487,10 @@ class Agent:
                 try:
                     futures = {idx: pool.submit(self._run_tool, tool, args) for idx, (tool, args, _summary) in batch}
                     for idx, (tool, args, _summary) in batch:
-                        results[idx] = self._await(futures[idx])
-                        self._note_read(tool, args, results[idx])
-                        self.ui.tool_end(calls[idx]["id"], tool.name, results[idx])
-                        results[idx] = self._fence(tool, results[idx])
+                        res = self._await(futures[idx])
+                        self._note_read(tool, args, res)
+                        results[idx] = self._keep(calls[idx], self._fence(tool, res))
+                        self.ui.tool_end(calls[idx]["id"], tool.name, res)
                 finally:
                     # If stopped, read-only tools still running in the background are not waited for (the old
                     # with block used shutdown(wait=True) and waited for all of them to finish).
@@ -2482,24 +2529,28 @@ class Agent:
         """A tool call that completes while the stream is still running: if it is parallel-safe (read-only,
         needs no permission, no hooks, does not use the screen), start it in the background right away. In jobs
         with hundreds of tool calls, waiting for the model to finish writing wasted minutes. The result is used
-        if the same call arrives once the reply is done."""
+        if the same call arrives once the reply is done. After a call that has to wait, the later ones of this reply
+        wait too: a read must not run before the write ahead of it."""
+        if self.__dict__.get("_early_blocked"):
+            return
         try:
             prep = self._prepare(call, quiet=True)
-            if isinstance(prep, ToolResult) or not self._parallel_ok(prep):
+            if isinstance(prep, ToolResult) or not self._parallel_ok(prep) or getattr(prep[0], "risk", "") == COMPUTER:
+                self._early_blocked = True
                 return
             tool, args, summary = prep
-            if getattr(tool, "risk", "") == COMPUTER:
-                return
             pool = self.__dict__.get("_early_pool")
             if pool is None:
                 pool = self._early_pool = ThreadPoolExecutor(max_workers=6, thread_name_prefix="alice-early")
             fut = pool.submit(self._run_tool, tool, args)
             self.__dict__.setdefault("_early", {})[call["id"]] = (args, tool, summary, fut)
         except Exception:  # noqa: BLE001 - early start only speeds things up; if it fails, the normal path runs
+            self._early_blocked = True
             log.debug("could not start the tool early", exc_info=True)
 
     def _early_clear(self) -> None:
         self.__dict__["_early"] = {}
+        self._early_blocked = False
 
     def _take_early(self, call: dict[str, Any]) -> tuple[Tool, dict[str, Any], str, Any] | None:
         e = self.__dict__.get("_early", {}).pop(call.get("id"), None)
@@ -2705,11 +2756,18 @@ class Agent:
             if back:
                 result = replace(result, text=result.text + "\n\n[hook feedback]\n" + back)
         failed = result.is_error or not screen and actionlog.unfinished(tool.name, result.text)
-        if not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
+        # A command moved to the background has sent nothing yet: alice/tools/shell.py records it when it ends well.
+        if not result.still_running \
+                and not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
                 and not result.is_error:
             actionlog.log_screen(tool.name, screen)  # a send button or Enter: the call's words didn't say it sends
+        fenced = self._keep(call, self._fence(tool, result))
         self.ui.tool_end(call["id"], tool.name, result)
-        return self._fence(tool, result)
+        return fenced
+
+    def _keep(self, call: dict[str, Any], result: ToolResult) -> ToolResult:
+        self.__dict__.setdefault("_finished", {})[call["id"]] = result
+        return result
 
     def _mode_refusal(self, tool: Tool, args: dict[str, Any]) -> ToolResult | None:
         """Guide mode (#1366): a call that would change the computer, its files or the outside world is refused
@@ -2798,7 +2856,8 @@ class Agent:
     def _fence(self, tool: Tool, result: ToolResult) -> ToolResult:
         """Mark the result of a tool that brings in outside content as "untrusted data" and count the turn as tainted
         (see guard)."""
-        if not getattr(tool, "untrusted", False) or result.is_error:
+        # An error carries the other side's words too (a server's reply, a page's text); STOPPED is ALICE's own.
+        if not getattr(tool, "untrusted", False) or result.is_error and result.text == STOPPED:
             return result
         from dataclasses import replace
 
@@ -3190,6 +3249,9 @@ class Agent:
         """Compact the conversation. limit: the model context the conversation must fit in (e.g. when only small
         models are available)."""
         if not force:
+            if getattr(self, "_compact_wait", 0) > 0:  # the last try failed: not again at every step
+                self._compact_wait -= 1
+                return False  # a chat that no longer fits still gets the forced try
             ctx, at = self.context_tokens(), self.compact_at
             post = getattr(self, "_post_compact", 0)
             if post < 0:
@@ -3253,6 +3315,7 @@ class Agent:
                 ], max_tokens=summary_tokens, cache={"mode": "none"})
             except AllProvidersFailed as e:
                 self.ui.info(_("summarizing failed: {error}", error=explain.one_line(list(e.errors))), "err")  # #1034
+                self._compact_wait = 5
                 return False
             summary = (res.text or "").strip()
         self.cache_breaks.expect("conversation summarised")
@@ -3275,7 +3338,7 @@ class Agent:
         earlier = _all_requests(old, 1500 if limit else 6000)
         if earlier and EARLIER_HEAD not in summary:
             summary += f"\n\n{EARLIER_HEAD}\n{earlier}"
-        ask = _last_request(old) if not any(_is_request(m) for m in self.messages[cut:]) else ""
+        ask = _last_request(old) if not any(_asks(m) for m in self.messages[cut:]) else ""
         if ask:
             # The cut was made at an assistant step (a long tool chain): the user's ongoing request survived only in the
             # summary, and the model worked from the summary's interpretation of it. It is added verbatim.
@@ -3288,10 +3351,18 @@ class Agent:
         if self.messages[cut]["role"] == "user":  # keep the roles alternating
             head.append({"role": "assistant", "content": ACK_SUMMARY})
         self.messages = head + self.messages[cut:]
+        start = getattr(self, "_turn_start", 0)
+        self._turn_start = start - cut + len(head) if start >= cut else 1  # 1: folded into the summary
         self._post_compact = -1
+        self._compact_wait = 0
         self.__dict__["_flush_tools"] = True  # the conversation will be rewritten to the cache anyway: let the waiting tools in now
         self._shrink_old_outputs(force=True)  # for the same reason: the remaining old outputs are trimmed now, with no separate cache break
         self.checkpoints.clear()  # message indexes changed; old rewind points are invalid
+        running = self.ctx.state.get("checkpoint")
+        if self.busy and not self.is_child and running is not None:
+            # The running turn keeps recording: under its message's new number, or the summary's if that was folded in.
+            asked = getattr(self, "_turn_msg", None)
+            self.checkpoints[next((i for i, m in enumerate(self.messages) if m is asked), 1)] = running
         if self.on_step is not None:
             # Save right away: if messages written to the archive also stayed in the session file (the turn errors here
             # or ALICE restarts), they were reloaded at startup, compacted once more and written to the archive a second time.

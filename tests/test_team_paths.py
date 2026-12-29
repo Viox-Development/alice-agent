@@ -507,11 +507,28 @@ def test_restart_refuses_a_running_agent(team):
 def test_finish_opens_the_pull_request_and_adds_it_to_the_summary(team, monkeypatch):
     from alice import team_pr
 
-    monkeypatch.setattr(team_pr, "open_pr", lambda t: "PR opened: #12")
+    def opened(t):
+        t.pr_url = "https://github.com/o/r/pull/12"
+        return "PR opened: #12"
+
+    monkeypatch.setattr(team_pr, "open_pr", opened)
     team.pr, team.pr_branch = True, "alice/project"
     team.finish("Added the API.")
     assert team.summary == "Added the API.\n\nPR opened: #12"
     assert team.finished and any(e["kind"] == "pr" for e in team.timeline)
+    assert team.log[-1].text.startswith("Project finished.\n")
+
+
+def test_finish_says_first_that_the_pull_request_was_not_opened(team, monkeypatch):
+    from alice import team_pr
+
+    told: list[str] = []
+    monkeypatch.setattr(team_pr, "open_pr", lambda t: "could not open the PR: push refused")
+    monkeypatch.setattr(team, "_emit", lambda text, **_kw: told.append(text))
+    team.pr, team.pr_branch = True, "alice/project"
+    team.finish("Added the API.")
+    assert team.log[-1].text.splitlines()[0] == "Project finished, but the pull request was not opened."
+    assert told == [f"project '{team.title}' finished without a pull request: could not open the PR: push refused"]
 
 
 # ------------------------------------------------------------------ command tracking and the check command

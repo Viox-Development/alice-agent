@@ -271,4 +271,4 @@ def test_a_short_turkish_word_leaves_the_clipboard_alone(monkeypatch):
     assert clip == []
     monkeypatch.setattr(computer, "send_unicode", lambda text: False)  # not Windows
     computer.type_text("ışık")
-    assert clip == ["ışık"]  # and no empty text over the picture that was there
+    assert clip == ["ışık", ""]  # what was there is gone either way: the typed text doesn't stay behind

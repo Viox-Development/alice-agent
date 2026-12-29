@@ -148,7 +148,11 @@ def _extract(ctx: ToolContext, url: str, text: str, prompt: str) -> str | None:
              "answer, say so."},
             {"role": "user", "content": f"Request: {prompt}\n\nURL: {url}\n\nPage content:\n{focus}"}]
     try:
-        return ctx.router.chat("fast", msgs, temperature=0, max_tokens=1500).text.strip() or None
+        answer = ctx.router.chat("fast", msgs, temperature=0, max_tokens=1500).text.strip()
+        if answer and focus != text:
+            answer += (f"\n\n[the page is long ({len(text)} characters): answered from only the parts that match the request. "
+                       "For all of it, call without prompt and go on with start.]")
+        return answer or None
     except Exception:  # noqa: BLE001 - if there is no model or it crashes, fall back to the selected text
         return None
 
@@ -189,6 +193,23 @@ def accept_language() -> str:
     return "en-US,en;q=0.9" if short == "en" else f"{tag},{short};q=0.9,en-US;q=0.8,en;q=0.7"
 
 
+_META_CHARSET = re.compile(rb"<meta[^>]+?charset\s*=\s*[\"']?\s*([\w.:-]+)", re.I)
+
+
+def _page_text(r: httpx.Response, ctype: str) -> str:
+    """r.text, but a page that names its character set only inside the HTML is read with that one: httpx takes it for
+    UTF-8, and the Turkish letters of a windows-1254 page were lost."""
+    if "html" in ctype and not r.charset_encoding:
+        m = _META_CHARSET.search(r.content[:8192])
+        name = m[1].decode("ascii", "replace").lower() if m else ""
+        if name and not name.startswith("utf"):
+            try:  # browsers read iso-8859-9 as windows-1254, which has all of it and more
+                return r.content.decode("cp1254" if name in ("iso-8859-9", "latin5") else name, errors="replace")
+            except LookupError:
+                pass
+    return r.text
+
+
 def fetch_page(url: str, allow_browser: bool = True, timeout: float = 30) -> Fetched:
     """Plain HTTP; if the response is a block/challenge/empty JS shell, render it in the stealth browser."""
     try:
@@ -202,7 +223,7 @@ def fetch_page(url: str, allow_browser: bool = True, timeout: float = 30) -> Fet
         why = f"indirilemedi: {e}"
     if r is not None:
         ctype = r.headers.get("content-type", "").lower()
-        f = Fetched(r.status_code, str(r.url), ctype, r.content, r.text if _looks_textual(ctype, r.content) else "")
+        f = Fetched(r.status_code, str(r.url), ctype, r.content, _page_text(r, ctype) if _looks_textual(ctype, r.content) else "")
         if "html" not in ctype or not allow_browser:
             return f
         why = reader.detect_block(r.status_code, f.text)
@@ -296,9 +317,12 @@ class WebFetch(Tool):
                 cache_put(key, hit)  # only successful downloads; failed pages may be retried
         status, final_url, body, refs, card = hit
         head = f"HTTP {status} {final_url}\n\n"
-        if prompt and status < 400:
-            answer = _extract(ctx, final_url, body + refs, prompt)
+        start = max(0, int(start or 0))
+        if prompt and status < 400 and (not start or start < len(body)):
+            answer = _extract(ctx, final_url, body[start:] + refs, prompt)
             if answer:
+                if start:
+                    answer += f"\n\n[answered from character {start} of {len(body)} on]"
                 if card and not start:
                     _page_card(card[0], final_url, body, answer)  # the small model's answer is already a summary
                 return ToolResult(head + answer)
@@ -362,7 +386,8 @@ def _pdf_text(data: bytes) -> str:
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "sayfa.pdf"
         p.write_bytes(data)
-        return read_pdf(p, None, 400_000)
+        return read_pdf(p, None, 400_000, "web_fetch goes no further: save the file with http_request save_to, "
+                                          "then read it with read_file and pages")
 
 
 def ddg_search(query: str, max_results: int = 8) -> list[dict[str, str]]:
@@ -381,7 +406,21 @@ def ddg_search(query: str, max_results: int = 8) -> list[dict[str, str]]:
         results.append({"title": _strip_tags(title), "url": href, "snippet": _strip_tags(snip.group(1)) if snip else ""})
         if len(results) >= max_results:
             break
+    _check_bot_page(r, results)
     return results
+
+
+# What a page that asks "are you a robot?" holds in place of results
+_BOT_PAGE = ('anomaly-modal', 'id="challenge-form"', 'class="b_captcha', 'class="captcha', '/challenge/verify')
+
+
+class BotPage(ValueError):
+    """The engine didn't search: it showed a check for robots. Not the same as finding nothing, and not to be cached."""
+
+
+def _check_bot_page(r: httpx.Response, results: list) -> None:
+    if not results and (r.status_code == 202 or any(m in r.text for m in _BOT_PAGE)):
+        raise BotPage("blocked: it showed a robot check instead of results")
 
 
 def _strip_tags(s: str) -> str:
@@ -405,6 +444,7 @@ def bing_search(query: str, max_results: int = 8) -> list[dict[str, str]]:
                         "snippet": _strip_tags(snip.group(1)) if snip else ""})
         if len(results) >= max_results:
             break
+    _check_bot_page(r, results)
     return results
 
 
@@ -475,6 +515,7 @@ class WebSearch(Tool):
             ("duckduckgo", lambda: ddg_search(q, want)), ("bing", lambda: bing_search(q, want))]
         res: list[dict[str, str]] = []
         errors = []
+        dropped: set[str] = set()  # found, but outside the domains asked for
         for name, fn in engines:
             ckey = ("search", name, q, want)  # note: `key` above is the Brave key
             try:
@@ -483,6 +524,7 @@ class WebSearch(Tool):
                     raw_res = fn()
                     cache_put(ckey, raw_res)
                 res = [x for x in raw_res if _domain_ok(x["url"], allowed, blocked)][:max_results]
+                dropped.update(x["url"] for x in raw_res if not _domain_ok(x["url"], allowed, blocked))
             except (httpx.HTTPError, ValueError) as e:
                 errors.append(f"{name}: {e}")
                 continue
@@ -491,7 +533,13 @@ class WebSearch(Tool):
         if not res:
             if len(errors) == len(engines):
                 raise ToolError("search failed: " + "; ".join(errors))
-            return ToolResult("no results")
+            said = "no results"
+            if dropped:
+                said = (f"no results left: all {len(dropped)} found were removed by allowed_domains / blocked_domains; "
+                        "search again without the filter or with other words")
+            if errors:  # an engine that didn't answer may have had it
+                said += " (not every engine answered: " + "; ".join(errors) + ")"
+            return ToolResult(said)
         return ToolResult("\n\n".join(f"{i}. {r['title']}\n{r['url']}\n{r['snippet']}" for i, r in enumerate(res, 1)))
 
 

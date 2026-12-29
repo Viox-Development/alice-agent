@@ -3,6 +3,7 @@ from __future__ import annotations
 import contextlib
 import json
 import os
+import subprocess
 import tempfile
 import threading
 import weakref
@@ -15,6 +16,10 @@ import pytest
 # chats, workflow runs and a model measurement of tests ended up in the real ~/.alice. Now they find this one.
 os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-tests-")
 os.environ["ALICE_KASA"] = "0"  # no memory vault install per test (tests/test_kasa.py turns it on)
+
+# Nor is the Startup folder (or ~/.config/autostart) of this computer a test's: service.autostart_path() leads here.
+os.environ["APPDATA"] = tempfile.mkdtemp(prefix="alice-tests-appdata-")
+os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="alice-tests-config-")
 
 # socketserver's serve_forever checks for shutdown() every 0.5 s, so every test that stopped a server (the app server,
 # the site preview, login callbacks) waited up to half a second in its teardown: about 250 tests, two minutes of the
@@ -74,6 +79,7 @@ from alice.providers.openai_compat import ChatResult, ProviderError, normalize_m
 # stood in the test's list, their looks at the clock moved it on, their saved file was the one that had to fail, and the
 # test failed now and then on a busy machine (#1682). Those threads keep the real function.
 import functools  # noqa: E402
+import importlib.machinery  # noqa: E402
 import inspect  # noqa: E402
 import sys  # noqa: E402
 import types  # noqa: E402
@@ -258,6 +264,42 @@ def pytest_collection_finish(session):
 
     winident.toast = lambda title, body="", on_click=None: True
     winident.register = lambda icon=None: False
+    # Nor the media keys or the volume of this computer; here for the same reason, a sleep timer's thread waits for minutes.
+    # tests/test_media_paths.py imported the real _press before this.
+    from alice.extras import media
+
+    media._press = lambda vk, times=1: None
+    media._mac_key = lambda code: False
+    media._set_level = lambda percent: None
+    # The real clipboard: the core's clipboard history read it in tests that ran the core. One in memory instead, and no
+    # Windows media session (nowplaying then says nothing is known). A test that needs either puts in its own.
+    board = [""]
+    clip = types.ModuleType("pyperclip")
+    clip.__spec__ = importlib.machinery.ModuleSpec("pyperclip", None)
+    clip.paste = lambda: board[0]  # type: ignore[attr-defined]
+    clip.copy = lambda text: board.__setitem__(0, str(text))  # type: ignore[attr-defined]
+    sys.modules["pyperclip"] = clip
+    sys.modules["winrt.windows.media.control"] = None  # type: ignore[assignment]
+    # Nor playerctl or AppleScript. tests/test_nowplaying.py and tests/test_media.py imported the real ones before this.
+    from alice.extras import nowplaying
+
+    nowplaying._playerctl = lambda *args: None
+    nowplaying._osascript = lambda script: None
+    media._run = lambda cmd: False  # the shutdown timer
+    # Nor is this computer locked, put to sleep, restarted or darkened: every command of alice.home.pc fails, and so do
+    # the Windows calls that lock, sleep, turn the screen off or set its brightness.
+    from alice.home import pc
+
+    pc.run = lambda cmd, timeout=15, encoding=None: subprocess.CompletedProcess(cmd, 1, "", "a test")
+    if sys.platform == "win32":
+        import ctypes
+
+        user32 = ctypes.windll.user32
+        post = user32.PostMessageW
+        user32.LockWorkStation = lambda: 0
+        user32.PostMessageW = lambda *a: 1 if a[1:3] == (0x0112, 0xF170) else post(*a)  # SC_MONITORPOWER
+        ctypes.windll.powrprof.SetSuspendState = lambda *a: 0
+        ctypes.windll.dxva2.SetVCPFeature = lambda *a: 0
 
 
 def pytest_collection_modifyitems(config, items):
@@ -375,6 +417,9 @@ def isolated_home(tmp_path, monkeypatch):
     monkeypatch.setattr(winident, "stamp_shortcut", lambda paths, aumid=winident.AUMID: False)
     monkeypatch.setattr(winident, "set_process_id", lambda aumid=winident.AUMID: False)
     monkeypatch.setattr(winident, "open_alice", lambda: None)
+    # claim() starts this in a thread, which can outlive the test and these patches: it then removed the launchers of
+    # the ALICE installed on this PC, and her startup shortcut opened nothing.
+    monkeypatch.setattr(winident, "_background_setup", lambda: None)
     from alice import winlauncher
     from alice.app import host as app_host
 

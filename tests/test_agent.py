@@ -525,3 +525,26 @@ def test_stop_check_catches_stop_pressed_just_before_turn(workdir):
     assert calls == []
     wanted[0] = False
     assert agent.run_turn("tekrar") == "cevap"
+
+
+@pytest.mark.parametrize("cut_again", [False, True])
+def test_completed_cut_off_answer_is_not_put_before_a_later_one(workdir, monkeypatch, cut_again):
+    later = [{"content": "", "_finish": "length"}] if cut_again else []
+    agent, _, _ = make_agent([{"content": "Birinci yarı, ", "_finish": "length"},
+                              {"content": "ikinci yarı.", "_finish": "stop"},
+                              *later, {"content": "Sonraki cevap.", "_finish": "stop"}], workdir)
+    more = iter(["devam"])
+    monkeypatch.setattr(agent, "_not_over", lambda answer: next(more, ""))
+    assert agent.run_turn("uzun anlat") == "Sonraki cevap."
+
+
+def test_a_reply_whose_stream_broke_off_is_continued(workdir):
+    agent, provs, _ = make_agent([{"content": "first half, ", "_finish": "cut"},
+                                  {"content": "second half.", "_finish": "stop"}], workdir)
+    assert agent.run_turn("tell me") == "first half, second half."
+
+
+def test_a_server_that_never_marks_the_end_is_asked_to_go_on_once(workdir):
+    agent, _, _ = make_agent([{"content": "a", "_finish": "cut"}, {"content": "b", "_finish": "cut"},
+                              {"content": "c", "_finish": "cut"}], workdir)
+    assert agent.run_turn("tell me") == "ab"

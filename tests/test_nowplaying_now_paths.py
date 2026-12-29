@@ -13,6 +13,7 @@ import pytest
 
 from alice.core.store import Store
 from alice.extras import nowplaying
+from alice.extras.nowplaying import _playerctl  # the real one: conftest.py fakes it
 
 
 def test_session_asks_windows_for_the_current_media_session(monkeypatch):
@@ -153,6 +154,7 @@ def test_the_sleep_timer_on_a_mac(monkeypatch, states, paused, keys):
 @pytest.mark.parametrize("there, keys", [("/usr/bin/playerctl", []), (None, ["play_pause"])])
 def test_the_sleep_timer_on_linux(monkeypatch, there, keys):
     ran = []
+    monkeypatch.setattr(nowplaying, "_playerctl", _playerctl)
     monkeypatch.setattr(nowplaying.shutil, "which", lambda name: there)
     monkeypatch.setattr(nowplaying.subprocess, "run", lambda cmd, **kw: ran.append(cmd[1:]) or types.SimpleNamespace(
         returncode=1, stdout=""))  # 1: no player at all

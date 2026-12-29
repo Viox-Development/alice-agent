@@ -838,8 +838,8 @@ class AccountStore:
         return [tuple(r) for r in self._rows("SELECT account, device, started FROM resets WHERE started > 0")]
 
     def start_over(self, account: str, device: str) -> None:
-        """Empty the account for the device that asked (after begin_start_over): its vaults, device log, recovery key
-        and every other device go; how its owner signs in stays."""
+        """Empty the account for the device that asked (after begin_start_over): its vaults, device log, recovery
+        key, sign-in history, reports and every other device go; how its owner signs in stays."""
         now = self._clock()
         with self._tx() as db:
             if not db.execute("SELECT 1 FROM resets r JOIN devices d ON d.id = r.device WHERE r.account = ? AND r.device = ?"
@@ -848,6 +848,9 @@ class AccountStore:
             for table in ("resets", "vaults", "vault_keys", "vault_items", "vault_next", "recovery", "device_log",
                           "approvals"):
                 db.execute(f"DELETE FROM {table} WHERE account = ?", (account,))  # noqa: S608
+            db.execute("DELETE FROM reports WHERE account = ?", (account,))
+            # The device's own rows stay: fresh() reads them.
+            db.execute("DELETE FROM signins WHERE account = ? AND device IS NOT ?", (account, device))
             db.execute("DELETE FROM devices WHERE account = ? AND id != ?", (account, device))
             db.execute("UPDATE devices SET state = 'approved', approved_by = 'start-over' WHERE id = ?", (device,))
             self._log(db, now, account, device, "started-over", True, "")
@@ -1554,7 +1557,8 @@ class AccountStore:
         """For a pending device whose user has the recovery code: the vault keys wrapped with the recovery key, and
         the device is approved (by "recovery"), so it can wrap the keys for itself with add_vault_keys. record is
         the device's "add" entry signed with the recovery code's own keys. A wrong verifier counts like a wrong
-        approval code."""
+        approval code. MAX_DEVICES doesn't apply: whoever lost every device can remove one only from a device that
+        this lets in."""
         now = self._clock()
         with self._tx() as db:
             d = self.device(account, device)

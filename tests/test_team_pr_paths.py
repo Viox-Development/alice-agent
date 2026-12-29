@@ -182,3 +182,22 @@ def test_open_pr_with_agent_commits_and_a_clean_tree(repo, api, watched):
     git(team.cwd, "commit", "-m", "agent work")  # an agent already committed; nothing is left to commit
     assert team_pr.open_pr(team).startswith("PR #9 opened")
     assert "agent work" in git(repo.remote, "log", "--oneline", "alice/proje-t1")
+
+
+def test_a_failed_git_add_stops_the_pull_request(repo, api, watched):
+    team = make_team(repo.work)
+    team_pr.prepare(team)
+    (team.cwd / "b.txt").write_text("b\n", encoding="utf-8")
+    Path(git(team.cwd, "rev-parse", "--absolute-git-dir").strip(), "index.lock").write_text("", encoding="utf-8")
+    out = team_pr.open_pr(team)
+    assert out.startswith("could not open the PR: git add failed") and "index.lock" in out
+    assert not api.posted
+
+
+def test_an_ignored_agents_folder_is_no_failure_of_git_add(repo, api, watched):
+    team = make_team(repo.work)
+    team_pr.prepare(team)
+    (team.cwd / ".gitignore").write_text(".alice-team/\n", encoding="utf-8")
+    (team.cwd / ".alice-team").mkdir()
+    (team.cwd / ".alice-team" / "f.txt").write_text("copy\n", encoding="utf-8")
+    assert team_pr.open_pr(team).startswith("PR #9 opened")

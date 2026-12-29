@@ -1190,23 +1190,34 @@ function pastedIn(text) {
   const p = (S.pasted || []).filter((x) => text.includes(x));
   return p.length ? { pasted: p } : {};
 }
+// Enter pressed again while the box's message is still on its way does nothing: it went out twice.
 async function submit(textArg) {
+  if (textArg !== undefined) return sendMessage(textArg);
+  const key = chatKey(), going = S.going || (S.going = new Set());
+  if (going.has(key)) return;
+  going.add(key);
+  try { await sendMessage(); } finally { going.delete(key); }
+}
+async function sendMessage(textArg) {
   if (textArg === undefined && S.textFiles.length && !(await filesReady())) return;
-  const text = (textArg ?? input.value).trim();
+  const typed = input.value, key = chatKey();  // another chat can be open by the time the server answers
+  const sentFiles = textArg === undefined ? S.textFiles.slice() : [];
+  const text = (textArg ?? typed).trim();
   const images = textArg === undefined ? S.attachments.slice() : [];
   const files = textArg === undefined && S.textFiles.length ? attachPayload(S.textFiles) : [];
   if (!text && !images.length && !files.length) return;
   const pasted = textArg === undefined ? pastedIn(text) : {};
   hidePopup();
   if (typeof isCloud === "function" && isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
-    if (await cloudSubmit(text, images, files) && textArg === undefined) {
+    if (!(await cloudSubmit(text, images, files))) return false;
+    if (textArg === undefined) {
       remember(text);
-      input.value = ""; S.attachments = []; S.textFiles = []; drawAttachments(); autosize();
+      sentOut(key, typed, images, sentFiles);
     }
     return;
   }
   if (text.startsWith("/") && !images.length && !files.length && (await runCommand(text))) {
-    if (textArg === undefined) { input.value = ""; autosize(); }
+    if (textArg === undefined && input.value === typed) { input.value = ""; autosize(); }  // not what was typed since
     return;
   }
   if (textArg === undefined) remember(text);
@@ -1225,22 +1236,23 @@ async function submit(textArg) {
     // Pass it to the running work (steer): ALICE sees it at the next step, without waiting for the work to end. If the turn ended
     // right then, the server says _("working") or starts a new turn; otherwise it is queued as before.
     const r = await api("/api/send", { text, images, ...pasted });
-    if (!r || !r.ok) { S.queue.push({ text, images, ...pasted }); drawQueue(); }
+    if (!r || !r.ok) {
+      if (chatKey() !== key) { toast((r && r.error) || _("Could not send")); return false; }  // it stays in that chat's draft
+      S.queue.push({ text, images, ...pasted }); drawQueue();
+    }
   } else {
     const r = await api("/api/send", { text, images, files, ...pasted });
     if (!r.ok) {
       // The voice assistant may have started work at the same moment: don't lose the message, queue it.
-      if (/çalışıyor|busy|already running|running right now/i.test(r.error || "")) {
-        S.queue.push({ text, images, files, chips: S.textFiles, ...pasted }); drawQueue();
+      if (chatKey() === key && /çalışıyor|busy|already running|running right now/i.test(r.error || "")) {
+        S.queue.push({ text, images, files, chips: sentFiles, ...pasted }); drawQueue();
         await refreshStatus();
         if (!S.busy) flushQueue();
       }
-      else { toast(r.error || _("Could not send")); return; }
+      else { toast(r.error || _("Could not send")); return false; }
     }
   }
-  if (textArg === undefined) {
-    input.value = ""; S.attachments = []; S.textFiles = []; S.pasted = []; drawAttachments(); autosize();
-  }
+  if (textArg === undefined) sentOut(key, typed, images, sentFiles);
 }
 // While the box is empty (or a recalled message is unchanged), the arrows move through earlier messages.
 function recallSent(dir) {
@@ -1288,6 +1300,7 @@ function queueBack() {
   S.queue = [];
   drawQueue();
   if (!q.length) return;
+  S.pasted = (S.pasted || []).concat(q.flatMap((x) => x.pasted || []));  // sent again, it is still pasted text
   input.value = [...q.map((x) => x.text), input.value].filter((t) => t && t.trim()).join("\n\n");
   S.attachments = [...q.flatMap((x) => x.images || []), ...S.attachments];
   S.textFiles = [...q.flatMap((x) => x.chips || []), ...S.textFiles];

@@ -506,10 +506,12 @@ def _info(state="on", mac="aa:bb:cc:dd:ee:ff", name="Living room"):
     return {"device": {"name": name, "modelName": "QE55", "PowerState": state, "wifiMac": mac}}
 
 
-@pytest.mark.parametrize("action, risk", [("find", READ), ("apps", READ), ("status", READ), ("power", COMPUTER),
+@pytest.mark.parametrize("action, risk", [("find", READ), ("apps", READ), ("status", READ), ("power", READ),
                                           ("key", COMPUTER)])
 def test_tv_risk(action, risk):
     assert SamsungTV().risk_for({"action": action}) == risk
+    if action == "power":  # only with a state does it change something
+        assert all(SamsungTV().risk_for({"action": action, "state": s}) == COMPUTER for s in ("on", "off", "toggle"))
 
 
 def test_tv_find_lists_only_samsung_tvs(monkeypatch, tmp_path):

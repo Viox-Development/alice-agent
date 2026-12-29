@@ -363,3 +363,19 @@ def test_folder_size_follows_no_links(tmp_path):
 
 def test_the_home_of_these_tests_is_not_the_users():
     assert alice_home().is_relative_to(os.environ["ALICE_HOME"])
+
+
+def test_deleting_a_chat_gives_no_messages_back(app, monkeypatch):  # noqa: F811
+    monkeypatch.setattr(cloud_chat, "SENDS_PER_HOUR", 2)
+    phone, chats = _open(app, "deleter")
+    sid = phone.call("new", {})["sid"]
+    with phone.events() as stream:
+        stream.next()
+        turn(phone, sid, "one", stream)
+        turn(phone, sid, "two", stream)
+    assert phone.call("session/delete", {"id": sid}) == {"ok": True}
+    sid = phone.call("new", {})["sid"]
+    assert phone.call("send", _msg(sid), 429)["code"] == "too_many"
+    with chats.lock, chats.db:
+        chats.db.execute("UPDATE deleted_sends SET created = created - 3601")
+    assert phone.call("send", _msg(sid))["ok"]

@@ -11,6 +11,7 @@ let files = [];     // other attached files (attach.js)
 let waiting = false;
 let cur = null;     // akan cevap: {el, text}
 let busy = false;
+let sending = false;  // a message is on its way: a second Enter doesn't send it again
 let session = "";   // the chat in front: the event stream carries events of every chat (background ones, the phone)
 
 async function api(path, body) {
@@ -83,7 +84,7 @@ function keepSaid(text) {
 async function send(said) {
   const text = (said ?? q.value).trim(), typed = q.value;
   if (!text && !image && !files.length) return;
-  if (waiting) return keepSaid(text);
+  if (waiting || sending) return keepSaid(text);
   if (busy) { keepSaid(text); setStatus(_("the previous job is still running (Esc stops it)")); return; }
   // The ALICE window's own commands (/clear, /mode...) work there; sent from here they came back "unknown command".
   const cmd = (text.match(/^\/([\w-]+)/) || [])[1];
@@ -106,12 +107,14 @@ async function send(said) {
     setStatus("");
     if (!all || attachBusy(files)) return;
   }
+  sending = true;
   // The message goes to the chat in front; it may have changed on the desktop (not every change arrives as an event).
   const st = await api("/api/state");
   if (st && st.session) session = st.session;
   const sent = files;
   const r = await api("/api/send", { text: text || (sent.length ? "" : _("What is in this screenshot? If there is an error, explain it and say how to fix it.")),
                                      images: image ? [image] : [], files: sent.length ? attachPayload(sent) : [] });
+  sending = false;
   if (!r.ok) { keepSaid(text); addErr(r.error || _("could not send")); return; }
   if (said === undefined && q.value === typed) q.value = "";  // what is typed isn't lost to a spoken message
   setImage(null);
@@ -126,9 +129,20 @@ PAGE_COMMANDS.push("copy", "export", "rename", "resume", "sessions", "status", "
 
 function addErr(t) { out.appendChild(el("div", "err", t)); show(); }
 
+// A stream that opens again starts with the state: the end of a job, a question and its answer may have been missed.
+let cut = false;
+function readAgain(st) {
+  handlers.busy({ value: !!st.busy });
+  for (const n of [...out.querySelectorAll(".perm")]) n.remove();
+  for (const p of st.pending || []) if (!p.sid || p.sid === session) handlers[p.type](p);
+}
+
 /* ---------------------------------------------------------------- olaylar */
 const handlers = {
-  status: (ev) => { if (ev.session) session = ev.session; },
+  status: (ev) => {
+    if (ev.session) session = ev.session;
+    if (cut) { cut = false; readAgain(ev); }
+  },
   user: (ev) => { out.appendChild(el("div", "user", ev.text)); show(); },
   busy: (ev) => { busy = ev.value; setStatus(busy ? _("thinking…") : ""); },
   stream_start: () => { cur = null; },
@@ -183,6 +197,7 @@ function connect() {
   const es = new EventSource("/api/events?t=" + encodeURIComponent(TOKEN));
   es.onopen = () => { if (statusEl.dataset.offline) { delete statusEl.dataset.offline; setStatus(busy ? _("thinking…") : ""); } };
   es.onerror = () => {
+    cut = true;
     statusEl.dataset.offline = "1";
     setStatus(_("lost the connection to ALICE, reconnecting…"));
     if (es.readyState === EventSource.CLOSED) { es.close(); setTimeout(connect, 3000); }
@@ -197,12 +212,15 @@ function connect() {
 }
 
 /* ---------------------------------------------------------------- mikrofon */
-let rec = null, chunks = [];
+let rec = null, chunks = [], held = false, opening = false;
 
 async function startRec() {
-  if (rec) return;
+  held = true;
+  if (rec || opening) return;
+  opening = true;
   try {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    if (!held) { stream.getTracks().forEach((t) => t.stop()); return; }  // let go while the browser was still asking
     rec = new MediaRecorder(stream);
     chunks = [];
     rec.ondataavailable = (e) => chunks.push(e.data);
@@ -228,9 +246,11 @@ async function startRec() {
     setStatus(_("listening… (sent when you let go)"));
   } catch (e) {
     addErr(_("could not open the microphone: {error}", { error: e }));
+  } finally {
+    opening = false;
   }
 }
-const stopRec = () => { if (rec && rec.state === "recording") rec.stop(); };
+const stopRec = () => { held = false; if (rec && rec.state === "recording") rec.stop(); };
 
 mic.addEventListener("pointerdown", (e) => { e.preventDefault(); startRec(); });
 mic.addEventListener("pointerup", stopRec);
@@ -253,7 +273,11 @@ document.addEventListener("keydown", (e) => {
     window.close();
   } else if (e.ctrlKey && e.key.toLowerCase() === "n") {
     e.preventDefault();
-    api("/api/new", {}).then((r) => { if (r && r.session) session = r.session; out.innerHTML = ""; out.hidden = true; });
+    api("/api/new", {}).then((r) => {
+      if (!r || !r.ok) return addErr((r && r.error) || _("Could not open a new chat"));  // the chat shown is still the one in front
+      if (r.session) session = r.session;
+      out.innerHTML = ""; out.hidden = true;
+    });
   } else if (e.ctrlKey && e.code === "Space" && !spaceHeld) {
     e.preventDefault();
     spaceHeld = true;

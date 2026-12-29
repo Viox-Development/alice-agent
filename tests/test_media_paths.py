@@ -8,6 +8,7 @@ import types
 import pytest
 
 from alice.extras import media
+from alice.extras.media import _press  # the real one: conftest.py fakes it for every test
 
 
 def test_press_sends_key_down_and_up_each_time(monkeypatch):
@@ -15,7 +16,7 @@ def test_press_sends_key_down_and_up_each_time(monkeypatch):
     fake_user32 = types.SimpleNamespace(keybd_event=lambda *a: events.append(a))
     monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=fake_user32), raising=False)
     monkeypatch.setattr(media.time, "sleep", sleeps.append)
-    media._press(0xB3, 2)
+    _press(0xB3, 2)
     assert events == [(0xB3, 0, 0, 0), (0xB3, 0, 2, 0)] * 2
     assert sleeps == [0.01, 0.01]
 
@@ -24,7 +25,7 @@ def test_press_zero_times_does_nothing(monkeypatch):
     events = []
     fake_user32 = types.SimpleNamespace(keybd_event=lambda *a: events.append(a))
     monkeypatch.setattr(ctypes, "windll", types.SimpleNamespace(user32=fake_user32), raising=False)
-    media._press(0xAF, 0)
+    _press(0xAF, 0)
     assert events == []
 
 

@@ -98,6 +98,7 @@
     const base = o.base || 2000, max = o.max || 300000, busyTries = o.busyTries || 6;
     const listeners = [];
     let items = [], loaded = null, running = null, flying = null, timer = null, tries = 0, busy = 0, held = "", nextSeq = 1;
+    const made = new Map();  // draftId -> the chat made for it: a message written in it meanwhile goes there too
     const next = () => items.find((x) => !x.failed);
     const sortItems = () => {
       items = items.map((x, idx) => ({ x, idx })).sort((a, b) => {
@@ -114,7 +115,8 @@
         // Messages left from before a restart wait on the same timer as new ones: with no online event, no hello and
         // no event stream (the backend still down when the app opened) nothing else would ever try them again.
         if (next() && timer === null && !running) later();
-      }).catch(() => {}));
+        return true;
+      }).catch(() => { loaded = null; return false; }));  // read it again next time: it is not empty
     const save = () => Promise.resolve().then(() => o.store.save(items.slice()));
     const emit = (ev) => listeners.forEach((f) => { try { f(ev); } catch (e) { /* a listener's own error */ } });
     function later() {
@@ -161,11 +163,12 @@
     return {
       async reserve() { await ready(); return nextSeq++; },
       async add(item) {
-        await ready();
+        if (!(await ready())) throw new Error("the outbox can't be read");  // saving now would overwrite it
         if (!items.some((x) => x.id === item.id)) {
           const seq = typeof item.seq === "number" ? item.seq : nextSeq++;
           if (seq >= nextSeq) nextSeq = seq + 1;
           const queued = Object.assign({ at: Date.now(), seq }, item);
+          if (!queued.sid && made.has(queued.draftId)) queued.sid = made.get(queued.draftId);
           items.push(queued);
           sortItems();
           try { await save(); }
@@ -181,6 +184,7 @@
         await ready();
         const d = String(draftId || "");
         if (!d) return false;
+        made.set(d, sid);
         let changed = false;
         for (const it of items) {
           if (!it.sid && String(it.draftId || "") === d) { it.sid = sid; changed = true; }

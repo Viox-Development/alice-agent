@@ -143,9 +143,27 @@ class Cron:
                 t = t.replace(minute=0) + timedelta(hours=1)
                 continue
             if t.minute in self.fields[0]:
-                return t
+                # dt is in the hour that comes a second time when summer time ends: the same clock time without fold is the
+                # first pass, an hour before dt, and the job would be due at every look
+                if dt.fold and t.timestamp() <= dt.timestamp():
+                    t = t.replace(fold=1)
+                return self._second_pass(dt, t)
             t += timedelta(minutes=1)
         raise ValueError(_("the cron never matches: {expr}", expr=self.expr))
+
+    def _second_pass(self, dt: datetime, t: datetime) -> datetime:
+        """t, or an earlier time in the hour that the clock is about to show again. From the first pass the next wall-clock
+        match of "every 15 minutes" lies past that hour, and the job stood still for it."""
+        again = dt.replace(fold=1).timestamp() - dt.timestamp()  # over 0 only in the first pass of such an hour
+        if dt.fold or again <= 0 or self.expr.split()[1:] != ["*"] * 4:  # a set time of day runs once, not twice
+            return t
+        u = dt.replace(second=0, microsecond=0) - timedelta(seconds=again)
+        while u <= dt:
+            u += timedelta(minutes=1)
+            v = u.replace(fold=1)
+            if v.minute in self.fields[0] and dt.timestamp() < v.timestamp() < t.timestamp():
+                return v
+        return t
 
     def _day_ok(self, t: datetime) -> bool:
         dom_ok = t.day in self.fields[2]
@@ -364,6 +382,14 @@ class TaskStore:
         self.gone: list[ScheduledTask] = []  # the same, for the core to tell of
         missed: list[str] = []  # missed one-time tasks that won't be caught up: deleted
         for t in self.tasks:
+            # A time written while the clock was ahead: counted from "now" at every look, the job would never be due
+            ahead = max(now, time.time()) + 86400
+            if (t.last_run or t.created) > ahead:
+                if t.last_run:
+                    t.last_run = now
+                else:
+                    t.created = now
+                changed = True
             if t.pending:
                 out.append((t, False))
                 continue

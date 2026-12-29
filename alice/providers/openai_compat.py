@@ -90,6 +90,7 @@ class ChatResult:
     # these don't, so a trace can tell a reported model from a copy of the request (#1779).
     reported_model: str = ""
     reported_provider: str = ""
+    switched: str = ""  # the model that answered, when the service chose another than the one asked
 
     @property
     def text(self) -> str:
@@ -561,7 +562,7 @@ class OpenAICompatProvider:
             raise _transport_error(e) from e
         if retry:
             return self._chat_stream(model, messages, on_delta, tools, temperature, max_tokens, response_format,
-                                     extra, cancel, on_reasoning, on_first, on_tool, on_call)
+                                     extra, cancel, on_reasoning, on_first, on_tool, on_call, first_data)
         if not chunks and not done:
             # A 200 arrived but not a single SSE chunk (HTML interstitial page, empty body, or the stream closed
             # right after opening). Previously an empty reply was counted as success and nothing was shown.

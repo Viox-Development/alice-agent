@@ -691,9 +691,10 @@ NOTCHES = {"small": 2, "": 5, "large": 15}  # of the mouse wheel
 VOLUME_PRESSES = {"small": 2, "": 5, "large": 10}  # one press is about 2%
 
 
-def _wheel(direction: str, notches: int) -> None:
+def _wheel(direction: str, notches: int, named: bool = False) -> None:
     """Turn the wheel. It goes to the window under the pointer, so a pointer that rests on the bar's microphone button
-    (or on the desktop) is first put over the window in front."""
+    (or on the desktop) is first put over the window in front.
+    named: the window in front was asked for by name, so a pointer over any other one is moved too."""
     from alice.tools.computer import _pyautogui, mouse_position
 
     from alice.reflex import observers
@@ -708,7 +709,7 @@ def _wheel(direction: str, notches: int) -> None:
         def on(rects: list[Any]) -> bool:
             return any(r and r[0] <= at[0] < r[2] and r[1] <= at[1] < r[3] for r in rects)
 
-        if on(bars) or not on(seen):
+        if on(bars) or not on([window.rect] if named else seen):
             left, top, right, bottom = window.rect
             pg.moveTo((left + right) // 2, (top + bottom) // 2)
     # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS (as in tools/computer.py).
@@ -786,8 +787,9 @@ def _show(ctx: Any, name: str, thing: str) -> str:
 
 def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: bool = False, title: str | None = None,
                 actions: dict[str, Callable[..., Any]] | None = None, trace_dir: Any = None,
-                goal: str = "") -> InstantResult:
-    """Execute an instant plan with zero model calls. `actions` replaces the OS calls (tests, other backends)."""
+                goal: str = "", stopped: Callable[[], bool] | None = None) -> InstantResult:
+    """Execute an instant plan with zero model calls. `actions` replaces the OS calls (tests, other backends).
+    `stopped`: asked between repeated presses, so that Stop ends them."""
     from alice.telemetry.clocks import SixClocksTracker, exception_status
 
     acts = {**_default_actions(), **(actions or {})}
@@ -808,6 +810,10 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
                                 "needs_confirmation": "needs_confirmation", "refused": "stopped"}.get(res.status, "failed"),
                         error=res.detail if res.status == "error" else "", meta={"instant": plan.describe()})
         return res
+
+    def halted(sent: int, of: int) -> InstantResult:
+        forget()
+        return finish(InstantResult("refused", f"the user stopped ALICE after {sent} of {of} presses", plan))
 
     try:
         mode = (mode or "drive").strip().lower()
@@ -833,18 +839,24 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
         clocks.mark_first_action()
         first_ms = round((time.perf_counter() - t0) * 1000, 3)
         if plan.kind == "scroll":
-            acts["scroll"](plan.arg, NOTCHES[plan.amount])
+            acts["scroll"](plan.arg, NOTCHES[plan.amount], *([True] if title else []))
             return finish(InstantResult("acted", f"scrolled {plan.arg}", plan, first_action_ms=first_ms))
         if plan.kind == "key" and plan.game:
             from alice.reflex.play import GAP
 
-            for i, way in enumerate(plan.arg.split()):
+            ways = plan.arg.split()
+            for i, way in enumerate(ways):
                 if i:
                     time.sleep(GAP)
+                    if stopped is not None and stopped():
+                        return halted(i, len(ways))
                 acts["game_key"](way)
             return finish(InstantResult("acted", f"pressed {plan.arg}", plan, first_action_ms=first_ms))
         if plan.kind == "key":
-            for _press in range(VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1):
+            times = VOLUME_PRESSES[plan.amount] if plan.arg in ("volumeup", "volumedown") else 1
+            for i in range(times):
+                if i and stopped is not None and stopped():
+                    return halted(i, times)
                 acts["key"](plan.arg)
             follow.note(plan)
             return finish(InstantResult("acted", f"pressed {plan.arg} ({plan.label})", plan, first_action_ms=first_ms))
@@ -866,7 +878,7 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
         if plan.kind == "focus":
             got = str(acts["focus"](plan.arg) or "")
             front = str(acts["active"]() or "")
-            if front and plan.arg.lower() in front.lower():
+            if front and _window_named(plan.arg, [front]):
                 clocks.mark_verified_done()  # the window asked for is in front: read back, not assumed
                 return finish(InstantResult("done", f"'{front}' is in front", plan, first_action_ms=first_ms))
             return finish(InstantResult("acted", f"asked to bring '{got or plan.arg}' to the front; the front window "

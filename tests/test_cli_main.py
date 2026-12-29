@@ -786,3 +786,32 @@ def test_a_shortcut_from_0_9_0_still_opens_the_app(monkeypatch):
     for argv in (["-m", "alice", "app"], ["app"], ["-m", "alice"]):
         assert cli.main(argv) == 0
     assert seen == [["app"], ["app"], []]
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="the launchers are Windows'")
+def test_only_what_stays_open_makes_the_launchers(monkeypatch):
+    """`alice core status` ends within a second and left the launcher it had begun half made."""
+    seen: list = []
+    monkeypatch.setattr(cli, "_dispatch", lambda argv: 0)
+    monkeypatch.setattr("alice.winident.claim", lambda: seen.append(1))
+    for argv in (["core", "status"], ["core"], ["core", "mode", "auto"], ["tasks"]):
+        cli.main(argv)
+    assert seen == []
+    for argv in (["app"], ["core", "run", "--tray"]):
+        cli.main(argv)
+    assert seen == [1, 1]
+
+
+def test_save_forgets_rewind_points_that_were_dropped(env):
+    # Summarizing and rewinding empty the checkpoints: the old file must not come back with the chat, its message
+    # numbers would point at other steps and a rewind would restore (or delete) the wrong files.
+    from alice import session as sess
+
+    _, _, ctx, _ = env
+    agent = _FakeAgent()
+    agent.messages = [{"role": "system", "content": "s"}]
+    agent.checkpoints = {1: {str(ctx.cwd / "note.txt"): None}}
+    cli._save("20250102-000000", agent, ctx)
+    agent.checkpoints = {}
+    cli._save("20250102-000000", agent, ctx)
+    assert sess.load_checkpoints("20250102-000000") == {}
