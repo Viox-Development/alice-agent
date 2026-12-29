@@ -522,11 +522,12 @@ function setSid(sid) {
   try { localStorage.setItem(AliceBackend.sidKey || "alice.sid", S.sid); } catch (e) { /* gizli sekme */ }
   if (changed) takeRefused();
 }
-// A message refused after another chat was opened waits for its own chat (send()), ahead of what is in the box.
-function takeRefused() {
-  const d = S.refused && S.refused.get(S.sid), ta = $("#q");
+// A message refused after another chat was opened waits for its own chat (send()), ahead of what is in the box. When that
+// chat is deleted it comes into the box of the chat that is open then.
+function takeRefused(sid = S.sid) {
+  const d = S.refused && S.refused.get(sid), ta = $("#q");
   if (!d) return;
-  S.refused.delete(S.sid);
+  S.refused.delete(sid);
   ta.value = [d.text, ta.value].filter(Boolean).join("\n");
   S.images = d.images.concat(S.images);
   S.files = d.files.concat(S.files);
@@ -1335,7 +1336,7 @@ async function send() {
     const giveBack = () => {  // the words to say, when it went back to a chat that is not the open one
       if (!early) return "";
       echoRefused(mid);
-      if (S.sid === sid || !sid) {
+      if (S.sid === sid || !sid || (S.gone && S.gone.has(sid))) {
         ta.value = ta.value ? draft + "\n" + ta.value : draft;
         S.images = images.concat(S.images);
         S.files = held.concat(S.files);
@@ -1554,7 +1555,9 @@ async function sessionMenu(s) {
   if (v === "del" && await confirmSheet(_("Delete the chat?"), _("\"{title}\" will be deleted from history permanently.", { title: s.title || _("(empty)") }), _("Delete"), true)) {
     const r = await api("/api/session/delete", { id: s.id });
     if (!r || r.ok === false) return toast((r && r.error) || _("could not delete"));
-    if (s.id === S.sid) newChat(); else loadSessions();
+    (S.gone || (S.gone = new Set())).add(s.id);
+    if (s.id === S.sid) await newChat(); else loadSessions();
+    takeRefused(s.id);
   }
 }
 function renameSession(s) {

@@ -104,3 +104,29 @@ def test_an_agents_page_that_did_not_load_says_so_and_can_be_tried_again():
       p.eval("STACK.proj[STACK.proj.length - 1].refresh()"); await p.settle();
       eq([text().includes("count them"), text().includes("gone again")], [true, false], "what was read stays");
     """)
+
+
+def test_a_message_waiting_for_a_deleted_chat_comes_back_unsent():
+    page(r"""
+      await open(); await say({ type: "status", session: "A" });
+      const box = p.$("#q");
+      const drop = async (id) => {
+        p.eval(`sessionMenu({ id: "${id}", title: "t" })`); await p.settle();
+        await p.tap("Delete", p.$("#sheet")); await p.tap("Delete", p.$("#sheet"));
+      };
+      const sendFrom = async (sid, text) => {
+        p.eval(`setSid("${sid}")`);
+        let done; routes["/api/send"] = () => new Promise((r) => { done = r; });
+        box.value = text; p.$("#go").click(); await p.settle();
+        return async () => { done({ ok: false, error: "no" }); await p.settle(); };
+      };
+      const refuse = await sendFrom("A", "keep me");
+      p.eval('setSid("B")'); await refuse();
+      eq(box.value, "");
+      await drop("A");
+      eq([box.value, sent("/api/send").length], ["keep me", 1]);
+      box.value = "";
+      const late = await sendFrom("C", "and me");
+      p.eval('setSid("B")'); await drop("C"); await late();
+      eq([box.value, sent("/api/send").length], ["and me", 2], "refused after its chat was deleted");
+    """)
