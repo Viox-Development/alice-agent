@@ -1623,11 +1623,13 @@ function voiceSheet(put) {
   };
   voice.timer = setInterval(() => voice && voice.render(), 250);
   if (NATIVE && NATIVE.listen) { NATIVE.listen(ALICE_LOCALE); return; }
+  const asked = voice;  // cancelled before the permission came: its microphone is closed at once
   navigator.mediaDevices.getUserMedia({ audio: true }).then((stream) => {
+    if (voice !== asked) return stream.getTracks().forEach((t) => t.stop());
     voice.stream = stream;
     const rec = new MediaRecorder(stream);
     voice.rec = rec;
-    rec.ondataavailable = (e) => voice && voice.chunks.push(e.data);
+    rec.ondataavailable = (e) => asked.chunks.push(e.data);  // the last piece comes after stopVoice let go
     rec.start(250);
     try {
       const ctx = new AudioContext();
@@ -1644,7 +1646,7 @@ function voiceSheet(put) {
       };
       tick();
     } catch (e) { /* no visualization */ }
-  }).catch(() => { stopVoice(false); closeSheet(); toast(_("Microphone permission wasn't given")); });
+  }).catch(() => { if (voice !== asked) return; stopVoice(false); closeSheet(); toast(_("Microphone permission wasn't given")); });
 }
 // The Android app sends speech recognition events here.
 window.aliceVoice = (ev) => {
