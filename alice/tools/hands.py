@@ -1441,7 +1441,9 @@ class Hands(Tool):
 
     def _told(self, ctx: ToolContext, pg: Any, call: Call, n: int, step: Step) -> str | ToolResult:
         """One step, and what stopped it in words that say how far the call got."""
+        from alice import actionlog
         from alice.modes import drive
+        from alice.safety import asked
 
         plan = call.plan
         named = bool(step.on) and not call.planned
@@ -1451,6 +1453,7 @@ class Hands(Tool):
             if named:
                 step = self._found(ctx, step, call, n)
             note = self._one(ctx, step, call, n)
+            actionlog.log_screen("hands", asked.take_sends())  # now: a later step that fails must not lose what has gone out
             if step.see and not call.planned and isinstance(note, str):
                 self._see(ctx, step, call)
             return note
