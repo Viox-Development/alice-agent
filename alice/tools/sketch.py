@@ -16,6 +16,7 @@ from __future__ import annotations
 
 import logging
 import re
+import sys
 import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
@@ -257,14 +258,18 @@ class Sketch(Tool):
             return Artist(ctx, screen, monitor, whole).draw(drawing, colours, pen, bucket, bool(instead))
 
 
-def front(ctx: ToolContext) -> int:
-    """The window that gets the keys. 0: not known, or ALICE's own keyboard presses them, which knows its window itself."""
-    import sys
-
+def front(ctx: ToolContext) -> int | str:
+    """The window that gets the keys: its handle on Windows, elsewhere the program it belongs to (there is no handle, and a
+    title changes as one draws). 0: not known, or ALICE's own keyboard presses them, which knows its window itself."""
     from alice.modes import own
 
-    if sys.platform != "win32" or own.hand_for(ctx) is not None:
+    if own.hand_for(ctx) is not None:
         return 0
+    if sys.platform != "win32":
+        from alice.safety import privacy
+
+        win = privacy.foreground_window()
+        return win.process if win is not None else 0
     from alice.tools import screens
 
     found = screens.Desk().front()
@@ -292,7 +297,7 @@ class Artist:
         self.chosen: Colour | None = None
         self.holding = ""  # "pen" | "bucket"
         self.before: Any = None
-        self.drawn_in = 0  # the one that was drawn in
+        self.drawn_in: int | str = 0  # the one that was drawn in
 
     # -------------------------------------------------------------- input
     def send(self, *steps: Step) -> None:
@@ -320,7 +325,9 @@ class Artist:
 
     def undo_key(self) -> None:
         """Ctrl+Z, only into the window that was drawn in: with another app in front it took back the user's own work there."""
-        if self.drawn_in and front(self.ctx) != self.drawn_in:
+        now = front(self.ctx) if self.drawn_in else 0
+        # Off Windows the system doesn't always say what is in front (a Wayland compositor): that is no other window
+        if self.drawn_in and now != self.drawn_in and (now or sys.platform == "win32"):
             raise ToolError("STOPPED: another window came to the front, so Ctrl+Z was not pressed: it would undo something there. Bring the drawing "
                             "app to the front, look at the canvas, then go on.")
         self.send(Step("key", keys=["ctrl+z"]))
