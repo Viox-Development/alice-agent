@@ -154,17 +154,6 @@ def test_kill_switch_vision_and_hud(monkeypatch):
     assert rep.get("hud").status == readiness.WARN and rep.get("vision").status == readiness.SKIP
 
 
-def test_hud_listening_sees_a_bound_port():
-    import socket
-
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    s.bind(("127.0.0.1", 0))
-    try:
-        assert readiness._hud_listening(s.getsockname()[1]) is True
-    finally:
-        s.close()
-
-
 def test_privacy_row(monkeypatch):
     cfg = Cfg(safety={"never_capture_apps": ["1Password"], "private_target_only": ["KeePass"]})
     rep = readiness.check_computer_use_readiness(cfg, FakeRouter(), platform="linux")

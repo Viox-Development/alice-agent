@@ -215,23 +215,12 @@ def read_pdf(p: Path, pages: str | None, max_chars: int) -> str:
 
 def render_notebook(p: Path) -> str:
     """Convert a Jupyter notebook into readable text cell by cell (source + text outputs)."""
+    from alice.docread import Unreadable, notebook_text
+
     try:
-        nb = json.loads(_read_text(p))
-    except ValueError as e:
+        return notebook_text(_read_text(p))
+    except Unreadable as e:
         raise ToolError(f"could not read the ipynb: {e}") from e
-    out: list[str] = []
-    for i, cell in enumerate(nb.get("cells") or []):  # from 0, as notebook_edit counts them
-        src = cell.get("source") or ""
-        src = "".join(src) if isinstance(src, list) else str(src)
-        out.append(f"# %% cell {i} [{cell.get('cell_type', '?')}]")
-        out += src.splitlines()
-        for o in cell.get("outputs") or []:
-            txt = o.get("text") or (o.get("data") or {}).get("text/plain") or o.get("evalue") or ""
-            txt = "".join(txt) if isinstance(txt, list) else str(txt)
-            if txt.strip():
-                out.append("# output:")
-                out += [f"# {ln}" for ln in txt.splitlines()[:30]]
-    return "\n".join(out)
 
 
 def _mtime(p: Path) -> int:
