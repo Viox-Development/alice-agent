@@ -26,3 +26,11 @@ def test_a_closed_stream_no_longer_says_connected():
     loop = method("EventService.java", "private void sseLoop() {")
     after = loop.split('handle(line.substring(5).trim());')[1].split("} catch")[0]
     assert "setStatus(getString(R.string.connecting));" in after
+
+
+def test_the_app_stops_showing_over_the_lock_screen():
+    main = read("MainActivity.java")
+    assert "overLockScreen(false);" in method("MainActivity.java", "protected void onStop() {")
+    keep = main.split("public void keepScreen(boolean on) {")[1].split("public void setBadge")[0]
+    assert "overLockScreen(false);" in keep.split("else {")[1]
+    assert main.count("setShowWhenLocked(") == 1

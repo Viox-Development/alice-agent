@@ -115,7 +115,7 @@ public class MainActivity extends Activity {
         String callId = i != null ? i.getStringExtra("call_id") : null;
         if (callId != null) {
             Calls.cancel(this);
-            if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
+            overLockScreen(true);
             try {
                 pendingCall = new JSONObject().put("id", callId).put("action", i.getStringExtra("call_action")).toString();
             } catch (Exception ignored) { }
@@ -130,6 +130,11 @@ public class MainActivity extends Activity {
         pageFailed = false;
         // At home straight to the computer, otherwise through the relay server (Prefs.pick makes a network request).
         open(tab);
+    }
+
+    /** A call shows over the lock screen; nothing else of the app does. */
+    private void overLockScreen(boolean on) {
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(on); setTurnScreenOn(on); }
     }
 
     /** Pick the address, then the bundled UI or the PC's page (network requests: off the main thread). */
@@ -419,6 +424,12 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        overLockScreen(false);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         Updater.listener = null;
         if (speech != null) speech.destroy();
@@ -562,7 +573,10 @@ public class MainActivity extends Activity {
             if (!bridgeAllowed()) return;
             ui.post(() -> {
                 if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    overLockScreen(false);
+                }
             });
         }
 
