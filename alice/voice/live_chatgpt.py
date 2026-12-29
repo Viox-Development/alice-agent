@@ -821,6 +821,7 @@ class RealtimeSession(CutIn):
                             if self._addressed(text):
                                 state["gate"] = "open"
                                 state["heard"] += " " + text
+                                state["asked"] = True
                                 send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
                             else:
                                 self.declined = True
@@ -836,6 +837,7 @@ class RealtimeSession(CutIn):
                                         send({"type": "response.cancel"})
                                     state.update(output_until=0.0, finish=False, muted=state["responding"])
                                 state["barge_wait"] = False
+                                state["asked"] = True
                                 send({"type": "response.create", "response": {"output_modalities": ["audio"]}})
                             else:
                                 self.log("realtime: sentence said to someone else, no answer")

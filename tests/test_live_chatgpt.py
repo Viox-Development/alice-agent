@@ -1085,3 +1085,23 @@ def test_a_refused_request_does_not_hold_back_later_news():
     s.tell("the second file is ready")
     s.converse("what time is it", queue.Queue(), threading.Event())
     assert any("the second file is ready" in json.dumps(m) for m in ws.sent)
+
+
+def test_news_waits_for_the_answer_to_a_followup_that_was_judged_to_be_for_alice():
+    s = make_session()
+    delta = {"type": "response.output_audio.delta", "delta": base64.b64encode(b"\x01\x02" * 12).decode()}
+    heard = {"type": "conversation.item.input_audio_transcription.completed", "item_id": "i2", "transcript": "and tomorrow"}
+
+    class WS(FakeWS):
+        def recv(self, timeout=None):
+            if sum(m["type"] == "response.create" for m in self.sent) == 2:
+                s.tell("the file is ready")  # the follow-up is asked for, its answer has not begun
+            return super().recv(timeout)
+
+    ws = WS([{"type": "session.created"}, {"type": "response.created"}, delta, {"type": "response.done"}, heard,
+             {"type": "session.updated"}, {"type": "session.updated"}])
+    s._connect = lambda url, secret: ws
+    s._secret = lambda: "test-secret"  # noqa: SLF001
+    s._addressed = lambda *a: True  # noqa: SLF001
+    s.converse("what time is it", queue.Queue(), threading.Event(), check_addressed=True)
+    assert sum(m["type"] == "response.create" for m in ws.sent) == 2  # no third one while the second is on its way
