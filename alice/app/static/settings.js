@@ -169,7 +169,14 @@ function sxSelect(options, value, onPick, label) {
     s.appendChild(o);
   }
   s.value = String(value);
-  s.addEventListener("change", () => onPick(s.value));
+  let kept = s.value;
+  s.addEventListener("change", async () => {
+    const v = s.value;
+    let r;
+    try { r = await onPick(v); } catch { r = false; }
+    if (r !== false) kept = v;
+    else if (s.value === v) s.value = kept;  // refused: what still holds is shown
+  });
   return s;
 }
 /* A number: the usual values as words, and "Other" for a value of your own, which is saved only when it is a whole
@@ -187,17 +194,26 @@ function sxNumber(presets, value, onPick, o) {
   field.value = known ? "" : String(value);
   field.hidden = known;
   field.setAttribute("aria-label", _("{name}: a value of your own", { name: o.label || "" }));
-  const opts = sxOptions([...presets, ["", _("Other")]], known ? value : "", (v) => {
+  let kept = String(value);
+  const save = async (x) => {
+    let r;
+    try { r = await onPick(x); } catch { r = false; }
+    if (r !== false) kept = x;
+    return r;
+  };
+  const opts = sxOptions([...presets, ["", _("Other")]], known ? value : "", async (v) => {
     if (v === "") { field.hidden = false; field.focus(); return; }
     field.hidden = true;
     field.removeAttribute("aria-invalid");
-    onPick(String(v));
+    const r = await save(String(v));
+    if (r === false) field.hidden = presets.some(([p]) => String(p) === kept);
+    return r;  // false: sxOptions puts the earlier choice back
   }, o.label);
-  field.addEventListener("change", () => {
+  field.addEventListener("change", async () => {
     const n = Number(field.value);
     if (field.value === "" || !Number.isInteger(n) || n < o.min || n > o.max) { field.setAttribute("aria-invalid", "true"); return; }
     field.removeAttribute("aria-invalid");
-    onPick(String(n));
+    if (await save(String(n)) === false) field.setAttribute("aria-invalid", "true");
   });
   wrap.append(opts, field);
   return wrap;

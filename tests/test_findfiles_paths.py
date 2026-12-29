@@ -405,7 +405,7 @@ def test_tidy_skips_a_target_made_meanwhile_and_a_failed_move(tmp_path, monkeypa
         raise OSError("in use")
 
     monkeypatch.setattr(ff.shutil, "move", no_move)
-    assert ff.FindFiles().run(ctx(tmp_path), "tidy", apply=True).text.startswith("0 files moved (Belgeler 2)")
+    assert ff.FindFiles().run(ctx(tmp_path), "tidy", apply=True).text.startswith("0 files moved.\n2 NOT moved: ")
     assert src_a.exists() and src_b.exists()
 
 
@@ -415,6 +415,6 @@ def test_unknown_action(tmp_path):
 
 
 def test_downloads_action_with_no_hits_says_not_found(tmp_path, monkeypatch):
-    monkeypatch.setattr(ff, "downloads", lambda q, k, d: [])
+    monkeypatch.setattr(ff, "downloads", lambda q, k, d, cut=None: [])
     monkeypatch.setattr(ff, "search", pytest.fail)  # only recent falls back to search
     assert ff.FindFiles().run(ctx(tmp_path), "downloads", "x").text == "not found"

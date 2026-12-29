@@ -129,6 +129,9 @@ def apply_chunks(text: str, chunks: list[Chunk], path: str) -> str:
             if k < 0:
                 raise ToolError(f"{path}: chunk {n}: line '@@ {ch.anchor}' not found")
             cursor = k + 1
+        if not ch.old and not ch.anchor:  # nothing says where: at the end, and later chunks still look from here
+            lines.extend(ch.new)
+            continue
         k = _find(lines, ch.old, cursor, ch.at_eof)
         if k < 0 and ch.old and not ch.old[-1].strip():  # a trailing blank context line often comes in as an extra
             k = _find(lines, ch.old[:-1], cursor, ch.at_eof)

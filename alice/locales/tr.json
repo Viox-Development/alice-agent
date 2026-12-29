@@ -5515,6 +5515,7 @@
  "this chat is empty": "bu sohbet boş",
  "this chat is not open": "bu sohbet açık değil",
  "this chat is running in the background; let it finish first": "bu sohbet arkada çalışıyor; önce bitsin",
+ "this chat was deleted": "bu sohbet silindi",
  "this command is not running": "bu komut çalışmıyor",
  "this file could not be read; use Open": "bu dosya okunamadı; Aç'ı kullan",
  "this file type can't be previewed; use Open": "bu dosya türü önizlenemiyor; Aç ile aç",
