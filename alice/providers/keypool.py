@@ -83,18 +83,24 @@ class KeyPool:
                 self.kind[(fp, model)] = "quota"
 
     def _save(self) -> None:
+        from alice.filelock import file_lock
+
         wall, mono = time.time(), time.monotonic()
         with self._lock:  # requests run in parallel: another one may be adding a wait right now
             until, kind = dict(self.until), dict(self.kind)
         mine = {f"{fp}|{model}": round(wall + (u - mono)) for (fp, model), u in until.items()
                 if kind.get((fp, model)) == "quota" and u - mono > 600}
-        with _FILE_LOCK:
+        with _FILE_LOCK, file_lock(self.path.with_suffix(".lock")):  # the core and the app share the file
             try:
                 data = json.loads(self.path.read_text(encoding="utf-8"))
                 if not isinstance(data, dict):
                     data = {}
             except (OSError, ValueError):
                 data = {}
+            saved = data.get(self.name)
+            for k, v in (saved.items() if isinstance(saved, dict) else ()):
+                if isinstance(v, (int, float)) and v > wall:  # another process's wait: a pool never lifts one
+                    mine[k] = max(v, mine.get(k, 0))
             data[self.name] = mine
             try:
                 self.path.parent.mkdir(parents=True, exist_ok=True)
