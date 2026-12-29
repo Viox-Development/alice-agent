@@ -46,6 +46,9 @@ _THEN = re.compile(r"(^(ve|sonra|and|then)\b|\b(gonder|yolla|send( it)?|enter'?a
 _HOW = re.compile(r"^(daha|bana|biraz daha|bir daha)\b|\b(olarak|dille|dilde|sekilde|bicimde|uslupla|tonda|bir daha|tekrar|yeniden)[.! ]*$|"
                   r"\b(kibar|resmi|samimi|kisa|uzun|sade|basit|guzel|duzgun|net|nazik|ciddi|komik) olsun[.! ]*$")
 
+# ... and these, right after "şunu yaz", ask or talk about it: "şunu yaz mı diyorsun", "şunu yaz dediğimde bekle"
+_ABOUT_IT = re.compile(r"^(m[iu](sin|siniz|yim|yiz)?|dedi\w*|deyince|dersem|desem)\b")
+
 _THING = r"(?:dugme|buton|tus|simge|ikon|sekme|menu|kutu|alan)\w*"
 _WHERE = [re.compile(rf"^(?P<name>.+?)(?: (?P<thing>{_THING}))? (?:nerede|nerde)(?: (?:acaba|goster))?$"),
           re.compile(r"^where(?: is|'s|s) (?:the )?(?P<name>.+?)(?: (?P<thing>button|icon|tab|menu|field|box))?$"),
@@ -61,7 +64,7 @@ def match(text: str, low: list[str]) -> tuple[str, str, str] | None:
                 said = said[1:-1]
             loose = "sign" in m.groupdict() and not (m["sign"] or "").strip()
             words = norm(said)
-            if not words.strip() or len(said) > TYPED or _THEN.search(words) or loose and (len(words.split()) < 2 or _HOW.search(words)):
+            if not words.strip() or len(said) > TYPED or _THEN.search(words) or loose and (len(words.split()) < 2 or _HOW.search(words) or _ABOUT_IT.search(words)):
                 return None
             return "type", said, ""
     if len(text or "") > 80 or not low:

@@ -154,3 +154,36 @@ def test_the_local_voice_is_started_ahead_only_when_it_speaks_first():
             if t.ident not in before:
                 t.join(5)
         assert started == ([1] if prefer == "local" else [])
+
+
+@pytest.mark.parametrize("text", [
+    "beni sonra ara", "beni saat beşte ara", "ahmet'i yarın ara", "bizi de ara", "istersen ara", "sakın ara", "önce ara",
+    "müsait olunca ara", "eve gelince beni ara", "işin bitince ara", "10 dakika ara", "beş dakika ara", "whatsapp'tan ara",
+    "search for a job later", "search for me", "search up"])
+def test_a_call_or_a_break_is_not_searched(text, monkeypatch):
+    monkeypatch.setattr(instant, "front_window", lambda windows=None: None)
+    monkeypatch.setattr(follow, "_site", lambda front: "youtube")
+    assert plan(text) is None
+
+
+@pytest.mark.parametrize("text", ["lofi ara", "lofi da ara", "müşteri hizmetleri videosu ara", "search for dakika lofi"])
+def test_what_is_looked_for_is_still_searched(text, monkeypatch):
+    monkeypatch.setattr(instant, "front_window", lambda windows=None: None)
+    monkeypatch.setattr(follow, "_site", lambda front: "youtube")
+    assert plan(text).place.startswith("search:youtube:")
+
+
+@pytest.mark.parametrize("text", ["search youtube for lofi and turn the volume down", "google'da lofi ara ve sesi kıs",
+                                  "search youtube for lofi and send it to Sam"])
+def test_a_second_job_is_not_part_of_the_search(text):
+    assert places.match(*instant._words(text)) is None
+
+
+@pytest.mark.parametrize("text", ["şunu yaz mı diyorsun", "şunu yaz dediğimde bekle", "şunu yaz dersem yazma"])
+def test_talk_about_writing_is_not_typed(text):
+    assert here.match(text, instant._words(text)[1]) is None
+
+
+@pytest.mark.parametrize("text", ["turn it up", "turn it down", "aşağı yukarı"])
+def test_talk_moves_nothing_in_a_game(text):
+    assert play.directions(text) == []
