@@ -128,8 +128,7 @@ def list_settings(data: dict[str, Any], section: str = "") -> str:
 
 
 # Sections and keys that the app writes when they are chosen; config.toml doesn't start with them.
-WITHOUT_DEFAULTS = {"ui": ("language", "name", "time_zone"), "voice": ("speaker_threshold",), "app": ("in_core",),
-                    "agent": ("tool_groups",), "notify": ("ntfy",)}
+WITHOUT_DEFAULTS = {"ui": ("language", "name", "time_zone"), "voice": ("speaker_threshold",)}
 # Settings whose comment in config.toml names a value of another kind than the default.
 ALSO_TAKES = {"agent.compact_at_tokens": ("number",), "agent.preload_tools": ("list",)}
 

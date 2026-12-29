@@ -99,6 +99,7 @@ The app window: chats, Focus, Prism, Memory, sessions and the Settings window.
 |---|---|
 | Docs | [guide/desktop-app.md](guide/desktop-app.md), [DESIGN.md](DESIGN.md) |
 | Code | [`alice/app/`](../alice/app/), [`alice/app/static/`](../alice/app/static/) |
+| Config | [`[app]`](reference/config.md#app) |
 | Commands | `alice app`, `alice shortcut` |
 | Install | pick it in the setup wizard, or `pip install -e ".[app]"` in the folder ALICE is installed in |
 
