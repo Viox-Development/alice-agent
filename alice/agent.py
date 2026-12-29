@@ -24,10 +24,11 @@ from alice.i18n import _
 from alice.mediatype import data_url
 from alice.modes.interject import Interjection
 from alice.permissions import Permissions, cannot_be_undone
+from alice.limitwait import RESUME_TEXT
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
-from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT,
+from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT, injected_kind,
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
@@ -341,6 +342,15 @@ def _is_request(m: dict[str, Any]) -> bool:
             and bool(c.strip()) and not is_summary(c) and not c.startswith(OWN_STEP))
 
 
+def _asks(m: dict[str, Any]) -> bool:
+    """A request the work can be "for": not a background report, a watch event or the planned resume after a usage
+    limit. A task chat's own instructions count, though ALICE sent them (they carry _kind too)."""
+    if not _is_request(m) or m.get("_kind") == TASK_RESULT:
+        return False
+    text = _request_text(m)
+    return not (thinking.from_background(text) or injected_kind(text) or text == RESUME_TEXT)
+
+
 RUNNING_HEAD = "## Ongoing work: the user's latest request (verbatim)"
 OLD_RUNNING_HEAD = "## Süren iş: kullanıcının son isteği (birebir)"
 
@@ -352,7 +362,7 @@ def _last_request(messages: list[dict[str, Any]]) -> str:
             for head in (RUNNING_HEAD, OLD_RUNNING_HEAD):
                 if head in c:
                     return c.split(head, 1)[1].strip()  # an earlier summary already carried it: carry it on
-        if _is_request(m):
+        if _asks(m):
             c = m.get("_display") or m.get("content")
             if isinstance(c, list):
                 c = next((p.get("text", "") for p in c if isinstance(p, dict) and p.get("type") == "text"), "")
@@ -3275,7 +3285,7 @@ class Agent:
         earlier = _all_requests(old, 1500 if limit else 6000)
         if earlier and EARLIER_HEAD not in summary:
             summary += f"\n\n{EARLIER_HEAD}\n{earlier}"
-        ask = _last_request(old) if not any(_is_request(m) for m in self.messages[cut:]) else ""
+        ask = _last_request(old) if not any(_asks(m) for m in self.messages[cut:]) else ""
         if ask:
             # The cut was made at an assistant step (a long tool chain): the user's ongoing request survived only in the
             # summary, and the model worked from the summary's interpretation of it. It is added verbatim.
