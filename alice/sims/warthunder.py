@@ -333,6 +333,7 @@ class WarThunderPoller:
             save_nick(nick)
 
     def _loop(self) -> None:
+        warned = False  # a lasting fault is logged once, not every five seconds for days
         while not self._stop.is_set():
             try:
                 if self.running():
@@ -347,6 +348,7 @@ class WarThunderPoller:
                         self.active = False
                         self.on_end()
             except Exception:  # noqa: BLE001 - a busy database or an odd answer must not end War Thunder support
-                log.warning("War Thunder poll failed", exc_info=True)
+                log.log(logging.DEBUG if warned else logging.WARNING, "War Thunder poll failed", exc_info=True)
+                warned = True
                 wait = 5
             self._stop.wait(wait)
