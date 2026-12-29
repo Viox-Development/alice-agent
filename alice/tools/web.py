@@ -189,6 +189,23 @@ def accept_language() -> str:
     return "en-US,en;q=0.9" if short == "en" else f"{tag},{short};q=0.9,en-US;q=0.8,en;q=0.7"
 
 
+_META_CHARSET = re.compile(rb"<meta[^>]+?charset\s*=\s*[\"']?\s*([\w.:-]+)", re.I)
+
+
+def _page_text(r: httpx.Response, ctype: str) -> str:
+    """r.text, but a page that names its character set only inside the HTML is read with that one: httpx takes it for
+    UTF-8, and the Turkish letters of a windows-1254 page were lost."""
+    if "html" in ctype and not r.charset_encoding:
+        m = _META_CHARSET.search(r.content[:8192])
+        name = m[1].decode("ascii", "replace").lower() if m else ""
+        if name and not name.startswith("utf"):
+            try:  # browsers read iso-8859-9 as windows-1254, which has all of it and more
+                return r.content.decode("cp1254" if name in ("iso-8859-9", "latin5") else name, errors="replace")
+            except LookupError:
+                pass
+    return r.text
+
+
 def fetch_page(url: str, allow_browser: bool = True, timeout: float = 30) -> Fetched:
     """Plain HTTP; if the response is a block/challenge/empty JS shell, render it in the stealth browser."""
     try:
@@ -202,7 +219,7 @@ def fetch_page(url: str, allow_browser: bool = True, timeout: float = 30) -> Fet
         why = f"indirilemedi: {e}"
     if r is not None:
         ctype = r.headers.get("content-type", "").lower()
-        f = Fetched(r.status_code, str(r.url), ctype, r.content, r.text if _looks_textual(ctype, r.content) else "")
+        f = Fetched(r.status_code, str(r.url), ctype, r.content, _page_text(r, ctype) if _looks_textual(ctype, r.content) else "")
         if "html" not in ctype or not allow_browser:
             return f
         why = reader.detect_block(r.status_code, f.text)
@@ -362,7 +379,8 @@ def _pdf_text(data: bytes) -> str:
     with tempfile.TemporaryDirectory() as d:
         p = Path(d) / "sayfa.pdf"
         p.write_bytes(data)
-        return read_pdf(p, None, 400_000)
+        return read_pdf(p, None, 400_000, "web_fetch goes no further: save the file with http_request save_to, "
+                                          "then read it with read_file and pages")
 
 
 def ddg_search(query: str, max_results: int = 8) -> list[dict[str, str]]:
