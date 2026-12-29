@@ -1,14 +1,11 @@
-"""Small text helpers shared across ALICE: Turkish-aware folding and search terms, a JSON object out of a model's
-reply, and "N days ago". They lived in the retired memory engine (alice/memory.py); the beyin vault (alice.kasa)
+"""Small text helpers shared across ALICE: Turkish-aware folding and search terms, and "N days ago". They lived in the retired memory engine (alice/memory.py); the beyin vault (alice.kasa)
 is ALICE's memory now."""
 
 from __future__ import annotations
 
-import json
 import re
 import time
 import unicodedata
-from typing import Any
 
 _FOLD = str.maketrans({"ç": "c", "ğ": "g", "ı": "i", "ö": "o", "ş": "s", "ü": "u", "â": "a", "î": "i", "û": "u"})
 _STOP = set("""
@@ -52,15 +49,3 @@ def ago(ts: float, now: float | None = None) -> str:
     if d < 365:
         return f"{int(d // 30)} months ago"
     return f"{int(d // 365)} years ago"
-
-
-def parse_json(raw: str) -> dict[str, Any]:
-    raw = (raw or "").strip()
-    m = re.search(r"\{.*\}", raw, re.S)
-    if not m:
-        return {}
-    try:
-        data = json.loads(m.group(0))
-    except json.JSONDecodeError:
-        return {}
-    return data if isinstance(data, dict) else {}

@@ -652,3 +652,41 @@ pm() {{ case "$*" in "unshare cat /proc/self/"?id_map) cat map;; "system migrate
     assert done.returncode == ends, done.stderr
     assert (len((tmp_path / "asked").read_text().split()) if (tmp_path / "asked").exists() else 0) == asked
     assert ("podman system migrate" in done.stderr) == bool(ends)
+
+
+def test_a_failed_deploy_takes_the_cloud_workspaces_back_too():
+    kept = SH.index("\nkeep_workspaces\n")
+    assert kept < SH.index("trap 'set +e; restore_workspaces' EXIT") < SH.index('bash "$NEW/scripts/server/workspace-setup.sh"')
+    assert "\n  restore_workspaces" in SH.split("\ngo_back() {")[1].split("\n}\n")[0]
+    assert SH.index("\ndrop_workspaces  #") > SH.index('echo "account cores: ok"')
+    assert '"$images/$was"' in SETUP  # the image folder to go back to isn't removed
+
+
+@pytest.mark.skipif(sys.platform != "linux" or not shutil.which("bash"), reason="the server is Linux: mv -T is GNU's")
+def test_the_workspace_helper_and_images_come_back(tmp_path):
+    part = "WSKEEP=" + SH.split("\nWSKEEP=")[1].split("\n# Back to what ran")[0]
+    at = tmp_path.as_posix()
+    start = f"""
+podman() {{ echo "root $*" >> {at}/asked; }}
+runuser() {{ shift 3; while [ "$1" != podman ]; do shift; done; shift; case "$1" in ps) echo c1 ;; *) echo "ws $*" >> {at}/asked ;; esac; }}
+id() {{ echo 999; }}
+systemctl() {{ echo "systemctl $*" >> {at}/asked; }}
+RELEASES={at}; UNITS={at}/units
+"""
+    paths = f"""
+WS_HELPER={at}/alice-ws; APP_IMAGES={at}/images
+WS_FILES=("$WS_HELPER" "$UNITS/alice-app.socket")
+"""
+    run = """
+echo old > "$WS_HELPER"; chmod +x "$WS_HELPER"
+mkdir -p "$APP_IMAGES/aaa" "$APP_IMAGES/bbb" "$UNITS"; ln -s aaa "$APP_IMAGES/current"
+keep_workspaces
+echo new > "$WS_HELPER"; echo new > "$UNITS/alice-app.socket"; ln -sfn bbb "$APP_IMAGES/next"; mv -T "$APP_IMAGES/next" "$APP_IMAGES/current"
+restore_workspaces
+cat "$WS_HELPER"; readlink "$APP_IMAGES/current"
+[ ! -e "$UNITS/alice-app.socket" ] && [ ! -e "$WSKEEP" ] && echo clean
+"""
+    done = in_bash(start, part, paths, run)
+    assert done.stdout.split() == ["old", "aaa", "clean"], done.stderr
+    asked = (tmp_path / "asked").read_text(encoding="utf-8")
+    assert "ws tag localhost/alice-ws:previous localhost/alice-ws:latest" in asked and "ws rm -f c1" in asked

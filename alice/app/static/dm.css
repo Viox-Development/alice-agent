@@ -215,11 +215,6 @@ body.dm .ask2 .ans { display: flex; gap: 6px; margin-top: 10px; }
 body.dm .ask2 .ans input { flex: 1; min-width: 0; height: 34px; border-radius: 10px; border: 1px solid var(--at-line); background: none; color: var(--at-text);
   padding: 0 10px; font: inherit; font-size: 14px; }
 body.dm .ask2.done { opacity: .5; pointer-events: none; }
-body.dm .dm-task { padding: 4px 0 24px; }
-body.dm .dm-task-body { font-size: 15px; line-height: 1.5; margin: 0 0 8px; }
-body.dm .dm-task-meta { font-size: 13px; color: var(--at-text-2); margin: 0 0 14px; }
-body.dm .dm-task-res { font-size: 14px; color: var(--at-text-2); border-inline-start: 2px solid var(--at-line); padding-inline-start: 10px; margin: 0 0 16px; white-space: pre-wrap; }
-body.dm .dm-task-res.err { color: var(--at-red); }
 body.dm .dm-acts { display: flex; gap: 8px; }
 
 /* Sessions and the computer (the disc): two parts under the head line and its filters; their blocks sit in rounded ghost
@@ -469,15 +464,8 @@ body.dm { -webkit-font-smoothing: antialiased; -moz-osx-font-smoothing: grayscal
 body.dm .call { padding: calc(env(safe-area-inset-top, 0px) + 40px) 24px calc(env(safe-area-inset-bottom, 0px) + 32px); }
 body.dm .c-btn button { border: 0; border-radius: 50%; display: grid; place-items: center; }
 /* Tasks: a task's answer, its reply box */
-body.dm .dm-task-ans { font-size: 15px; line-height: 1.5; margin: 0 0 14px; padding: 10px 12px; border-radius: 14px; background: var(--at-hers); overflow-wrap: anywhere; }
-body.dm .dm-task-ans > :first-child { margin-top: 0; }
-body.dm .dm-task-ans > :last-child { margin-bottom: 0; }
-body.dm .dm-task-replyrow { display: flex; gap: 8px; align-items: flex-end; margin-top: 16px; }
-body.dm .dm-task-reply { flex: 1; min-width: 0; resize: none; font: inherit; font-size: 15px; padding: 10px 12px; border-radius: 14px;
-  border: 1px solid var(--at-line); background: transparent; color: inherit; }
 
 /* ---------- Memory (m-kasa.js): the vault on the phone */
-body.dm .mk-glyph { width: 20px; height: 20px; stroke: var(--at-ink-orange); fill: none; stroke-width: 1.8; }
 body.dm .mk-search { display: flex; align-items: center; gap: 8px; margin: 0 16px 8px; padding: 0 12px; height: 40px; border-radius: 12px; background: var(--at-ghost); flex: none; }
 body.dm .mk-search svg { width: 18px; height: 18px; stroke: var(--at-text-2); fill: none; stroke-width: 1.8; flex: none; }
 body.dm .mk-search input { flex: 1; min-width: 0; border: 0; background: none; color: var(--at-text); font: inherit; font-size: 16px; outline: none; }

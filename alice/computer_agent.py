@@ -314,7 +314,13 @@ class Screen:
                     self._still_there(shot, spot)
                 with drive.driving(self.ctx):  # the same checks as every other real input, for each one (#1613)
                     request.acted(self.ctx)
-                    return self._send(str(kind), a, shot, spot or (0, 0), pace.type_interval)
+                    from alice import actionlog
+                    from alice.safety import asked
+
+                    said = self._send(str(kind), a, shot, spot or (0, 0), pace.type_interval)
+                    if said != "aborted":  # this loop is no tool call of the agent's: it writes its sends down itself
+                        actionlog.log_screen("computer_task", asked.take_sends())
+                    return said
         drive.hear_out(self.ctx)
         if kind == "open":
             from alice.tools.desktop import open_app
@@ -350,8 +356,10 @@ class Screen:
 
     def _ask_first(self, kind: str, a: dict[str, Any], shot: Shot, spot: tuple[int, int] | None) -> None:
         """The same questions as before every other click and key (a send, a payment, a deletion, a password)."""
+        from alice.safety import asked
         from alice.tools.computer import ask_first
 
+        asked.take_sends()  # what an earlier action noted and never got done
         el = next((e for e in shot.elements if str(e.get("id")) == str(a["id"])), {}) if a.get("id") is not None else {}
         end = self.point({"point": a.get("to")}, shot) if kind == "drag" else spot
         ask_first(self.ctx, kind, end, str(a.get("keys") or ""), "" if kind == "drag" else str(el.get("name") or ""),

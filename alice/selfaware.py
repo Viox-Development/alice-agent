@@ -89,8 +89,6 @@ def _features(cfg: Any) -> tuple[list[str], list[str]]:
 
     on, off = [], []
     for f in FEATURES:
-        if f.windows_only and sys.platform != "win32":
-            continue
         title = f.title.get("en", f.id)
         try:
             (on if installed(f, cfg) else off).append(title)

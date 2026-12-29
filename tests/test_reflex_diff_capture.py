@@ -25,13 +25,19 @@ def page(text_at: dict[tuple[int, int], str] | None = None, size=(1280, 720)) ->
     return img
 
 
+def compare(prev: Image.Image, cur: Image.Image) -> dc.Diff:
+    cache = dc.TileCache()
+    cache.update(prev)
+    return cache.update(cur)
+
+
 def test_dirty_regions_none_empty_and_one_box():
     a = page()
-    assert dc.compute_dirty_regions(a, a.copy()) == []
-    assert dc.compute_dirty_regions(None, a) is None
-    assert dc.compute_dirty_regions(a, a.resize((640, 360))) is None
+    assert compare(a, a.copy()).regions == []
+    assert dc.TileCache().update(a).regions is None
+    assert compare(a, a.resize((640, 360))).regions is None
     b = page({(600, 300): "changed"})
-    regions = dc.compute_dirty_regions(a, b)
+    regions = compare(a, b).regions
     assert regions and len(regions) == 1
     l, t, r, bt = regions[0]
     assert l <= 630 / 1280 < r and t <= 327 / 720 < bt and dc.area(regions) < 0.05  # the new text's place
@@ -39,7 +45,7 @@ def test_dirty_regions_none_empty_and_one_box():
 
 def test_single_digit_change_is_seen():
     a, b = page({(100, 100): "Total 41"}), page({(100, 100): "Total 47"})
-    assert dc.compute_dirty_regions(a, b)
+    assert compare(a, b).regions
 
 
 def test_merge_tiles_joins_neighbours():

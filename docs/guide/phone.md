@@ -40,6 +40,12 @@ Android 12 on, **Allow** needs the phone to be unlocked.
 What you write while the computer can't be reached waits on the phone and goes out by itself later. Chats you opened stay
 readable.
 
+## Report an answer
+
+The flag under an answer opens **Report this answer**: choose a reason, add a note if you like, and leave the box ticked
+if the answer's text should go too. You see what will be sent before you send it. It goes to whoever runs your account
+server (in cloud chats and in the browser too); if nobody can get it, ALICE says it wasn't sent.
+
 ## Calls
 
 Press ALICE's picture at the top to call her. She can call you too: "call me in half an hour", "call me when it's done".
@@ -79,7 +85,8 @@ a computer, though, because that is where your AI accounts are.
 With the account the phone also reaches your computer itself from anywhere, encrypted from end to end: turn on **Use this
 PC from my other devices** on the same page. A cloud chat has files, the web and the
 [Google connections you turn on for it](connections.md#google), but not your computer, and commands only
-if whoever runs the server allows them for your account.
+if whoever runs the server allows them for your account. Its dates and times follow the time zone of the
+device you last opened your cloud chats on.
 
 **A chat can move.** In a chat's menu press **Continue in the cloud**, for example before you turn the computer off, or
 **Continue on this PC** in a cloud chat's menu. Only the conversation moves: its messages, summary, plan and title. Files
@@ -100,6 +107,7 @@ A new device always needs a yes from one you already use, so that whoever gets i
 chats. A new computer shows a square: on the phone open your account, press **Add a device** and scan it. If you typed
 the code instead, both screens show the account's fingerprint: check that it is the same. Without a device at hand, the recovery code lets it in. Without either, you
 can empty the account and start over after a week. **Delete the account** on the same page deletes everything in it.
+If someone else asked to empty your account, the page says so, also in a browser, and **Stop it** ends the request.
 
 **Your own relay.** Without an account, a small program on your own free Cloudflare account can pass the messages on. You
 need Node.js:

@@ -234,7 +234,7 @@ const tests = {
   },
   async "the cloud answers only its own operations"() {
     assert.deepEqual(B.CLOUD_OPS.GET, ["hello", "sessions", "state", "history", "events", "models"]);
-    assert.deepEqual(B.CLOUD_OPS.POST, ["new", "resume", "send", "stop", "upload", "session/delete", "model"]);
+    assert.deepEqual(B.CLOUD_OPS.POST, ["new", "resume", "send", "stop", "upload", "session/delete", "model", "here", "report"]);
   },
 };
 

@@ -682,10 +682,6 @@ def test_default_profile_lives_under_alice_home():
     assert b.profile == bbm.alice_home() / "builtin-browser" and b.pipe is None and not b.running()
 
 
-def test_b64_size():
-    assert bbm.b64_size("") == 0 and bbm.b64_size("UE5H") == 3
-
-
 # ---------------------------------------------------------------------------------- finding a browser, psutil
 
 

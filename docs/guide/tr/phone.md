@@ -39,6 +39,12 @@ beri **İzin ver** için telefonun kilidi açık olmalı.
 
 Bilgisayara ulaşılamazken yazdığın telefonda bekler, sonra kendiliğinden gider. Açtığın sohbetler okunur kalır.
 
+## Bir yanıtı bildir
+
+Yanıtın altındaki bayrak **Bu yanıtı bildir** kutusunu açar: bir sebep seç, istersen not ekle, yanıtın metni de gitsin
+istiyorsan kutuyu işaretli bırak. Göndermeden önce neyin gideceğini görürsün. Hesap sunucunu işleten kişiye gider (bulut
+sohbetlerinde ve tarayıcıda da); kimse alamıyorsa ALICE gönderilmediğini söyler.
+
 ## Aramalar
 
 Aramak için üstteki ALICE resmine bas. O da seni arayabilir: "yarım saat sonra beni ara", "bitince ara". Telefon
@@ -78,7 +84,8 @@ Telefondan da başlayabilirsin: **Hesabınla devam et**, bilgisayar gerekmez. Ya
 Hesapla telefon bilgisayarına da her yerden, uçtan uca şifreli ulaşır: aynı sayfada **Bu bilgisayarı öbür cihazlarımdan
 kullan**'ı aç. Bulut sohbetinde dosyalar, internet ve
 [onun için açtığın Google bağlantıları](connections.md#google) vardır ama bilgisayarın yoktur. Komutları da yalnız sunucuyu
-çalıştıran kişi hesabın için açarsa çalıştırır.
+çalıştıran kişi hesabın için açarsa çalıştırır. Tarih ve saatte, bulut sohbetlerini en son açtığın cihazın saat dilimini
+kullanır.
 
 **Bir sohbet taşınabilir.** Bir sohbetin menüsünde **Bulutta devam et**'e bas, örneğin bilgisayarı kapatmadan önce. Bulut
 sohbetinin menüsünde de **Bu bilgisayarda devam et** vardır. Yalnız konuşma taşınır: mesajları, özeti, planı ve başlığı.
@@ -99,6 +106,7 @@ Yeni bir cihaz için her zaman kullandığın cihazlardan birinin onayı gerekir
 diye. Yeni bilgisayar bir kare gösterir: telefonda hesabını aç, **Cihaz ekle**'ye bas ve onu okut. Kodu elle yazdıysan iki
 ekranda da hesabın parmak izi çıkar, aynı olduğuna bak. Yanında başka cihaz yoksa kurtarma kodu içeri alır. İkisi
 de yoksa bir hafta sonra hesabı boşaltıp baştan başlayabilirsin. Aynı sayfadaki **Hesabı sil** içindeki her şeyi siler.
+Başkası hesabının boşaltılmasını istediyse sayfa bunu tarayıcıda da söyler; **Durdur** isteği sona erdirir.
 
 **Kendi aktarma sunucun.** Hesap olmadan, kendi ücretsiz Cloudflare hesabındaki küçük bir program mesajları aktarabilir.
 Node.js gerekir:

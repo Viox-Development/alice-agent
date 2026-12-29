@@ -14,7 +14,8 @@
 #      units and settings in a work folder
 #   3. the switch, a few seconds: services stop, the account database is copied, /opt/alice (a link) points to the new
 #      version, services start
-#   4. a health check. When it fails, the previous version, its units, settings and account database come back.
+#   4. a health check. When it fails, the previous version, its units, settings and account database come back, and
+#      the cloud workspaces' helper and image, which step 2 already put in place.
 # A run that is cut off (a lost machine too) is put right by the next one; until then the old version runs, or starts
 # with the machine.
 #
@@ -160,6 +161,82 @@ wait_for_api() {
   return 1
 }
 
+# The cloud workspaces aren't part of the version's folder: workspace-setup.sh puts the new helper, its settings and the
+# image in place before the switch. What was there is kept until the new version answers, so the way back has it.
+WSKEEP=$RELEASES/.workspaces
+WS_HELPER=/usr/local/sbin/alice-ws
+WS_IMAGE=localhost/alice-ws
+APP_IMAGES=/var/lib/alice-app-image
+WS_FILES=("$WS_HELPER" /etc/alice-ws/alice-ws.conf /etc/alice-ws/app-seccomp.json /etc/sudoers.d/alice-ws "$UNITS/alice.slice"
+          "$UNITS/alice-ws-egress.service" "$UNITS/alice-ws-gc.service" "$UNITS/alice-ws-gc.timer"
+          "$UNITS/alice-app.socket" "$UNITS/alice-app@.service")
+ws_podman() {
+  local uid
+  uid=$(id -u alice-ws) || return 1
+  (cd / && runuser -u alice-ws -- env XDG_RUNTIME_DIR="/run/user/$uid" DBUS_SESSION_BUS_ADDRESS="unix:path=/run/user/$uid/bus" \
+    HOME=/var/lib/alice-ws podman "$@")
+}
+
+keep_workspaces() {
+  local f
+  rm -rf -- "${WSKEEP:?}" "${WSKEEP:?}.new"
+  [ -x "$WS_HELPER" ] || return 0  # a first install: nothing to go back to
+  install -d -m 0700 "$WSKEEP.new"
+  for f in "${WS_FILES[@]}"; do
+    if [ -e "$f" ]; then install -d "$(dirname "$WSKEEP.new$f")"; cp -a -- "$f" "$WSKEEP.new$f"; fi
+  done
+  readlink "$APP_IMAGES/current" > "$WSKEEP.new/app" || true
+  # A second name keeps the image through the build's prune.
+  if podman image exists "$WS_IMAGE:latest"; then podman tag "$WS_IMAGE:latest" "$WS_IMAGE:previous"; fi
+  if ws_podman image exists "$WS_IMAGE:latest"; then
+    ws_podman tag "$WS_IMAGE:latest" "$WS_IMAGE:previous"
+    touch "$WSKEEP.new/image"
+  fi
+  mv -T -- "$WSKEEP.new" "$WSKEEP"
+}
+
+restore_workspaces() {
+  local f app c ok=1
+  [ -d "$WSKEEP" ] || return 0
+  echo "putting the previous cloud workspaces back" >&2
+  for f in "${WS_FILES[@]}"; do
+    if [ -e "$WSKEEP$f" ]; then
+      cp -a --remove-destination -- "$WSKEEP$f" "$f" || ok=""
+    elif [ -e "$f" ]; then
+      case "$f" in *.socket) systemctl disable --now "${f##*/}" >/dev/null 2>&1 || true ;; esac
+      rm -f -- "${f:?}"
+    fi
+  done
+  if [ -e "$WSKEEP/image" ]; then
+    ws_podman tag "$WS_IMAGE:previous" "$WS_IMAGE:latest" || ok=""
+    podman tag "$WS_IMAGE:previous" "$WS_IMAGE:latest" || true  # root's copy is only the build's
+  fi
+  app=$(cat "$WSKEEP/app" 2>/dev/null)
+  if [ -n "$app" ]; then
+    if [ -d "$APP_IMAGES/$app" ]; then
+      ln -sfn "$app" "$APP_IMAGES/next" && mv -T "$APP_IMAGES/next" "$APP_IMAGES/current" || ok=""
+    else
+      echo "the previous app image is gone: run workspace-setup.sh of the previous version" >&2
+    fi
+  fi
+  systemctl daemon-reload
+  systemctl restart alice-ws-egress.service || ok=""
+  if [ -e "$UNITS/alice-app.socket" ]; then systemctl restart alice-app.socket || ok=""; fi
+  # What runs now began with the new helper or image; it starts again with the next request.
+  for c in $(ws_podman ps -aq --filter label=alice-ws.account; ws_podman ps -aq --filter label=alice-app.account); do
+    ws_podman rm -f "${c:?}" >/dev/null || ok=""
+  done
+  if [ -n "$ok" ]; then rm -rf -- "${WSKEEP:?}"; else echo "not all of it came back: kept in $WSKEEP" >&2; fi
+}
+
+# The new version runs: the way back isn't needed any more.
+drop_workspaces() {
+  [ -d "$WSKEEP" ] || return 0
+  podman rmi "$WS_IMAGE:previous" >/dev/null 2>&1 || true
+  ws_podman rmi "$WS_IMAGE:previous" >/dev/null 2>&1 || true
+  rm -rf -- "${WSKEEP:?}"
+}
+
 # Back to what ran before the switch: version, units, settings, and the account database when the new version was already
 # in place (before that nobody else touched it). What the failed version left of the database is set aside, not deleted.
 go_back() {
@@ -194,6 +271,7 @@ go_back() {
   done
   [ ! -e "$SWITCH/config.toml" ] || put_config "$SWITCH/config.toml"
   [ ! -e "$SWITCH/alice.env" ] || cp -a -- "$SWITCH/alice.env" "$ETC/alice.env"
+  restore_workspaces  # after the units: the switch saved alice.slice when the new one was already there
   systemctl daemon-reload
   systemctl start alice-api.service alice-server.service
   if wait_for_api; then
@@ -221,12 +299,14 @@ if [ -e "$SWITCH/previous" ]; then
   if [ "$(readlink "$CODE" || true)" = "$(cat "$SWITCH/next")" ] && api_answers; then
     echo "its version is in place and answers: kept"
     keep_as_previous "$(cat "$SWITCH/previous")"
+    drop_workspaces
     rm -rf -- "${SWITCH:?}"
   else
     go_back || true
     [ ! -e "$SWITCH" ] || { echo "nothing more is changed until the server answers" >&2; exit 1; }
   fi
 fi
+restore_workspaces  # a run that was cut off before its switch
 
 # --------------------------------------------------------------------------------------------- 1. a backup, before all
 # With the backup script that is on the machine: an older one may end with an error after it made a good file (one damaged
@@ -549,6 +629,9 @@ WantedBy=multi-user.target
 EOF
 step "cloud workspaces"
 # With the settings that the switch will put in place: a new name, or ALICE in the browser, needs no second run.
+keep_workspaces
+trap 'exit 143' TERM INT HUP
+trap 'set +e; restore_workspaces' EXIT  # until the switch has its own way back
 ALICE_SERVER_CONFIG="$READY/config.toml" bash "$NEW/scripts/server/workspace-setup.sh"
 
 # Memory. What the workspaces may take (user-<uid>.slice, set by workspace-setup.sh) and 1 GB for the system stay free of
@@ -630,6 +713,7 @@ if ! systemctl is-active --quiet alice-server.service || ! api_answers; then
 fi
 echo "account cores: ok"
 trap - EXIT TERM INT HUP
+drop_workspaces  # before $SWITCH goes: a run cut off in between drops it too, and never restores it
 rm -rf -- "${SWITCH:?}" "${READY:?}"
 find "$HOME_DIR/server" -maxdepth 1 -name 'accounts.sqlite3*.failed-*' -type f -mtime +14 -delete
 keep_as_previous "$previous"

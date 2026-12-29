@@ -31,6 +31,7 @@ from urllib.parse import urlparse
 from alice.config import alice_home
 
 from alice.i18n import _
+from alice.sandbox import hide_secret as _hide
 
 CHUNK = 192 * 1024
 PING_EVERY = 25.0
@@ -75,17 +76,6 @@ def save_settings(url: str, key: str) -> None:
     with os.fdopen(fd, "w", encoding="utf-8") as f:
         f.write(json.dumps({"url": url.rstrip("/"), "key": key}, indent=2))
     _hide(p)
-
-
-def _hide(p: Path) -> None:
-    """Commands in the sandbox should not be able to read the relay key: if they did, they could connect to the relay
-    server instead of the PC and obtain the phone's requests (and key)."""
-    try:
-        from alice.sandbox import hide_from_sandbox
-
-        hide_from_sandbox(p)
-    except Exception:  # noqa: BLE001
-        pass
 
 
 def host() -> str:

@@ -430,12 +430,13 @@ if ((app_slots > 0)); then
     chmod 0755 "$r"
     mv "$r" "$images/$sum"
   fi
+  was=$(readlink "$images/current" || true)  # kept: a deploy that fails goes back to it
   ln -sfn "$sum" "$images/next" && mv -T "$images/next" "$images/current"
   # A running ALICE keeps the version it began with until it is started again; versions nobody runs go away.
   used=$(for c in $(pm ps -q --filter label=alice-app.account); do pm container inspect -f '{{.Rootfs}}' "$c"; done)
   for old in "$images"/*/; do
     old=${old%/}
-    [[ -L $old || $old == "$images/$sum" ]] || grep -qxF "$old" <<<"$used" || rm -rf -- "$old"
+    [[ -L $old || $old == "$images/$sum" || $old == "$images/$was" ]] || grep -qxF "$old" <<<"$used" || rm -rf -- "$old"
   done
 fi
 # The first container with the workspaces' user ids has podman make a copy of the whole image for them, which takes a minute or

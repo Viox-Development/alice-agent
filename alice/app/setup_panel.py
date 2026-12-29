@@ -10,7 +10,6 @@
 
 from __future__ import annotations
 
-import importlib.util
 import os
 import threading
 import time
@@ -57,23 +56,6 @@ class Job:
         return {"ok": True}
 
 
-def qr_svg(text: str) -> str:
-    """SVG QR for the address to be scanned with a phone (empty if the qrcode package is missing)."""
-    try:
-        import qrcode
-    except ImportError:
-        return ""
-    qr = qrcode.QRCode(border=2)
-    qr.add_data(text)
-    qr.make()
-    m = qr.get_matrix()
-    n = len(m)
-    rects = "".join(f'<rect x="{x}" y="{y}" width="1" height="1"/>' for y, row in enumerate(m)
-                    for x, on in enumerate(row) if on)
-    return (f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {n} {n}" shape-rendering="crispEdges">'
-            f'<rect width="{n}" height="{n}" fill="#fff"/><g fill="#000">{rects}</g></svg>')
-
-
 class SetupPanel:
     def __init__(self, cfg: Any, router: Any, system: Any = None):
         self.cfg, self.router, self.system = cfg, router, system
@@ -107,16 +89,16 @@ class SetupPanel:
         }
 
     def _phone(self) -> dict[str, Any]:
+        from alice import qr
         from alice.app.phone import APP_DOWNLOAD, lan_ip, pair_url, token
 
         p = self.cfg.data.get("phone", {})
-        out: dict[str, Any] = {"enabled": bool(p.get("enabled")), "url": "", "qr": "", "app_download": APP_DOWNLOAD,
-                               "qr_lib": importlib.util.find_spec("qrcode") is not None}
+        out: dict[str, Any] = {"enabled": bool(p.get("enabled")), "url": "", "qr": "", "app_download": APP_DOWNLOAD}
         if out["enabled"]:
             # Phone app address: Android app recognizes this QR (…/m?t=…); if no app, the page
             # opens in the browser and offers to download and install the app from the computer.
             url = pair_url(lan_ip(), int(p.get('port', 8765)), token())
-            out.update(url=url, qr=qr_svg(url))
+            out.update(url=url, qr=qr.svg(url))
         return out
 
     @staticmethod

@@ -419,7 +419,7 @@ def test_the_account_page(tmp_path):
                  "Code by e-mail", "Space used", "Your ALICE here: 2.8 GB of 9.3 GB", "From your phone and computers: 4.8 MB of"):
         assert part in out["text"], part
     assert len(out["off"]) == 6 and {"Recovery code", "Lost every device and the code?", "Delete the account"} <= set(out["off"])
-    assert "asked to empty it" in out["reset"]
+    assert "asked to empty it" in out["reset"] and "Stop it" in out["reset"]
     assert "never in a browser" in out["line"] and out["outs"] == ["Remove", "Sign out"]  # this browser signs out below, a device not from here
     assert out["asked"] == [{"action": "remove_way", "kind": "email", "id": "x"}, {"action": "revoke", "device": "web:2"}, {"action": "sign_out_everywhere"}] and out["went"] == ["/lumiere"]
     assert out["settings"] is True

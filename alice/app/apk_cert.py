@@ -80,10 +80,6 @@ def signer_sha256(apk: bytes | str | Path) -> str:
     return hashlib.sha256(cert).hexdigest()
 
 
-def same_signer(a: bytes | str | Path, b: bytes | str | Path) -> bool:
-    return signer_sha256(a) == signer_sha256(b)
-
-
 def main(argv: list[str]) -> int:
     """`apk_cert NEW.apk` prints the signer; `apk_cert NEW.apk OLD.apk` also exits 1 when the signers differ."""
     if not 1 <= len(argv) <= 2:

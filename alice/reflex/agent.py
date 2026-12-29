@@ -608,6 +608,7 @@ class ScreenAgent:
                 moving = self._moves_already(scr) if act.kind != "type_text" else []
                 with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
                     self.obs.act(act.kind, item, text=act.text, keys=act.keys)
+                _note_send(act.kind, item, act.keys, scr)
             except JobEnded as e:
                 return self._interrupted(e, n, log, scr), [], 0
             except Exception as e:  # noqa: BLE001
@@ -1216,6 +1217,7 @@ class ScreenAgent:
                     self.timing.update(t_act=t_act, pick_ms=round((t_act - t_obs) * 1000 - obs_ms, 1), how="jev" if seer is None else "seer")
                 with step_confirm.allowed(self.step_ctx is not None):  # _gate has asked about it
                     self.obs.act(choice, item if needs_item else None, text=text, keys=key, drop=drop)
+                _note_send(choice, item, key, scr)
                 self.timing.setdefault("act_ms", round((time.monotonic() - t_act) * 1000, 1))
                 if step_row is not None:
                     step_row["act_ms"] = round((time.monotonic() - t_act) * 1000, 2)
@@ -1790,6 +1792,20 @@ def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goa
     if answer.answer != "unavailable":
         why = stopped_text(verdict, answer)
     return ReflexResult("needs_confirmation", step - 1, why, log, scr.title, scr.location)
+
+
+def _note_send(choice: str, item: Item | None, keys: str, scr: Screen) -> None:
+    """The step is done: if it pressed a send button or a sending Enter, the action log gets it."""
+    from alice.safety import asked
+    from alice.safety.gate import SafetyGate
+
+    if choice in ("click", "double_click") and item is not None:
+        seen = {"label": item.label, "role": item.role, "context": item.context}
+    elif choice == "press_key" and keys:
+        seen = {"keys": keys, **_has_keyboard(scr)}
+    else:
+        return
+    asked.note_send(SafetyGate().check(choice, **seen), scr.title)
 
 
 def _step_confirm(agent: "ScreenAgent", choice: str, item: Item | None, a: Any) -> str:

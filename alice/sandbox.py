@@ -394,6 +394,14 @@ def repair_old_labels() -> list[str]:
     return fixed
 
 
+def hide_secret(path: Path) -> None:
+    """hide_from_sandbox for a key file that works without the label too: a failure is no reason to stop."""
+    try:
+        hide_from_sandbox(path)
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def hide_from_sandbox(path: Path) -> bool:
     """Label a secret file (phone key, relay key) so low-integrity processes CANNOT read it. The Low level can read
     every file by default: a tricked sandbox command could read the phone key and, through the phone server on

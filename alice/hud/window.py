@@ -260,22 +260,6 @@ class Win32:
         return ok
 
 
-# ------------------------------------------------------------------------ direction
-def direction(clock: int) -> tuple[float, float]:
-    """On-screen unit vector of a clock direction (12 up, 3 right)."""
-    a = math.radians(clock * 30)
-    return math.sin(a), -math.cos(a)
-
-
-def edge_point(clock: int, w: int, h: int) -> tuple[float, float, bool]:
-    """Point where the ray from the center in a clock direction meets the screen edge; True means left/right edge."""
-    dx, dy = direction(clock)
-    tx = (w / 2) / abs(dx) if abs(dx) > 1e-6 else math.inf
-    ty = (h / 2) / abs(dy) if abs(dy) > 1e-6 else math.inf
-    t = min(tx, ty)
-    return w / 2 + dx * t, h / 2 + dy * t, tx <= ty
-
-
 # ---------------------------------------------------------------------- window
 class Slot:
     """A screen item's window and animation."""

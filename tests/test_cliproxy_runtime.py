@@ -70,7 +70,7 @@ def test_live_models_reads_the_proxy_with_the_client_key(proxy_home, monkeypatch
     assert cliproxy.live_models() == ["claude-opus-5", "kimi-k3"]
     assert str(seen[0].url) == "http://127.0.0.1:9999/v1/models"
     assert seen[0].headers["Authorization"] == "Bearer client-key"
-    assert cliproxy.model_owners() == {"claude-opus-5": "claude", "gemini-image-gen": "antigravity"}
+    assert cliproxy._models_cache["owners"] == {"claude-opus-5": "claude", "gemini-image-gen": "antigravity"}
 
 
 def test_live_models_is_cached_for_a_while(proxy_home, monkeypatch):

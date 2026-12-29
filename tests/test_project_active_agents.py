@@ -172,7 +172,7 @@ def test_ended_agents_are_grouped_with_why_they_ended_and_each_shows_its_model()
 def test_every_screen_counts_with_the_shared_rule():
     """The desktop list, a team's page, task pages and the phone all use the shared count, not the number of agents ever made."""
     for name, uses in {
-        "projects.js": ("wvTeamLine(p.members)", 'section("ended"', "wvAgentModel(m)", "wvAgentEnd(m)"),
+        "projects.js": ('section("ended"', "wvAgentModel(m)", "wvAgentEnd(m)"),
         "side.js": ("wvTeamLine(p.members)", "wvTeamSteps(p.members"),
         "dm.js": ("wvTeamLine(p.members)",),
         "dm-work.js": ("wvTeamLine(pr.members)", "wvTeamSteps(pr.members"),

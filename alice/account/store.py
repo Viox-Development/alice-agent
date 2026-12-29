@@ -37,7 +37,7 @@ from pathlib import Path
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
-from alice.account import crypto, migrations, passwords, vault
+from alice.account import crypto, migrations, passwords, reports, vault
 from alice.account import devicelog as dl
 
 ACCESS_TTL = 15 * 60
@@ -410,6 +410,9 @@ class AccountStore:
                 self._insert_device(db, account, device, device_name, kind, "approved", None, now)
                 tokens = self._issue(db, account, who, secrets.token_hex(16), now)
             self._log(db, now, account, who, "sign-up", True, address)
+            # For signups_from: the sign-in log goes with the account, this doesn't. Hashed, and gone with old tries.
+            db.execute("INSERT INTO attempts (scope, key, at) VALUES ('new-account', ?, ?)",
+                       (self._subject("new-account", address[:64]), now))
         return account, tokens
 
     def create_account(
@@ -653,7 +656,7 @@ class AccountStore:
 
     def _attempt(self, db, scope: str, key: str, most: int, window: float, count: bool = True) -> bool:
         now = self._clock()
-        digest = hmac.new(self._subject_key, f"attempt\0{scope}\0{key}".encode(), hashlib.sha256).digest()
+        digest = self._subject(scope, key)
         seen = db.execute("SELECT COUNT(*) FROM attempts WHERE scope = ? AND key = ? AND at > ?",
                           (scope, digest, now - window)).fetchone()[0]
         if seen >= most:
@@ -662,8 +665,11 @@ class AccountStore:
             db.execute("INSERT INTO attempts (scope, key, at) VALUES (?, ?, ?)", (scope, digest, now))
         return True
 
+    def _subject(self, scope: str, key: str) -> bytes:
+        return hmac.new(self._subject_key, f"attempt\0{scope}\0{key}".encode(), hashlib.sha256).digest()
+
     def forget_attempts(self, scope: str, key: str) -> None:
-        digest = hmac.new(self._subject_key, f"attempt\0{scope}\0{key}".encode(), hashlib.sha256).digest()
+        digest = self._subject(scope, key)
         with self._tx() as db:
             db.execute("DELETE FROM attempts WHERE scope = ? AND key = ?", (scope, digest))
 
@@ -672,6 +678,7 @@ class AccountStore:
         now = self._clock()
         with self._tx() as db:
             db.execute("DELETE FROM attempts WHERE at < ?", (now - 24 * 3600,))
+            db.execute("DELETE FROM reports WHERE at < ?", (now - reports.KEPT_FOR,))
             db.execute("DELETE FROM signins WHERE at < ?", (now - SIGNINS_KEPT,))
             db.execute("DELETE FROM tokens WHERE expires < ?", (now,))
             db.execute("DELETE FROM approvals WHERE expires < ?", (now,))
@@ -684,6 +691,22 @@ class AccountStore:
                     copy.unlink()
             except OSError:
                 pass  # in use or already gone: the next tidy looks again
+
+    def add_report(self, account: str, reason: str, note: str, answer: str) -> None:
+        """An answer the person reported (reports.py): a few an hour, and only the newest of an account are kept."""
+        with self._tx() as db:
+            if not self._attempt(db, "report", account, 10, 3600.0):
+                raise LimitError("Too many reports in a short time; try again later.")
+            db.execute("INSERT INTO reports (account, at, reason, note, answer) VALUES (?, ?, ?, ?, ?)",
+                       (account, self._clock(), reason, note, answer))
+            db.execute("DELETE FROM reports WHERE account = ? AND id NOT IN"
+                       " (SELECT id FROM reports WHERE account = ? ORDER BY id DESC LIMIT ?)",
+                       (account, account, reports.KEPT_EACH))
+
+    def reports(self) -> list[tuple[str, float, str, str, str]]:
+        """(account, at, reason, note, answer) of every report kept, oldest first."""
+        with self._lock:
+            return [tuple(r) for r in self._rows("SELECT account, at, reason, note, answer FROM reports ORDER BY id")]
 
     def account_id(self, name: str) -> str | None:
         row = self._row("SELECT id FROM accounts WHERE name = ?", (name.strip().lower(),))
@@ -700,10 +723,10 @@ class AccountStore:
         return int(self._row("SELECT COUNT(*) FROM accounts")[0])
 
     def signups_from(self, address: str, since: float) -> int:
-        """Accounts made from this address since then. Read from the sign-in log, so the limit on new accounts
-        holds across restarts of the account server (#1271)."""
-        row = self._row("SELECT COUNT(*) FROM signins WHERE method = 'sign-up' AND ok = 1 AND address = ? AND at > ?",
-                        (address[:64], since))
+        """Accounts made from this address since then, the deleted ones too. Kept in the database, so the limit on new
+        accounts holds across restarts of the account server (#1271)."""
+        row = self._row("SELECT COUNT(*) FROM attempts WHERE scope = 'new-account' AND key = ? AND at > ?",
+                        (self._subject("new-account", address[:64]), since))
         return int(row[0])
 
     def unused_accounts(self) -> list[str]:
@@ -776,6 +799,15 @@ class AccountStore:
                     db.execute("DELETE FROM resets WHERE account = ? AND device = ?", (account, device))).rowcount:
                 raise AccountError("There is nothing to stop.")
             self._log(db, now, account, device, "start-over-stopped", True, "")
+
+    def stop_resets(self, account: str, browser: str) -> None:
+        """A signed-in browser stops every request to start over, as an approved device does: its owner is there."""
+        now = self._clock()
+        with self._tx() as db:
+            if db.execute("SELECT 1 FROM resets WHERE account = ? AND started > 0", (account,)).fetchone() \
+                    or not db.execute("DELETE FROM resets WHERE account = ?", (account,)).rowcount:
+                raise AccountError("There is nothing to stop.")
+            self._log(db, now, account, browser, "start-over-stopped", True, "")
 
     def begin_start_over(self, account: str, device: str) -> None:
         """The first half of starting over, once the wait is over: from here it can't be stopped any more and every other

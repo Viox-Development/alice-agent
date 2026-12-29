@@ -521,6 +521,8 @@ class Web:
             return self._cloud(h, browser, asked.removeprefix("/api/cloud/"), query)
         if rule == "push":
             return self._push(h, browser)
+        if rule == "report":
+            return self._report(h, browser)
         if rule == "connect":
             return self._connect(h, browser)
         inline = asked in rules.OPENS and urllib.parse.parse_qs(query).get("inline") == ["1"]
@@ -551,6 +553,12 @@ class Web:
                 "space": {"bytes": space[0], "most_bytes": space[1]} if space else None, "fresh": accounts.fresh(browser.id, FRESH),
                 "limited": self.api.is_limited(browser.account), "codes": self.browsers.access.left(browser.account), "notice": self.api.settings.notice,
                 "reset": {"at": asked[1]} if asked else None}})
+        if action == "reset_stop":
+            try:
+                accounts.stop_resets(browser.account, browser.id)
+            except store.AccountError as e:
+                raise _Refuse(400, "refused", str(e)) from None
+            return self._json(h, 200, {"ok": True})
         if action == "restart":
             return self._restart(h, browser, data.get("sure") is True)
         if action in ("delete_account", "new_codes", "add_way", "remove_way") and not accounts.fresh(browser.id, FRESH):
@@ -658,6 +666,18 @@ class Web:
                 except PushError:
                     raise _Refuse(400, "bad_push", _("This browser's notification service isn't one that ALICE can use.")) from None
         self._json(h, 200, {"ok": True, **self.push.about(browser)})
+
+    def _report(self, h: Any, browser: Browser) -> None:
+        """/api/report: an answer the person reported. It stays with the account server, not with their ALICE."""
+        from alice.account.api import _Fail
+
+        try:
+            answer = self.api.take_report(browser.account, self._json_body(h))
+        except _Fail as e:
+            raise _Refuse(e.status, "bad_request", str(e)) from None
+        except store.LimitError as e:
+            raise _Refuse(429, "limit", str(e)) from None
+        self._json(h, 200, answer)
 
     def _connect(self, h: Any, browser: Browser) -> None:
         """/api/connect/auth: the service's page to open, for a trip that only this browser can end."""

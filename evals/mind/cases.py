@@ -153,8 +153,14 @@ def too_loud(r: random.Random) -> Case:
         d = {"Ses azalt": -10, "Ses artır": 10}.get(t.label, 0)
         w["ses"].label = f"Ses {max(0, min(100, int(w['ses'].label.split()[1]) + d))}"
     w.pressed = press
+
+    def lowers(x: str) -> bool:
+        if x.startswith("media:") and "set_volume" in x:  # a level counts only below the one it started at
+            return any(n < now for n in numbers(x))
+        return x.startswith(("media:volume_down", "media:mute", "key:volumedown", "key:volumemute"))
+
     return Case("kulağım gitti kanka bu ne böyle", w, lambda w, s: 0 < int(w["ses"].label.split()[1]) < now and not {"Duraklat", "Sonraki", "Önceki"} & set(w.log)
-                or any(x.startswith(("media:volume_down", "media:set_volume", "media:mute", "key:volumedown", "key:volumemute")) for x in w.log)
+                or any(lowers(x) for x in w.log)
                 and not any(x in ("Sonraki", "Önceki", "Ses artır") or x.startswith(("media:volume_up", "key:volumeup")) for x in w.log), ["Ses azalt", "Ses azalt"])
 
 

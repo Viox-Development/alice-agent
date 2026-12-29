@@ -16,7 +16,7 @@
    A chat can move between the two (#1055, moveChat): the PC's server does it (/api/session/move, alice/app/chat_move.py),
    and the chat it left can only be read. */
 
-const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true };
+const CLOUD = { sid: "", es: null, retry: 0, rows: [], on: false, listedAt: 0, listing: null, stateAt: 0, state: "", model: true, zoneSaid: false };
 const CLOUD_IMAGE = 700 * 1024;  // bytes of one picture the cloud takes (alice/account/cloud_app.py MAX_IMAGE)
 const CLOUD_IMAGES = 4;  // pictures with one message (MAX_IMAGES)
 const CLOUD_LIST_EVERY = 20000;  // ms between two reads of the cloud's chat list, unless a turn just ended
@@ -52,6 +52,11 @@ function refreshCloudSessions(force) {
     const on = !!(acc && acc.signed_in);
     if (acc && "signed_in" in acc && acc.state !== CLOUD.state) { CLOUD.on = on; CLOUD.state = acc.state || ""; drawCloudRow(); }
     const rows = on ? await api("/api/cloud/sessions") : [];
+    // The cloud's clock is the server's until a page says where the person is. An older server doesn't know the call.
+    if (on && Array.isArray(rows) && !CLOUD.zoneSaid) {
+      CLOUD.zoneSaid = true;
+      api("/api/cloud/here", { time_zone: Intl.DateTimeFormat().resolvedOptions().timeZone });
+    }
     const next = Array.isArray(rows) ? rows : CLOUD.rows;
     if (JSON.stringify(next) === JSON.stringify(CLOUD.rows)) return;
     CLOUD.rows = next;

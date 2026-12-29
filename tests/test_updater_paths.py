@@ -519,13 +519,13 @@ def test_write_state_leaves_a_temp_file_it_cannot_remove(monkeypatch):
 def test_mark_running_remembers_start_commit(monkeypatch):
     monkeypatch.setattr(updater, "_RUNNING", None)
     monkeypatch.setattr(updater, "repo_dir", lambda: None)
-    assert updater.mark_running() == "" and updater.running_commit() == ""
+    assert updater.mark_running() == "" and updater._RUNNING == ""
     monkeypatch.setattr(updater, "_RUNNING", None)
     monkeypatch.setattr(updater, "repo_dir", lambda: Path("/repo"))
     monkeypatch.setattr(updater, "local_commit", lambda repo: "abc")
     assert updater.mark_running() == "abc"
     monkeypatch.setattr(updater, "local_commit", lambda repo: pytest.fail("ikinci kez okunmamalı"))
-    assert updater.mark_running() == "abc" and updater.running_commit() == "abc"
+    assert updater.mark_running() == "abc" and updater._RUNNING == "abc"
 
 
 # --------------------------------------------------------------------------------- lock and app marker

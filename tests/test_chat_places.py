@@ -10,7 +10,7 @@ import time
 import pytest
 
 from alice import prompts, session, work
-from alice.agent import EARLIER_HEAD, _all_requests, tag_pastes, user_words
+from alice.agent import EARLIER_HEAD, Agent, _all_requests, tag_pastes, user_words
 from alice.session import SUMMARY_HEAD
 from alice.tools.base import ToolContext, ToolError
 from alice.tools.meta import AskUser, SuggestTask
@@ -60,7 +60,9 @@ def test_the_long_screen_section_stays_out_of_a_code_project(tmp_path):
 def test_a_subagent_is_no_chat_of_the_user(workdir):
     agent, _, _ = make_agent(["ok"], workdir)
     agent.messages[0]["content"] = prompts.build_system_prompt(workdir, personality=False, place="main")
-    assert "<place>" not in agent.spawn_child().messages[0]["content"]
+    child = Agent(agent.config, agent.router, [], agent.ctx, agent.permissions, agent.ui, agent.decider,
+                  system_prompt=agent.messages[0]["content"], is_child=True)
+    assert "<place>" not in child.messages[0]["content"]
 
 
 def test_the_place_decides_the_tools_sent(workdir):

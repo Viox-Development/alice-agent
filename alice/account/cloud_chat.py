@@ -46,7 +46,7 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import urlsplit, urlunsplit
 
-from alice import hosts
+from alice import clock, hosts
 from alice import session as sess
 from alice import traces
 from alice import moves
@@ -79,6 +79,7 @@ MAX_BYTES = 2_000_000_000  # what one account may keep in its folder on the serv
 FREE_BYTES = 2_000_000_000  # no message is taken while the server's disk has less than this left
 SENDS_PER_HOUR = 300
 SIZE_AGE = 60.0  # seconds a measured folder size is used again
+ZONE_NAME = "time-zone"  # in the account's folder: the zone the person's page or phone last said
 MODE = "auto"  # nobody is at the PC to answer a permission card; steps that would ask are refused (CloudUI)
 MAX_LIVE = 8  # chats kept open in memory; others are loaded from their file when they get a message
 MAX_STREAMS = 16  # event streams per account; one more ends the oldest
@@ -430,6 +431,7 @@ class Chats:
         self._settings_sig = self._settings_stamp()
         self._apply_env()
         self._build(cfg)
+        self._apply_zone()
         self.key = ""  # the loopback listener's key (cloud_app.UNIX false); empty for the Unix socket
         self.lock = threading.RLock()
         self.wake = threading.Event()
@@ -561,6 +563,30 @@ class Chats:
         return [r[0] for r in rows]
 
     # ------------------------------------------------------------------------------------------------- the ops
+    def _apply_zone(self) -> None:
+        """This core is one account's process, so its local time is that person's: chats and schedules alike. Without a
+        zone, or with one this machine doesn't know, it stays the server's."""
+        try:
+            name = (self.home / ZONE_NAME).read_text(encoding="utf-8").strip()
+        except (OSError, UnicodeError):
+            return
+        clock.apply(name)
+
+    def here(self, name: Any) -> tuple[int, Any]:
+        zone = clock.check(name)
+        if not zone:
+            return 400, {"ok": False, "error": "Unknown time zone.", "code": "bad_request"}
+        path = self.home / ZONE_NAME
+        with self.lock:
+            try:
+                old = path.read_text(encoding="utf-8").strip()
+            except (OSError, UnicodeError):
+                old = ""
+            if old != zone:
+                _write_private(path, zone)
+                clock.apply(zone)
+        return 200, {"ok": True, "time_zone": zone}
+
     def request(self, args: dict[str, Any], events: queue.Queue | None = None) -> tuple[int, Any]:
         """One command from the account server. The account was checked there; it is checked again here."""
         op, sid = args.get("op"), args.get("sid") or ""
@@ -575,6 +601,8 @@ class Chats:
                          "capabilities": ["chat", "events", "client_message_id", "files", "models"]}
         if op == "sessions":
             return 200, self.sessions()
+        if op == "here":
+            return self.here(args.get("time_zone"))
         if op == "upload":
             return self.upload(args.get("upload"))
         if op == "session/delete":

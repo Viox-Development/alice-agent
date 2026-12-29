@@ -79,13 +79,6 @@ def test_background_tasks_on_the_same_app_serialize_and_on_different_apps_overla
     assert lock.owner_of(sl.app_target(1)) is a
 
 
-def test_shared_overlay_never_blocks():
-    lock, a, b = DesktopLock(), ctx(), ctx()
-    assert lock.acquire(a, lambda: False, keys=(sl.hud_guide("hud"),))
-    assert lock.acquire(b, lambda: False, keys=(sl.hud_guide("hud"),))
-    assert lock.held(a) == set() and lock.held_by(b, (sl.hud_guide("hud"),))
-
-
 def test_a_cycle_is_refused_instead_of_deadlocking():
     lock, a, b = DesktopLock(), ctx(), ctx()
     x, y = sl.app_target("x"), sl.app_target("y")

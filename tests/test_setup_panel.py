@@ -5,7 +5,7 @@ from __future__ import annotations
 import json
 import os
 
-from alice.app.setup_panel import Job, SetupPanel, qr_svg
+from alice.app.setup_panel import Job, SetupPanel
 from tests.conftest import make_config
 
 
@@ -83,16 +83,6 @@ def test_phone_toggle_restarts_core_and_shows_qr(monkeypatch):
     tok = ph["url"].split("t=")[1]
     assert p.action("phone_new_token", {})["ok"] and p.view()["phone"]["url"].split("t=")[1] != tok
     assert p.system.calls == ["restart", "restart"]
-
-
-def test_qr_svg_when_library_present():
-    import importlib.util
-
-    svg = qr_svg("http://192.168.1.5:8765/quick?t=abc")
-    if importlib.util.find_spec("qrcode") is None:
-        assert svg == ""
-    else:
-        assert svg.startswith("<svg") and "<rect" in svg
 
 
 def test_dcs_install_and_kneeboard(tmp_path, monkeypatch):

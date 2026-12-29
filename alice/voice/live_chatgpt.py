@@ -23,7 +23,8 @@ from alice import tool_results
 from alice.i18n import _, speech_language
 from alice.tools.base import ToolResult
 from alice.voice import on_screen
-from alice.voice.live import DENIED, AudioOut, CutIn, LiveError, LiveUI, NoAnswer, ProxyDown, sanitize_schema, tool_names
+from alice.voice.live import (DENIED, KASA_CONTEXT_CHARS, AudioOut, CutIn, LiveError, LiveUI, NoAnswer, ProxyDown, recall,
+                              sanitize_schema, tool_names)
 
 REALTIME_PROMPT = """# Live voice conversation
 You are talking with the user live, by voice. ALWAYS SPEAK {language}: natural, warm and short (usually 1-2 sentences).
@@ -393,6 +394,19 @@ class RealtimeSession(CutIn):
                 out.append(openai_tool(spec))
         return out
 
+    def _kasa_note(self, ws, text: str) -> None:
+        """The memory vault's context for what was just said, into the conversation without asking for an answer (as
+        Gemini Live gets it), so it informs the next one. Off the reader: beyin's hook is a short process."""
+        found = recall(self.agent, text)
+        if not found:
+            return
+        try:
+            ws.send(json.dumps({"type": "conversation.item.create", "item": {
+                "type": "message", "role": "user",
+                "content": [{"type": "input_text", "text": found[:KASA_CONTEXT_CHARS]}]}}, ensure_ascii=False))
+        except Exception:  # noqa: BLE001 - the connection closed
+            self.log("live memory note could not be sent")
+
     def _can_click(self) -> bool:
         tools = getattr(self.agent, "tools", None)
         return isinstance(tools, dict) and "reflex" in tools
@@ -626,7 +640,8 @@ class RealtimeSession(CutIn):
                 self._turn["heard"].set()
                 if on_screen.on_screen_request(first_text):
                     self._prepare_screen()
-                say_text(first_text)
+                found = recall(self.agent, first_text)
+                say_text(first_text + ("\n\n" + found[:KASA_CONTEXT_CHARS] if found else ""))
                 pending_audio = b""
             else:
                 pending_audio = resample_16_to_24(first_audio)
@@ -771,10 +786,11 @@ class RealtimeSession(CutIn):
                         turn["heard"].set()
                         if text and on_screen.on_screen_request(text):
                             self._prepare_screen()
+                    before = state["heard"]
                     if text:
                         ui.heard(text + " ")
                         self.log(f"realtime transcript: {text[:160]}")
-                        pipe.refine(text)  # match the words against the screen read during speech; never acts
+                        pipe.refine(text)  # match the words against what was prepared; never acts
                         if self.on_heard is not None:
                             try:
                                 self.on_heard(text)
@@ -825,6 +841,9 @@ class RealtimeSession(CutIn):
                         else:
                             state["heard"] += " " + text
                             state["open"] = True
+                        if state["heard"] != before:  # said to ALICE: not a stop, not a friend's sentence
+                            threading.Thread(target=self._kasa_note, args=(ws, text), daemon=True,
+                                             name="alice-rt-kasa").start()
                         touch()
                 elif kind == "input_audio_buffer.speech_started":
                     # With echo protection on, this event mostly comes from the previous few mic frames.
@@ -842,7 +861,9 @@ class RealtimeSession(CutIn):
                         self._new_words()  # else: the first sentence, sent at once; when it ended is already known
                     self._turn["item"] = str(ev.get("item_id") or "")
                     state["speaking"] = True
-                    pipe.speech_start()  # the screen is read while the user talks
+                    pipe.speech_start()
+                    if self.prepare:  # they agreed to the reading while they speak: the reflex call uses it
+                        self._prepare_screen()
                     touch()
                 elif kind == "input_audio_buffer.speech_stopped":
                     state["speaking"] = False

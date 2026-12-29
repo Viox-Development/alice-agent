@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from alice import i18n
 from alice.app.reply_notify import preview
-from alice.providers.explain import details, explain, failure_text, model_label, one_line, reasons
+from alice.providers.explain import details, explain, model_label, one_line, reasons, reasons_text
 from alice.providers.openai_compat import classify_error
 from alice.providers.router import AllProvidersFailed
 from tests.test_agent_internals import make_agent
@@ -91,7 +91,7 @@ def test_the_texts_follow_the_language():
     i18n.set_language("tr")
     try:
         assert "Bağlantılar" in explain(PROXY_LINE.partition(": ")[2])
-        assert failure_text([PROXY_LINE]).startswith("Neden:") and "Teknik ayrıntılar" in details([PROXY_LINE])
+        assert reasons_text([PROXY_LINE]).startswith("Neden:") and "Teknik ayrıntılar" in details([PROXY_LINE])
     finally:
         i18n.set_language("en")
 
@@ -113,7 +113,7 @@ def test_the_halt_notice_is_readable_and_keeps_the_details(workdir, monkeypatch)
 
 
 def test_the_notification_preview_drops_the_folded_details():
-    text = "None of the next models could answer.\n\n" + failure_text([PROXY_LINE])
+    text = "None of the next models could answer.\n\n" + reasons_text([PROXY_LINE]) + "\n\n" + details([PROXY_LINE])
     p = preview(text)
     assert "details" not in p.lower() and "auth_unavailable" not in p and "Sign in again" in p
 

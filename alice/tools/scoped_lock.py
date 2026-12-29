@@ -6,8 +6,7 @@ The machine is now several resources, each a key:
 - `physical_hid`: the real mouse, keyboard and foreground focus (Drive mode, the visible desktop): one owner;
 - `browser_profile:<name>`: one browser profile (one persistent Chromium profile, the app's built-in browser): one
   owner, independent from `physical_hid` when the browser is not on the user's screen;
-- `app_target:<id>`: one bound Background target app: one owner, so Background tasks on different apps overlap;
-- `hud_guide:<id>`: an overlay ALICE draws: shared, it never makes anyone wait.
+- `app_target:<id>`: one bound Background target app: one owner, so Background tasks on different apps overlap.
 
 A tool call takes all the keys it needs at once (all or none), and an owner keeps them until its turn ends, as before.
 Taking a key while already holding others can close a cycle (chat A holds X and waits for Y, chat B holds Y and wants
@@ -21,7 +20,6 @@ from typing import Any, Callable, Iterable
 
 PHYSICAL_HID = "physical_hid"
 DEFAULT_PROFILE = "alice"
-SHARED_PREFIXES = ("hud_guide:",)
 
 
 def browser_profile(name: str = DEFAULT_PROFILE) -> str:
@@ -32,16 +30,8 @@ def app_target(target: Any) -> str:
     return f"app_target:{target}"
 
 
-def hud_guide(overlay: Any) -> str:
-    return f"hud_guide:{overlay}"
-
-
 # What a tool that drives the screen takes when it says nothing more: the whole desktop, as the old global lock did.
 EVERYTHING: tuple[str, ...] = (PHYSICAL_HID, browser_profile())
-
-
-def shared(key: str) -> bool:
-    return key.startswith(SHARED_PREFIXES)
 
 
 class LockCycle(RuntimeError):
@@ -49,7 +39,7 @@ class LockCycle(RuntimeError):
 
 
 class ScopedResourceLock:
-    """Exclusive keys with one owner each (shared keys are never held). on_handoff(prev, new) runs, outside the
+    """Exclusive keys with one owner each. on_handoff(prev, new) runs, outside the
     lock, when a key passes to a different owner than the one that held it last."""
 
     def __init__(self, on_handoff: Callable[[Any, Any], None] | None = None) -> None:
@@ -79,14 +69,14 @@ class ScopedResourceLock:
 
     def held_by(self, owner: Any, keys: Iterable[str] = EVERYTHING) -> bool:
         with self._cond:
-            return all(self._owners.get(k) is owner for k in keys if not shared(k))
+            return all(self._owners.get(k) is owner for k in keys)
 
     # ------------------------------------------------------------------ acquire / release
     def acquire(self, owner: Any, cancelled: Callable[[], bool], on_wait: Callable[[], None] | None = None,
                 keys: Iterable[str] = EVERYTHING) -> bool:
-        """Wait until every exclusive key is free (or already ours), then take them all; False if cancelled.
+        """Wait until every key is free (or already ours), then take them all; False if cancelled.
         Raises LockCycle when waiting would deadlock."""
-        want = frozenset(k for k in keys if not shared(k))
+        want = frozenset(keys)
         handoffs: list[Any] = []
         with self._cond:
             told = False

@@ -37,7 +37,7 @@ from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 from alice import __version__, guard, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
-from alice.app import once
+from alice.app import chat_pictures, once
 from alice.app.office_preview import OFFICE_EXT, OfficeError, office_html
 from alice.app.pc_keys import PcKeys
 from alice.app.web_notes import WebNotes
@@ -511,7 +511,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
     # but must not make those cards look new by comparing their old absolute position against the shortened live list.
     archived_count = len(archive or [])
     if archive:
-        items = [{k: v for k, v in it.items() if k != "mi"} for it in display_history([{"role": "system"}, *archive], tools)]
+        items = [{k: v for k, v in it.items() if k not in ("mi", "pictures")}
+                 for it in display_history([{"role": "system"}, *archive], tools)]
     results = {m.get("tool_call_id"): m.get("content", "") for m in messages if m.get("role") == "tool"}
     extras = {m.get("tool_call_id"): m for m in messages if m.get("role") == "tool" and (m.get("_files") or m.get("_card"))}
     if extras:  # allow files displayed in a reopened chat to still be opened / previewed
@@ -545,6 +546,8 @@ def display_history(messages: list[dict[str, Any]], tools: dict[str, Any] | None
                 # A message inserted mid-turn while running has no rewind point: no index is assigned.
                 items.append({"type": "user", "text": text, "mi": None if m.get("_steer") else i,
                               "n_images": m.get("_user_images", 0)})
+                if shown := len(chat_pictures.sources(m)):  # which of them can be drawn again (GET /api/picture)
+                    items[-1]["pictures"] = {"at": i, "n": shown}
                 if m.get("_sent_at"):
                     items[-1]["at"] = m["_sent_at"]
                 rids = [str(x) for x in ([m["_mid"]] if m.get("_mid") else m.get("_mids") or []) if x]
@@ -2040,6 +2043,19 @@ class AppState:
         # the mode saved with it (a pick on its own pill), else the one ALICE picked when it started it
         picked = str(sess.load_extra(sid).get("permission_mode") or task.get("permission_mode") or "")
         link_task(self, chat, str(task["parent"]), str(meta.get("title") or sid), mode=picked if picked in MODES else "")
+
+    def picture(self, sid: str, at: str, n: str) -> str:
+        """One picture of one of the user's messages in that chat (chat_pictures.py), or ""."""
+        if not sid or sid == self.chat.sid:
+            messages = self.agent.messages
+        elif (live := self.find_chat(sid)) is not None:
+            messages = live.agent.messages
+        else:
+            loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
+            messages = [{"role": "system"}, *loaded[1]] if loaded else []
+        if not (at.isdecimal() and n.isdecimal() and int(at) < len(messages)):
+            return ""
+        return chat_pictures.data_url(messages[int(at)], int(n))
 
     def history_for(self, sid: str = "") -> list[dict[str, Any]]:
         """History to display: sid's live chat or record from disk; foreground chat if sid is not provided."""
@@ -4970,6 +4986,8 @@ class AppState:
                     chat.ctx.state["msg_attached"], pictures = attachments.render(
                         files, room, attachments.MAX_IMAGES - len(given))
                     given += pictures
+                    chat.ctx.state["msg_picture_files"] = [  # so the chat can show them again (chat_pictures.py)
+                        f["path"] for f in files if str(f.get("path", "")).lower().endswith(chat_pictures.SUFFIXES)]
                 chat.outcome, chat.last_final, chat.last_error = "", "", ""
                 # The chat's own model unavailable (key removed, server down): the default answers this turn, said in
                 # one line, and the chat keeps its choice (#1213).
@@ -5663,6 +5681,11 @@ def make_handler(state: AppState):
                 from alice.app import remote
 
                 return self._json({"windows": remote.windows()})
+            if u.path == "/api/picture":
+                url = state.picture(sid, (q.get("at") or [""])[0], (q.get("n") or [""])[0])
+                if not url:
+                    return self._json({"ok": False, "error": _("file not found")}, 404)
+                return self._json({"ok": True, "url": url})
             if u.path == "/api/history":  # sid: active chat of that device (phone), otherwise foreground
                 items = state.history_for((q.get("sid") or [""])[0])
                 if (q.get("brief") or [""])[0] == "1":
@@ -6341,6 +6364,10 @@ def make_handler(state: AppState):
                     new = record_feedback(str(d.get("say", ""))[:4000], str(d.get("reply", ""))[:4000],
                                           str(d.get("note", ""))[:1000], source="uygulama")
                     return self._json({"ok": True, "added": new})
+                if p == "/api/report":
+                    from alice.app import report_answer
+
+                    return self._json(report_answer.take(state.account.client(), d))
                 if p.startswith("/api/call/"):
                     return self._json(state.call_action(p.rsplit("/", 1)[1], d))
                 if p.startswith("/api/cliproxy/"):

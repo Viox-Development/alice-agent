@@ -879,7 +879,6 @@ def test_screenshots_serve_local_site(monkeypatch, tmp_path):
     import httpx
 
     assert site.screenshots(tmp_path) == {}
-    assert site.cli_screenshots(tmp_path) == {}
     (tmp_path / "public").mkdir()
     (tmp_path / "public" / "index.html").write_text("<h1>Merhaba</h1>", encoding="utf-8")
     pages = []
@@ -893,11 +892,6 @@ def test_screenshots_serve_local_site(monkeypatch, tmp_path):
     assert site.screenshots(tmp_path) == {"masaüstü": "png"}
     assert pages[0][0].startswith("http://127.0.0.1:") and pages[0][0].endswith("/public/index.html")
     assert pages[0][1:] == (200, "<h1>Merhaba</h1>")
-    monkeypatch.setattr(site, "browser_exe", lambda: "")
-    assert site.cli_screenshots(tmp_path) == {}
-    monkeypatch.setattr(site, "browser_exe", lambda: "chrome")
-    monkeypatch.setattr(site, "_cli_capture", lambda url, timeout: {"url": url})
-    assert site.cli_screenshots(tmp_path, entry="public/index.html")["url"].endswith("/public/index.html")
 
 
 def test_screenshots_close_preview_server_socket(monkeypatch, tmp_path):

@@ -108,6 +108,7 @@ söylersen görür. `[safety]` altında `hide_password_managers = false` bunu ka
 ## Senin adına ne yaptı
 
 Başkasına gönderdiği her şey yazısıyla birlikte bilgisayarındaki bir günlükte: Ayarlar → Sistem → **Etkinlik** ya da
-`alice log`. Ona da sorabilirsin: "bugün kime yazdın?"
+`alice log`. Fare ya da klavyeyle yahut `gh` komutuyla gönderdikleri yazısız, yalnız ne olduğu ve nereye gittiğiyle
+listelenir. Ona da sorabilirsin: "bugün kime yazdın?"
 
 ALICE'in kendi dosyaları ve içlerinde ne olduğu [Ayarlar ve dosyalar](config.md#ne-nerede) sayfasında.

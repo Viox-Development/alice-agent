@@ -109,6 +109,7 @@ the task. `hide_password_managers = false` under `[safety]` ends that.
 ## What she did for you
 
 Everything she sent to someone else is in a log on your computer, with its text: Settings → System → **Activity**, or
-`alice log`. You can also ask her: "who did you write to today?"
+`alice log`. A send she made with the mouse or the keyboard, or with the `gh` command, is listed by what it was and
+where, without the text. You can also ask her: "who did you write to today?"
 
 ALICE's own files, and what is in them, are listed in [Settings and files](config.md#where-things-are).

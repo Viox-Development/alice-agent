@@ -184,18 +184,6 @@ def test_a_failed_uninstall_is_an_error(monkeypatch):
     assert v["state"] == "error" and v["error"].startswith("pip uninstall failed")
 
 
-def test_catalog_hides_windows_only_features_elsewhere(monkeypatch):
-    import dataclasses
-
-    monkeypatch.setattr(features, "installed", lambda f, cfg=None: False)
-    win_only = dataclasses.replace(features.BY_ID["computer"], id="winthing", windows_only=True)
-    monkeypatch.setattr(features, "FEATURES", (*features.FEATURES, win_only))
-    monkeypatch.setattr(features, "WIN", False)
-    assert "winthing" not in [c["id"] for c in features.catalog()]
-    monkeypatch.setattr(features, "WIN", True)
-    assert "winthing" in [c["id"] for c in features.catalog()]
-
-
 # ---- plugins ---------------------------------------------------------------------------------------------------------
 
 def test_a_single_string_disables_that_plugin(isolated_home):

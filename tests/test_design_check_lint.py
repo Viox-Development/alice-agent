@@ -155,13 +155,11 @@ def test_big_and_unreadable_files_are_skipped(tmp_path, monkeypatch):
     assert hit.count == 1 and hit.examples[0].startswith("ok.css")
 
 
-def test_results_sorted_by_count_and_as_dicts(tmp_path):
+def test_results_are_sorted_by_count(tmp_path):
     _site(tmp_path, {"a.css": "h1{background-clip:text}" + ".g{backdrop-filter:blur(1px)}" * 3})
     hits = dc.lint(tmp_path)
     assert [h.rule for h in hits] == ["glass", "gradient_text"]
-    rows = dc.as_dicts(hits)
-    assert rows[0]["rule"] == "glass" and rows[0]["count"] == 3 and rows[0]["fix"] == dc.RULES["glass"][1]
-    assert set(rows[1]) == {"rule", "title", "count", "examples", "fix"}
+    assert hits[0].count == 3 and hits[0].fix == dc.RULES["glass"][1]
 
 
 def test_hit_keeps_four_unique_examples():

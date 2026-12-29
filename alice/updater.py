@@ -616,10 +616,6 @@ def mark_running() -> str:
     return _RUNNING
 
 
-def running_commit() -> str:
-    return _RUNNING or ""
-
-
 def _lock_path() -> Path:
     return alice_home() / "update.lock"
 

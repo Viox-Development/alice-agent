@@ -23,7 +23,6 @@ from __future__ import annotations
 
 import os
 import shutil
-import socket
 import subprocess
 import sys
 import threading
@@ -31,6 +30,7 @@ import time
 from dataclasses import asdict, dataclass, field
 from typing import Any, Callable
 
+from alice.hud.ondemand import listening as _hud_listening
 from alice.i18n import _
 
 OK, MISSING, WARN, SKIP = "ok", "missing", "warn", "skip"
@@ -228,18 +228,6 @@ def _linux_global_shortcuts_portal(timeout: float = 0.15) -> bool | None:
     if r.returncode != 0:
         return None
     return "org.freedesktop.portal.GlobalShortcuts" in (r.stdout or "")
-
-
-def _hud_listening(port: int) -> bool:
-    """Is something bound to the HUD's UDP port? Binding it ourselves succeeds only when nothing is."""
-    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-    try:
-        s.bind(("127.0.0.1", int(port)))
-        return False
-    except OSError:
-        return True
-    finally:
-        s.close()
 
 
 # ------------------------------------------------------------------ checks

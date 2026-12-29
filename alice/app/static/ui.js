@@ -708,11 +708,6 @@ $("#panelClose").addEventListener("click", closePanel);
 $("#changesBtn").addEventListener("click", () => openPanel("changes"));
 $$("#panel .tab").forEach((b) => b.addEventListener("click", () => openPanel(b.dataset.tab)));
 
-function emptyState(icon, title, text) {
-  const e = el("div", "p-empty");
-  e.append(svg(icon), el("b", "", title), el("p", "", text));
-  return e;
-}
 function renderPanel() {}  // side.js has it
 
 /* ============================================================ komut paleti */
@@ -1617,8 +1612,6 @@ function renderPrPane() {}  // side.js has it
    This chat's subagents (task tool, alice/subagents.py): live state, last tool, stopping, and a follow-up message to a finished
    agent. Below them the custom subagent definitions (~/.alice/agents, <project>/.alice/agents): add, edit, delete. */
 const AGP = { busy: false, editing: null, again: false, stale: false };
-const AG_STATUS = { running: [_("Working"), "pending"], done: [_("Done"), "success"], failed: [_("Error"), "failure"],
-  stopped: [_("Stopped"), "none"] };
 function onSubagentEvent() {
   if (!(PREFS.panel && PREFS.tab === "agents") || AGP.editing) return;
   // Don't redraw while typing in the follow-up box: the typed text and the focus were lost. It refreshes once the box is empty.
@@ -1634,72 +1627,6 @@ async function agAct(path, body) {
   return r && r.ok;
 }
 function renderAgentsPane() {}  // side.js has it
-function drawAgentDefs(box, defs) {
-  box.replaceChildren();
-  if (AGP.editing) box.appendChild(agentForm(AGP.editing, box, defs));
-  if (!defs.length && !AGP.editing) {
-    box.appendChild(el("div", "prp-foot", _("No custom agents defined. If you define a role (e.g. a read-only reviewer, a test writer), ALICE calls it when it fits the job. You can also say \"define a test-writer agent for me\" in a chat.")));
-  }
-  for (const a of defs) {
-    const c = el("div", "prp-card");
-    const top = el("div", "prp-top");
-    top.append(el("span", "prp-title", a.name), el("span", "grow"),
-      iconAct(IC.edit, _("Edit"), () => { AGP.editing = { ...a, editing: true }; drawAgentDefs(box, defs); }),
-      iconAct(IC.trash, _("Delete"), async () => {
-        if (await confirmDialog(_("Delete the agent"), _("The definition of {name} will be deleted ({path}).", { name: a.name, path: a.path }), _("Delete"))) {
-          agAct("/api/agents/delete", { name: a.name });
-        }
-      }));
-    c.append(top, el("div", "prp-status", a.description),
-      el("div", "prp-meta", [_("tools: {tools}", { tools: a.tools.length ? a.tools.join(", ") : _("all") }),
-        _("model: {model}", { model: a.model || _("the main agent") }), _("{n} steps", { n: a.max_steps }),
-        a.where === "project" ? _("in this project") : _("in every project")]
-        .join(" · ")));
-    box.appendChild(c);
-  }
-}
-function agentForm(a, box, defs) {
-  const f = el("div", "prp-card agp-form");
-  const field = (label, node) => { const w = el("label", "agp-field"); w.append(el("span", "", label), node); return w; };
-  const input = (v, ph) => { const i = el("input"); i.type = "text"; i.value = v || ""; i.placeholder = ph; return i; };
-  const name = input(a.name, "test-writer");
-  if (a.editing) name.disabled = true;
-  const desc = input(a.description, _("Writes unit tests for changed code; doesn't change the application code"));
-  const prompt = el("textarea");
-  prompt.rows = 7;
-  prompt.value = a.prompt || "";
-  prompt.placeholder = _("You are a meticulous test writer. Read the given files, write tests for the missing cases, run them and report briefly…");
-  const tools = input((a.tools || []).join(", "), _("empty: all · e.g. read_file, grep, glob, list_dir, git"));
-  const model = input(a.model, _("empty: the main agent · brain, fast or provider:model"));
-  const steps = el("input");
-  steps.type = "number"; steps.min = 1; steps.max = 200; steps.value = a.max_steps || 40;
-  const where = el("select");
-  for (const [v, t] of [["user", _("In every project (~/.alice/agents)")], ["project", _("Only in this project (.alice/agents)")]]) {
-    const o = el("option", "", t); o.value = v; where.appendChild(o);
-  }
-  where.value = a.where || "user";
-  const err = el("div", "prp-chip bad");
-  err.hidden = true;
-  const save = el("button", "btn accent", a.editing ? _("Save") : _("Add"));
-  const cancel = el("button", "act", _("Cancel"));
-  cancel.addEventListener("click", () => { AGP.editing = null; drawAgentDefs(box, defs); });
-  save.addEventListener("click", async () => {
-    save.disabled = true;
-    const r = await api("/api/agents/save", { name: name.value, description: desc.value, prompt: prompt.value,
-      tools: tools.value.split(",").map((t) => t.trim()).filter(Boolean), model: model.value,
-      max_steps: Number(steps.value) || 40, where: where.value });
-    save.disabled = false;
-    if (!r || !r.ok) { err.textContent = (r && r.error) || _("could not save"); err.hidden = false; return; }
-    AGP.editing = null;
-    toast(r.note || _("saved"));
-    renderAgentsPane();
-  });
-  const acts = el("div", "prp-acts");
-  acts.append(save, cancel);
-  f.append(field(_("Name"), name), field(_("When to use it"), desc), field(_("Instructions"), prompt), field(_("Tools"), tools),
-    field(_("Model"), model), field(_("Max steps"), steps), field(_("Where"), where), err, acts);
-  return f;
-}
 
 /* ================================================================== Workflows
    Runs of the workflow engine (alice/workflow/engine.py): a script that fans out many subagents. One card per run at

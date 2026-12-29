@@ -120,7 +120,7 @@ def focused_control() -> str:
 
 
 def foreground_title() -> str:
-    """Title of the foreground window (empty outside Windows)."""
+    """Title of the foreground window (empty outside Windows, and where it can't be read: no step may fail for it)."""
     import sys
 
     if sys.platform != "win32":
@@ -128,7 +128,10 @@ def foreground_title() -> str:
     import ctypes
 
     buf = ctypes.create_unicode_buffer(512)
-    ctypes.windll.user32.GetWindowTextW(ctypes.windll.user32.GetForegroundWindow(), buf, 512)
+    try:
+        ctypes.windll.user32.GetWindowTextW(ctypes.windll.user32.GetForegroundWindow(), buf, 512)
+    except (AttributeError, OSError):
+        return ""
     return buf.value
 
 

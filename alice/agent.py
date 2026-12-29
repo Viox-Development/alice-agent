@@ -846,10 +846,6 @@ class Agent:
                                               and p.get("type") == "text"), ""))
             msg["content"] = content + [{"type": "text", "text": note}]
 
-    def spawn_child(self) -> "Agent":
-        return Agent(self.config, self.router, list(self.tools.values()), self.ctx, self.permissions, self.ui,
-                     self.decider, system_prompt=self.messages[0]["content"], is_child=True)
-
     def _kasa_sid(self) -> str:
         from alice import kasa
 
@@ -1280,6 +1276,7 @@ class Agent:
             content_text = PLAN_NOTE + content_text
         guess_text = strip_plan_note(content_text)
         attached = str(self.ctx.state.pop("msg_attached", "") or "")
+        picture_files = list(self.ctx.state.pop("msg_picture_files", None) or [])
         if attached:
             # What the user's files hold (alice/app/attachments.py), after everything above looked at the user's own
             # words only. It is outside content: this turn asks before it acts on it (alice/guard.py).
@@ -1333,6 +1330,8 @@ class Agent:
             msg["_kind"] = kind
         if images:
             msg["_user_images"] = len(images)
+        if picture_files:
+            msg["_pictures"] = picture_files
         msg["_sent_at"] = int(time.time())
         mids, self.next_turn_ids = [m for m in self.next_turn_ids if m], []
         if mids:  # messages that missed a running turn and start this one: delivered now (#1397)
@@ -2670,7 +2669,12 @@ class Agent:
         self.ui.tool_start(call["id"], tool.name, summary)
         watch = self._watch(tool, args)
         started = time.time()
+        from alice import actionlog
+        from alice.safety import asked
+
+        asked.take_sends()  # what an earlier call noted and never got done
         result = self._run_tool(tool, args)
+        screen = asked.take_sends()
         self._note_read(tool, args, result)
         note =self.__dict__.get("_hook_notes", {}).pop(call["id"], "")
         if note:
@@ -2700,7 +2704,10 @@ class Agent:
             back = "\n".join(x for x in (feedback(post), verdict.get("additionalContext", "")) if x)
             if back:
                 result = replace(result, text=result.text + "\n\n[hook feedback]\n" + back)
-        self._log_outward(tool, args, summary, "failed" if result.is_error else "sent", result.text)
+        failed = result.is_error or not screen and actionlog.unfinished(tool.name, result.text)
+        if not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
+                and not result.is_error:
+            actionlog.log_screen(tool.name, screen)  # a send button or Enter: the call's words didn't say it sends
         self.ui.tool_end(call["id"], tool.name, result)
         return self._fence(tool, result)
 
@@ -2803,17 +2810,20 @@ class Agent:
         return replace(result, text=guard.wrap(tool.name, result.text))
 
     @staticmethod
-    def _log_outward(tool: Tool, args: dict[str, Any], summary: str, outcome: str, detail: str = "") -> None:
-        """Write an outward action to the action log: sent, refused and blocked ones alike."""
+    def _log_outward(tool: Tool, args: dict[str, Any], summary: str, outcome: str, detail: str = "") -> bool:
+        """Write an outward action to the action log: sent, refused and blocked ones alike. True if it was written."""
         from alice import actionlog
-        from alice.actionlog import sends
 
         try:
-            if not sends(tool.name, args, tool.risk_for(args)):
-                return
+            if not actionlog.sends(tool.name, args, tool.risk_for(args)):
+                return False
         except Exception:  # noqa: BLE001 - if the risk can't be computed, logging must not break the turn
-            return
-        actionlog.log(tool.name, summary, outcome, args, detail)
+            return False
+        if tool.name == "run_command":  # the command holds the text that was sent: only the kind and where are kept
+            actionlog.log(tool.name, actionlog.command_sends(str(args.get("command", ""))) or tool.name, outcome)
+        else:
+            actionlog.log(tool.name, summary, outcome, args, detail)
+        return True
 
     def _run_tool(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
         from alice.tools import screens

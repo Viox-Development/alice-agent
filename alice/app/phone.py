@@ -35,6 +35,7 @@ from typing import Any
 
 from alice.config import Config, alice_home
 from alice.i18n import _
+from alice.sandbox import hide_secret as _hide
 
 
 def lan_ip() -> str:
@@ -45,17 +46,6 @@ def lan_ip() -> str:
             return s.getsockname()[0]
     except OSError:
         return "127.0.0.1"
-
-
-def _hide(p: Path) -> None:
-    """Prevent sandboxed (low-integrity) commands from reading the token: otherwise they could control the computer
-    with full privileges via the phone server on 127.0.0.1."""
-    try:
-        from alice.sandbox import hide_from_sandbox
-
-        hide_from_sandbox(p)
-    except Exception:  # noqa: BLE001 - if labeling fails, token still works
-        pass
 
 
 def token(new: bool = False) -> str:
@@ -318,18 +308,10 @@ class PhoneServer:
 
 
 def print_qr(console, text: str) -> None:
-    try:
-        import qrcode
+    from alice import qr  # segno comes with ALICE
 
-        qr = qrcode.QRCode(border=1)
-        qr.add_data(text)
-        qr.make()
-        for row in qr.get_matrix():
-            console.print("".join("██" if c else "  " for c in row))
-    except ImportError:
-        from alice.deps import install_line
-
-        console.print(_("(no QR code here: the qrcode package is missing. Open the link above on the phone, or: {how})", how=install_line("app")))
+    for row in qr.modules(text):
+        console.print("".join("██" if c == "1" else "  " for c in row))
 
 
 def phone_cmd(argv: list[str]) -> int:

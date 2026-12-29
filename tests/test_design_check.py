@@ -123,12 +123,17 @@ def _browser() -> str:
 
 
 @pytest.mark.skipif(not _browser(), reason="Chromium tabanlı tarayıcı yok")
-def test_cli_screenshots_without_playwright(tmp_path, monkeypatch):
-    from alice.site import cli_screenshots
+def test_cli_capture_without_playwright(tmp_path, monkeypatch):
+    from alice.site import _cli_capture, serve
 
     monkeypatch.setenv("ALICE_CHROMIUM", _browser())
     (tmp_path / "index.html").write_text("<meta charset=utf-8><h1 style='color:red'>Merhaba</h1>", encoding="utf-8")
-    shots = cli_screenshots(tmp_path, timeout=60)
+    httpd, base = serve(tmp_path)
+    try:
+        shots = _cli_capture(base + "index.html", 60)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
     if not shots:
         pytest.skip("tarayıcı açılamadı")
     assert set(shots) == {"masaüstü", "telefon"}

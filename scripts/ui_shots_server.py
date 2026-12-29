@@ -351,7 +351,7 @@ class FakeCloud:
                     cloud.model = str(data.get("ref") or "")
                     cloud.publish({"type": "status", "sid": cloud.sid, **cloud.state()})
                     return self.reply(200, cloud.state())
-                if op == "stop":
+                if op in ("stop", "here"):
                     return self.reply(200, {"ok": True})
                 if op == "send":
                     mid = data.get("client_message_id", "")

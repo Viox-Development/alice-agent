@@ -13,7 +13,6 @@ from alice.providers.race import Lane, may_hedge
 from alice.providers.router import AllProvidersFailed, Router
 from tests.conftest import make_config
 
-FREE = ("groq", "nvidia", "cerebras")
 
 
 class Model:
