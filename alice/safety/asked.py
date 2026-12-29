@@ -15,7 +15,14 @@ reading, which is worse than no question. It counts only when all of this is so,
 from __future__ import annotations
 
 import re
+import threading
 from typing import Any
+
+# Sends the gate let through on this thread, until whoever saw the step succeed takes them for the action log. Tools run
+# on their caller's thread, so another chat's step is never among them.
+_made = threading.local()
+# "Share" and "Paylaş" open a dialog; nothing has gone to anyone yet
+_ONLY_OPENS = re.compile(r"(?<![\w])(share|paylaş)", re.I)
 
 _ORDER = {
     "send": re.compile(r"\b(gönder(ir misin|ebilir misin|iver|in|elim)?|yolla(r mısın|yabilir misin|yıver)?|"
@@ -117,7 +124,26 @@ def by_the_user(ctx: Any, verdict: Any) -> bool:
         return False
 
 
-def must_pass(ctx: Any, verdict: Any) -> None:
+def note_send(verdict: Any, where: str = "") -> None:
+    """A send button or a sending Enter, as the gate recognised it: which control and where, never what was written."""
+    action = getattr(verdict, "action", None)
+    category = getattr(verdict, "category", "")
+    if action is None or category not in ("send", "publish") or category == "publish" and _ONLY_OPENS.search(action.label):
+        return
+    what = action.keys or f"'{action.label[:60]}'"
+    place = " ".join((where or action.context).split())[:80]
+    said = f"{category}: {what}" + (f" in '{action.label[:60]}'" if action.keys and action.label else "") + (
+        f" ({place})" if place else "")
+    _made.sends = [*getattr(_made, "sends", ()), said]
+
+
+def take_sends() -> list[str]:
+    """What was noted on this thread since the last take."""
+    sends, _made.sends = list(getattr(_made, "sends", ())), []
+    return sends
+
+
+def must_pass(ctx: Any, verdict: Any, where: str = "") -> None:
     """Every way of clicking and typing goes through here: a step that needs the user's yes gets it, or is not done and
     the ToolError says so. One place, because a tool that forgot to ask was a way round the question for the others."""
     from alice.safety.gate import confirm, context_asker, stopped_text
@@ -127,3 +153,4 @@ def must_pass(ctx: Any, verdict: Any) -> None:
         answer = confirm(verdict, context_asker(ctx))
         if not answer.confirmed:
             raise ToolError(stopped_text(verdict, answer))
+    note_send(verdict, where)

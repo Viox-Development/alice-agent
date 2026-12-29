@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import re
+import shlex
 import threading
 import time
 from pathlib import Path
@@ -38,11 +39,50 @@ GITHUB_OUT = {"pr_comment", "issue_create", "review_reply", "pr_create"}
 _SEND_WORDS = re.compile(r"\b(?:send|post|publish|submit|reply|tweet|gönder|paylaş|yayınla|yanıtla)\b", re.I)
 
 
+_GH_SENDS = {"pr": ("comment", "create", "review"), "issue": ("comment", "create"), "release": ("create",), "gist": ("create",)}
+_GH_NO_SEND = {"-h", "--help", "-w", "--web", "--dry-run"}
+
+
+def command_sends(command: str) -> str:
+    """What a shell command puts in front of other people with the GitHub CLI: the kind and where ("gh pr comment 12
+    owner/repo"), never the text. "" for any other command."""
+    try:
+        lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
+        lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
+        words = list(lex)
+    except ValueError:  # quotes that don't pair: not known what it runs
+        return ""
+    found, part = [], []
+    for word in [*words, ";"]:
+        if word and not word.strip(";&|()\n"):
+            if len(part) > 2 and part[0] in ("gh", "gh.exe") and part[2] in _GH_SENDS.get(part[1], ()) \
+                    and not _GH_NO_SEND.intersection(part):
+                what = " ".join(part[:3])
+                if len(part) > 3 and re.fullmatch(r"\d+|https://github\.com/\S+", part[3]):
+                    what += " " + part[3]
+                for flag, value in zip(part, part[1:]):
+                    if flag in ("-R", "--repo"):
+                        what += " " + value
+                found.append(what)
+            part = []
+        else:
+            part.append(word)
+    return ", ".join(found)
+
+
+def log_screen(tool: str, sends_made: list[str]) -> None:
+    """Sends made with the mouse or the keyboard, once the step that made them succeeded."""
+    for said in sends_made:
+        log(tool, f"{tool} · {said}", "sent")
+
+
 def sends(tool: str, args: dict[str, Any], risk: str) -> bool:
     """Does this call put something in front of other people? A message sent by clicking (WhatsApp Web, webmail) and a comment on
     GitHub count too: "nothing was sent to anyone" was said of them."""
     if risk == "send":
         return True
+    if tool == "run_command":  # one still running in the background has not sent anything yet
+        return not args.get("background") and bool(command_sends(str(args.get("command", ""))))
     if tool == "github":
         return str(args.get("action")) in GITHUB_OUT
     if tool in ("browser", "ui_act", "reflex", "computer_task"):

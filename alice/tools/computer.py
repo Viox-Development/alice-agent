@@ -625,7 +625,9 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
         verdict = SafetyGate().check(action, label=name, role=role)
     else:
         return
-    asked.must_pass(ctx, verdict)
+    from alice.reflex.observers import foreground_title
+
+    asked.must_pass(ctx, verdict, foreground_title())
 
 
 class Computer(Tool):

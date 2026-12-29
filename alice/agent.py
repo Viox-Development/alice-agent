@@ -2670,7 +2670,12 @@ class Agent:
         self.ui.tool_start(call["id"], tool.name, summary)
         watch = self._watch(tool, args)
         started = time.time()
+        from alice import actionlog
+        from alice.safety import asked
+
+        asked.take_sends()  # what an earlier call noted and never got done
         result = self._run_tool(tool, args)
+        screen = asked.take_sends()
         self._note_read(tool, args, result)
         note =self.__dict__.get("_hook_notes", {}).pop(call["id"], "")
         if note:
@@ -2700,7 +2705,9 @@ class Agent:
             back = "\n".join(x for x in (feedback(post), verdict.get("additionalContext", "")) if x)
             if back:
                 result = replace(result, text=result.text + "\n\n[hook feedback]\n" + back)
-        self._log_outward(tool, args, summary, "failed" if result.is_error else "sent", result.text)
+        if not self._log_outward(tool, args, summary, "failed" if result.is_error else "sent", result.text) \
+                and not result.is_error:
+            actionlog.log_screen(tool.name, screen)  # a send button or Enter: the call's words didn't say it sends
         self.ui.tool_end(call["id"], tool.name, result)
         return self._fence(tool, result)
 
@@ -2803,17 +2810,20 @@ class Agent:
         return replace(result, text=guard.wrap(tool.name, result.text))
 
     @staticmethod
-    def _log_outward(tool: Tool, args: dict[str, Any], summary: str, outcome: str, detail: str = "") -> None:
-        """Write an outward action to the action log: sent, refused and blocked ones alike."""
+    def _log_outward(tool: Tool, args: dict[str, Any], summary: str, outcome: str, detail: str = "") -> bool:
+        """Write an outward action to the action log: sent, refused and blocked ones alike. True if it was written."""
         from alice import actionlog
-        from alice.actionlog import sends
 
         try:
-            if not sends(tool.name, args, tool.risk_for(args)):
-                return
+            if not actionlog.sends(tool.name, args, tool.risk_for(args)):
+                return False
         except Exception:  # noqa: BLE001 - if the risk can't be computed, logging must not break the turn
-            return
-        actionlog.log(tool.name, summary, outcome, args, detail)
+            return False
+        if tool.name == "run_command":  # the command holds the text that was sent: only the kind and where are kept
+            actionlog.log(tool.name, actionlog.command_sends(str(args.get("command", ""))) or tool.name, outcome)
+        else:
+            actionlog.log(tool.name, summary, outcome, args, detail)
+        return True
 
     def _run_tool(self, tool: Tool, args: dict[str, Any]) -> ToolResult:
         from alice.tools import screens

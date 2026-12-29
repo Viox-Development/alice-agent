@@ -1059,7 +1059,10 @@ def _ask_first(ctx: ToolContext, element_id: Any, action: str) -> None:
                 role = "password"
         except Exception:  # noqa: BLE001 - not a UI Automation element, or gone: its name has to do
             pass
-    asked.must_pass(ctx, SafetyGate().check("check" if action == "toggle" else action, label=name, role=role))
+    from alice.reflex.observers import foreground_title
+
+    asked.must_pass(ctx, SafetyGate().check("check" if action == "toggle" else action, label=name, role=role),
+                    foreground_title())
 
 
 def _with_mouse(el: Any, how: str = "click_input") -> None:

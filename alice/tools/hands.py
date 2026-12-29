@@ -421,7 +421,10 @@ def _gate(ctx: ToolContext, step: Step) -> None:
             verdict = check_key(ctx, "enter")
     else:
         return
-    asked.must_pass(ctx, verdict)
+    from alice.modes import own
+    from alice.reflex.observers import foreground_title
+
+    asked.must_pass(ctx, verdict, "" if own.hand_for(ctx) is not None else foreground_title())
 
 
 def _off_limits(ctx: ToolContext, step: Step, hand: Any = None) -> None:
