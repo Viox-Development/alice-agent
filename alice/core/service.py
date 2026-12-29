@@ -81,8 +81,22 @@ def read_state() -> dict[str, Any]:
     except (OSError, ValueError):
         return {"running": False}
     pid = data.get("pid")
-    data["running"] = bool(pid) and psutil.pid_exists(pid) and time.time() - data.get("ts", 0) < 300
+    data["running"] = bool(pid) and time.time() - data.get("ts", 0) < 300 and is_core(pid)
     return data
+
+
+def is_core(pid: Any) -> bool:
+    """Is this process a core? After a crash or a restart of the computer its number can belong to another program."""
+    pid = int(pid)
+    if pid == os.getpid():
+        return True
+    if not psutil.pid_exists(pid):
+        return False
+    try:
+        cmd = " ".join(psutil.Process(pid).cmdline()).lower()
+    except psutil.Error:
+        return False  # unreadable process: treat it as not ours
+    return "alice" in cmd and ("core" in cmd or "server account" in cmd)  # an account's core on the server
 
 
 def make_agent_runner(cfg: Config, cwd: Path | None = None) -> Callable[[str], str]:
@@ -986,15 +1000,10 @@ def lock_holder() -> int | None:
     """The pid of another live core that holds core.pid, else None."""
     try:
         pid = int((alice_home() / "core.pid").read_text().strip())
-        if pid != os.getpid() and psutil.pid_exists(pid):
-            try:
-                cmd = " ".join(psutil.Process(pid).cmdline()).lower()
-            except psutil.Error:
-                cmd = ""
-            if "alice" in cmd and "core" in cmd:
-                return pid
+        if pid != os.getpid() and is_core(pid):
+            return pid
     except (OSError, ValueError):
-        pass  # unreadable process: treat it as not ours
+        pass  # no lock file, or not a number in it
     return None
 
 
