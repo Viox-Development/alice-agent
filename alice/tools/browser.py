@@ -796,7 +796,8 @@ BUTTON_JS = """el => {
   if (b.tagName === 'A' && b.getAttribute('role') !== 'button' && /^(https?:|\\/|\\?|[\\w.-]+\\/)/i.test(b.getAttribute('href') || '')) return ['', ''];
   if (b.tagName === 'INPUT' && !['submit', 'button', 'image'].includes(b.type)) return ['', ''];
   const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || b.alt || '').trim();
-  return [t.length > 80 ? '' : t, 'button'];
+  // a long label is cut, not dropped; a long text that is no button at all says nothing about the click
+  return [t.length > 80 && !b.matches('button,[role=button],[role=menuitem],input,a') ? '' : t.slice(0, 200), 'button'];
 }"""
 FIELD_JS = """el => [(el.getAttribute('aria-label') || el.placeholder || el.name || '').slice(0, 80),
   (el.type || '').toLowerCase() === 'password' ? 'password' : 'edit']"""
@@ -806,7 +807,7 @@ SUBMIT_JS = """el => {
   const b = own || (el.tagName !== 'TEXTAREA' && el.form && el.form.querySelector('button:not([type=button]):not([type=reset]),input[type=submit],input[type=image]'));
   if (!b) return ['', ''];
   const t = (b.innerText || b.value || b.getAttribute('aria-label') || b.title || '').trim();
-  return [t.length > 80 ? '' : t, 'button'];
+  return [t.slice(0, 200), 'button'];
 }"""
 
 

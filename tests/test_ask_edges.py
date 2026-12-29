@@ -47,3 +47,10 @@ def test_python_that_deletes_asks(code):
 ])
 def test_reading_and_ordinary_pushes_do_not(args):
     assert risk(**args) == EXEC
+
+
+def test_a_long_button_label_is_cut_not_dropped():
+    from alice.tools import browser
+
+    for script in (browser.BUTTON_JS, browser.SUBMIT_JS):
+        assert "t.slice(0, 200)" in script and "'' : t," not in script
