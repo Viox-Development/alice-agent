@@ -1412,6 +1412,36 @@ def _value_end(body: str, start: int) -> int:
             pos = nl + 1
 
 
+def _section_end(text: str, start: int) -> int:
+    """Where the section whose header ends at `start` stops: the next header, indented or not. A line that starts with
+    "[" inside a multi-line array is not one: what comes before a real header is complete TOML."""
+    for m in re.finditer(r"(?m)^[ \t]*\[", text[start:]):
+        try:
+            tomllib.loads(text[:start + m.start()])
+            return start + m.start()
+        except tomllib.TOMLDecodeError:
+            pass
+    try:
+        tomllib.loads(text)
+    except tomllib.TOMLDecodeError:  # already broken: stop at the next "[", so nothing after it is touched
+        nxt = re.search(r"(?m)^\[", text[start:])
+        return start + nxt.start() if nxt else len(text)
+    return len(text)
+
+
+def _trailing_comment(assignment: str) -> str:
+    """The comment after a `key = value` assignment, with the spaces before it ("" if none). A "#" inside the value
+    is not one: the text before it does not parse on its own."""
+    for m in re.finditer("#", assignment):
+        head = assignment[:m.start()]
+        try:
+            tomllib.loads(head)
+        except tomllib.TOMLDecodeError:
+            continue
+        return assignment[len(head.rstrip()):]
+    return ""
+
+
 def agent_setting(cfg: "Config", key: str, default: Any = None) -> Any:
     """[agent] key as it is now. When config.toml was edited since this Config last looked (its time stamp changed),
     its [agent] values are copied into cfg first, so a hand edit applies without a restart and the rest of the app
@@ -1512,12 +1542,12 @@ def _set_config_value(section: str, key: str, value: Any) -> Path:
     if not sec:
         text = text.rstrip() + f"\n\n[{section}]\n{line}\n"
     else:
-        nxt = re.search(r"(?m)^\[", text[sec.end():])
-        end = sec.end() + (nxt.start() if nxt else len(text) - sec.end())
+        end = _section_end(text, sec.end())
         body = text[sec.end():end]
         m = re.compile(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=").search(body)
         if m:
-            body = body[:m.start()] + line + body[_value_end(body, m.start()):]
+            stop = _value_end(body, m.start())
+            body = body[:m.start()] + line + _trailing_comment(body[m.start():stop]) + body[stop:]
         else:
             body = f"\n{line}" + body
         text = text[:sec.end()] + body + text[end:]
@@ -1536,8 +1566,7 @@ def remove_config_value(section: str, key: str) -> bool:
         sec = _section_header(text, section)
         if not sec:
             return False
-        nxt = re.search(r"(?m)^\[", text[sec.end():])
-        end = sec.end() + (nxt.start() if nxt else len(text) - sec.end())
+        end = _section_end(text, sec.end())
         body = text[sec.end():end]
         m = re.compile(rf"(?m)^[ \t]*{re.escape(key)}[ \t]*=").search(body)
         if not m:
@@ -1561,8 +1590,7 @@ def remove_config_section(section: str) -> bool:
         sec = _section_header(text, section)
         if not sec:
             return False
-        nxt = re.search(r"(?m)^\[", text[sec.end():])
-        end = sec.end() + nxt.start() if nxt else len(text)
+        end = _section_end(text, sec.end())
         _write_config(path, (text[:sec.start()].rstrip() + "\n\n" + text[end:].lstrip()).strip() + "\n")
         return True
 
