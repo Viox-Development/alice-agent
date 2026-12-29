@@ -25,7 +25,10 @@ UNITS = {
     "kts": "knot", "ft": "feet", "fpm": "feet dakika", "m/s": "metre bölü saniye", "km/h": "kilometre saat",
     "mb": "megabayt", "gb": "gigabayt", "tb": "terabayt", "mhz": "megahertz", "ghz": "gigahertz",
     "sn": "saniye", "dk": "dakika", "sa": "saat", "ms": "milisaniye", "g": "ge", "w": "vat", "rpm": "devir",
+    "mm": "milimetre", "cm": "santimetre", "m²": "metrekare",
 }
+MONEY = {"$": "dolar", "€": "euro", "£": "sterlin", "₺": "lira"}
+_SCALE = r"(\s(?:bin|milyon|milyar|trilyon)\b)?"
 
 
 def say_int(n: int) -> str:
@@ -111,6 +114,14 @@ def _date(m: re.Match) -> str:
 
 
 _PATTERNS = [
+    # ISO date: 2026-12-29 (used to be read as three numbers with dashes)
+    (re.compile(r"(?<![\w.,/-])(\d{4})-(0[1-9]|1[0-2])-(0[1-9]|[12]\d|3[01])(?![\w-]|[.,]\d)"),
+     lambda m: f"{say_int(int(m.group(3)))} {MONTHS[int(m.group(2)) - 1]} {say_int(int(m.group(1)))}"),
+    # money: $5, ₺1.250, 5€, $2 milyon (the sign used to stay where it was written: "$beş")
+    (re.compile(r"([$€£₺])\s?(\d+(?:[.,]\d+)*)" + _SCALE + r"(?![\w'’])"),
+     lambda m: f"{_number(m.group(2))}{m.group(3) or ''} {MONEY[m.group(1)]}"),
+    (re.compile(r"(?<![\w.,])(\d+(?:[.,]\d+)*)\s?([$€£₺])(?![\w'’])"),
+     lambda m: f"{_number(m.group(1))} {MONEY[m.group(2)]}"),
     # date: 15.10.2026 / 5.1.2025 (used to be read as "fifteen million one hundred two thousand...")
     (re.compile(r"(?<![\w.,])(0?[1-9]|[12]\d|3[01])[./](0?[1-9]|1[0-2])[./](\d{4})(?![\w.,]\d)"), _date),
     # time: 14:05
