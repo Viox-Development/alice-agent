@@ -215,7 +215,7 @@ def test_risk_and_summary():
     assert t.risk_for({"action": "archive"}) == WRITE and t.risk_for({"action": "mark_read"}) == WRITE
     assert t.risk_for({"action": "search"}) == READ
     assert t.summary({"action": "send", "to": "a@x", "subject": "S"}) == "send [?] → a@x: S"
-    assert t.summary({"action": "draft", "account": "okul"}) == "draft [okul] → (cevap): "
+    assert t.summary({"action": "draft", "account": "okul"}) == "draft [okul] → (reply): "
     assert t.summary({"action": "search", "query": "is:unread"}) == "search [all] is:unread"
     assert t.summary({"action": "read", "account": "okul", "id": "m1"}) == "read [okul] m1"
 
@@ -444,7 +444,7 @@ def test_a_cloud_chat_does_not_answer_with_send_either(workdir, http, monkeypatc
     tool.cloud_only = True
     monkeypatch.setattr("alice.workspace.active", lambda: True)
     monkeypatch.setattr("alice.workspace.account", lambda: "acc")
-    assert tool.summary_for(ctx(workdir), args) == "send [?] → (cevap): "
+    assert tool.summary_for(ctx(workdir), args) == "send [?] → (reply): "
     with pytest.raises(ToolError, match="a cloud chat never sends mail"):
         tool.run(ctx(workdir), **args)
     assert http.calls == []

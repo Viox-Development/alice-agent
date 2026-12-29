@@ -757,7 +757,7 @@ class HttpRequest(Tool):
         "body": {"type": "string", "description": "Raw text request body (used instead of json)."},
         "save_to": {"type": "string", "description": "Save the response body to this file path (absolute or relative to the "
                     "working directory), e.g. 'downloads/setup.exe'."},
-        "overwrite": {"type": "boolean", "description": "save_to: replace a file that is already there. Default false."},
+        "overwrite": {"type": "boolean", "description": "save_to: replace an existing file"},
         "timeout": {"type": "integer", "description": "Timeout in seconds. Default 30."},
     }, ["url"])
 

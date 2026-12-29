@@ -1191,19 +1191,18 @@ def _same_file(a: Path, b: Path) -> bool:
 
 class FileOps(Tool):
     name = "file_ops"
-    description = ("File and folder management: move/rename (move), copy, delete and create a folder (mkdir). Use "
-                   "this instead of move/copy/del/rm in run_command: it works the same on Windows and Linux, and "
-                   "deleted items are not removed for good but moved to ALICE's trash folder (can be undone).\n"
-                   "- For several files give a paths list; destination must then be a folder.\n"
-                   "- Does not overwrite an existing target; pass overwrite=true.")
+    description = ("Moves or renames (move), copies, deletes files and folders and makes folders (mkdir). Use it instead "
+                   "of move/copy/del/rm in run_command: deleted items go to ALICE's trash folder and can be brought back.\n"
+                   "- Several files: a paths list, with a folder as destination.\n"
+                   "- An existing target is replaced only with overwrite=true.")
     parameters = obj({
         "action": {"type": "string", "enum": ["move", "copy", "delete", "mkdir"], "description": "The operation to "
                                                                                                  "perform."},
-        "path": {"type": "string", "description": "Source file/folder (for mkdir, the folder to create)."},
+        "path": {"type": "string", "description": "Source (mkdir: the folder to create)."},
         "paths": {"type": "array", "items": {"type": "string", "description": "Source path."},
-                  "description": "Several sources at once, instead of path; destination must then be a folder."},
+                  "description": "Several sources, instead of path."},
         "destination": {"type": "string", "description": "move/copy target: a new path, or a folder to put it in."},
-        "overwrite": {"type": "boolean", "description": "Overwrite the target if it exists. Default false."},
+        "overwrite": {"type": "boolean", "description": "Replace an existing target."},
     }, ["action"])
     risk = WRITE
 
