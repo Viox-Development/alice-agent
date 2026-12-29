@@ -9,8 +9,8 @@ const answer = (method, url) => {
   if (url.startsWith("/api/state")) return { session: "A", busy: false };
   return { ok: true };
 };
-const chat = async (more) => {
-  const p = await phone({ place: "web", account: "ada", own: true, answer: more || answer });
+const chat = async (more, native) => {
+  const p = await phone({ place: "web", account: "ada", own: true, answer: more || answer, more: native ? { AliceNative: native } : {} });
   p.eval('setSid("A"); S.chatBuilt = true');
   await p.wait(200);
   return p;
@@ -32,7 +32,53 @@ async function microphone(p) {
   return mic;
 }
 
+// A live call that hears through the phone's speech recognition; ears.on says whether it is listening now.
+async function call(state) {
+  const ears = { on: false, listen() { this.on = true; }, cancelListening() { this.on = false; } };
+  const p = await chat(null, ears);
+  p.win.AudioContext = class {
+    constructor() { this.currentTime = 0; }
+    createBuffer(_c, n) { return { duration: n / 24000, getChannelData: () => new Float32Array(n) }; }
+    createBufferSource() { return { connect() {}, start() {}, stop() {} }; }
+    close() {}
+  };
+  p.eval(`newCall("c1", ${JSON.stringify(state)})`);
+  return { p, ears };
+}
+
 const cases = {
+  async "mute-with-speech-recognition"() {
+    const { p, ears } = await call({ live: true, nativeMic: true });
+    p.eval("startCallListening()");
+    p.eval("toggleMute()");
+    assert.equal(ears.on, false, "muted");
+    p.eval("toggleMute()");
+    assert.equal(ears.on, true, "heard again");
+  },
+  async "her-voice-is-not-recognised-as-yours"() {
+    const { p, ears } = await call({ live: true, nativeMic: true });
+    p.eval("startCallListening()");
+    p.eval('callPcm({ id: "c1", pcm: btoa("abcd") })');
+    assert.equal(ears.on, false);
+  },
+  async "microphone-refused"() {
+    const { p, ears } = await call({ live: true });
+    p.win.navigator.mediaDevices = { getUserMedia: async () => { throw new Error("refused"); } };
+    await p.eval("startLiveMic(CALL)");
+    assert.equal(ears.on, true);
+    assert.equal(p.eval("CALL.nativeMic"), true, "listens again after each answer, and mute works");
+  },
+  async "first-task-approval"() {
+    let approvals = [];
+    const said = [];
+    const p = await chat((method, url) => (url.startsWith("/api/tasks/approvals") ? { approvals } : answer(method, url)),
+      { notify: (...a) => said.push(a) });
+    await p.eval("loadTaskAsks()");
+    p.doc.hidden = true;
+    approvals = [{ id: "1", title: "Send the report?", task: "Report" }];
+    await p.eval("loadTaskAsks()");
+    assert.equal(said.length, 1);
+  },
   async "cancel-before-permission"() {
     const p = await chat(), mic = await microphone(p);
     await p.eval("stopVoice(false)");

@@ -11,7 +11,9 @@ import pytest
 NODE = shutil.which("node")
 SCRIPT = Path(__file__).resolve().parent / "js" / "phone_fixes.js"
 CASES = ["cancel-before-permission", "last-piece-of-a-recording", "earlier-messages", "history-unreachable",
-         "queued-first-message", "late-state-of-another-chat"]
+         "queued-first-message", "late-state-of-another-chat",
+         "mute-with-speech-recognition", "her-voice-is-not-recognised-as-yours", "microphone-refused",
+         "first-task-approval"]
 
 
 @pytest.mark.skipif(NODE is None, reason="needs Node")

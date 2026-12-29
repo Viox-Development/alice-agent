@@ -2692,7 +2692,7 @@ function toggleMute() {
   const c = CALL;
   if (!c) return;
   c.muted = !c.muted;
-  if (c.live) return drawCall();  // the microphone stream sends no chunks while silent
+  if (c.live && !c.nativeMic) return drawCall();  // the microphone stream sends silence while muted
   if (c.muted) stopCallListening();
   if (!c.muted && c.mode === "listening") startCallListening();
   else drawCall();
