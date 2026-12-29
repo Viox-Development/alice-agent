@@ -261,4 +261,7 @@
     <string name="lan_old_text" formatted="true">The computer at %1$s didn\'t show that it is yours. ALICE 0.10.0 and older can\'t do that, and somebody else\'s computer can\'t either. Only go on if you are at home, on your computer\'s own network: it then gets the key to your ALICE. Once ALICE on the computer is updated, this isn\'t asked any more.</string>
     <string name="lan_other_title">Not your computer</string>
     <string name="lan_other_text" formatted="true">Something else answers at %1$s, or your ALICE has a new key. The phone gave it neither the key nor a message. If you are at home, scan the square on your computer again.</string>
+    <string name="fsi_title">Full-screen calls</string>
+    <string name="fsi_text">Android doesn\'t let ALICE show a call on the whole screen yet, so when ALICE calls you only get a notification. You can allow it in the settings.</string>
+    <string name="fsi_open">Open settings</string>
 </resources>

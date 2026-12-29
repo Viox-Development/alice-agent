@@ -16,8 +16,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.os.VibrationEffect;
 import android.os.Vibrator;
+import android.provider.Settings;
 import android.speech.RecognitionListener;
 import android.speech.RecognizerIntent;
 import android.speech.SpeechRecognizer;
@@ -88,6 +90,7 @@ public class MainActivity extends Activity {
         Updater.listener = (json) -> js("aliceUpdate", json);
         askNotificationPermission();
         EventService.start(this);
+        if (!getIntent().hasExtra("call_id")) offerFullScreenCalls();  // not over a call that is coming in
         load(getIntent());
     }
 
@@ -113,9 +116,9 @@ public class MainActivity extends Activity {
 
     private void load(Intent i) {
         String callId = i != null ? i.getStringExtra("call_id") : null;
-        if (callId != null) {
+        if (callId != null && Calls.takeOnce(this, i.getStringExtra("call_once"))) {  // from ALICE's notification
             Calls.cancel(this);
-            if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(true); setTurnScreenOn(true); }
+            overLockScreen(true);
             try {
                 pendingCall = new JSONObject().put("id", callId).put("action", i.getStringExtra("call_action")).toString();
             } catch (Exception ignored) { }
@@ -130,6 +133,11 @@ public class MainActivity extends Activity {
         pageFailed = false;
         // At home straight to the computer, otherwise through the relay server (Prefs.pick makes a network request).
         open(tab);
+    }
+
+    /** A call shows over the lock screen; nothing else of the app does. */
+    private void overLockScreen(boolean on) {
+        if (Build.VERSION.SDK_INT >= 27) { setShowWhenLocked(on); setTurnScreenOn(on); }
     }
 
     /** Pick the address, then the bundled UI or the PC's page (network requests: off the main thread). */
@@ -329,7 +337,10 @@ public class MainActivity extends Activity {
             public void onPermissionRequest(PermissionRequest r) {
                 // If the page asks for the microphone (the browser route), it depends on the app's permission.
                 ui.post(() -> {
-                    if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
+                    String from = String.valueOf(r.getOrigin());
+                    if (!Origins.same(PhoneUi.ORIGIN, from) && !Origins.same(Prefs.base(MainActivity.this), from)) {
+                        r.deny();
+                    } else if (checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
                         r.grant(new String[]{PermissionRequest.RESOURCE_AUDIO_CAPTURE});
                     } else {
                         r.deny();
@@ -419,6 +430,14 @@ public class MainActivity extends Activity {
     }
 
     @Override
+    protected void onStop() {
+        // Left for another app. A screen that is only off keeps the call: waking the phone shows it again.
+        PowerManager pm = getSystemService(PowerManager.class);
+        if (pm == null || pm.isInteractive()) overLockScreen(false);
+        super.onStop();
+    }
+
+    @Override
     protected void onDestroy() {
         Updater.listener = null;
         if (speech != null) speech.destroy();
@@ -446,6 +465,21 @@ public class MainActivity extends Activity {
         }
         fileCb.onReceiveValue(out);
         fileCb = null;
+    }
+
+    /** Android 14 on may keep full-screen calls from an app until the user allows them in its settings: offered once. */
+    private void offerFullScreenCalls() {
+        if (Build.VERSION.SDK_INT < 34 || Prefs.cloud(this) || Prefs.fullScreenOffered(this)) return;
+        NotificationManager nm = getSystemService(NotificationManager.class);
+        if (nm == null || nm.canUseFullScreenIntent()) return;
+        Prefs.setFullScreenOffered(this);
+        Views.ask(this, getString(R.string.fsi_title), getString(R.string.fsi_text), R.string.fsi_open, () -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT, Uri.parse("package:" + getPackageName())));
+            } catch (Exception ignored) {
+                // a phone without that settings page: the call still rings as a notification
+            }
+        }, null);
     }
 
     private void askNotificationPermission() {
@@ -562,7 +596,10 @@ public class MainActivity extends Activity {
             if (!bridgeAllowed()) return;
             ui.post(() -> {
                 if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
-                else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                else {
+                    getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    overLockScreen(false);
+                }
             });
         }
 
