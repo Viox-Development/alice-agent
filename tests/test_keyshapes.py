@@ -33,6 +33,12 @@ def test_every_caller_knows_the_key(key):
     assert cloud_memory._KEY.search(f"note: {key}")
 
 
+@pytest.mark.parametrize("key", ["ghp_" + A[:36], "github_pat_" + A, "sk-proj-" + A, "AIza" + A[:35], "glpat-" + A[:24],
+                                 "gsk_" + A[:44], "hf_" + A[:34]])
+def test_a_whole_key_is_masked_behind_a_letter_too(key):
+    assert key not in keyshapes.LOOSE_RX.sub("***", f"token{key}")
+
+
 @pytest.mark.parametrize("key", [k for k in KEYS if not k.startswith(("xox", "AKIA"))])
 def test_a_whole_key_is_kept_out_of_commits(key):
     assert keyshapes.SECRET_RX.search(f"+KEY = '{key}'"), key

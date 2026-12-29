@@ -25,7 +25,10 @@ LOOSE_RX = re.compile(
     r"(?<![A-Za-z0-9])(?:"
     r"gh[pousr]_[A-Za-z0-9_]{8,}|github_pat_\w{8,}|sk-[\w-]{8,}|xox[abeprs]-[\w-]{8,}|AIza[\w-]{8,}|glpat-[\w-]{8,}|"
     r"hf_[A-Za-z0-9]{8,}|gsk_[A-Za-z0-9]{8,}|csk-[A-Za-z0-9]{12,}|nvapi-[\w-]{8,}|xai-[A-Za-z0-9]{12,}|"
-    r"npm_[A-Za-z0-9]{36}|pypi-[\w-]{50,}|AKIA[0-9A-Z]{16})")
+    r"npm_[A-Za-z0-9]{36}|pypi-[\w-]{50,}|AKIA[0-9A-Z]{16})|"
+    # A whole key is one wherever it stands, also right behind a letter ("tokenghp_...")
+    r"gh[pousr]_[A-Za-z0-9]{30,}|github_pat_\w{40,}|sk-(?=[\w-]*\d)[\w-]{32,}|AIza[\w-]{35}|glpat-(?=[\w-]*\d)[\w-]{20,}|"
+    r"gsk_[A-Za-z0-9]{40,}|hf_[A-Za-z0-9]{30,}")
 
 PREFIX_RX = re.compile(
     r"^(?:gh[pousr]_|github_pat_|sk-|xox[abeprs]-|AIza|glpat-|hf_|gsk_|csk-|nvapi-|xai-|AKIA|ya29\.|eyJ)")
