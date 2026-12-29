@@ -376,7 +376,7 @@ def _tool(monkeypatch, tmp_path, answer=None, behind=False, **state):
 
     did = []
     monkeypatch.setattr(instant, "_default_actions", lambda: {
-        "scroll": lambda d, n: did.append(("scroll", d)), "key": lambda k: did.append(("key", k)),
+        "scroll": lambda d, n, *_: did.append(("scroll", d)), "key": lambda k: did.append(("key", k)),
         "focus": lambda t: did.append(("focus", t)) or t, "active": lambda: "Notes - Notepad",
         "window": lambda t, op: did.append((op, t)) or t})
     monkeypatch.setattr(instant, "front_window", lambda *a: _win("Notes - Notepad", not behind))
@@ -451,3 +451,17 @@ def test_what_is_said_at_the_end():
     q = run_instant(match_instant_command("hangi pencere aktif"), actions={"active": lambda: "Notes 'a' - Notepad"})
     assert instant.closing_words(q.report()) == "The window in front is “Notes 'a' - Notepad”."
     assert instant.closing_words("RESULT: whatever") == "" and instant.closing_words("") == ""
+
+
+@pytest.mark.parametrize("title, moved", [("Untitled - Notepad", [(50, 50)]), (None, [])])
+def test_the_wheel_goes_to_the_window_that_was_named(monkeypatch, tmp_path, title, moved):
+    from alice.tools import computer
+
+    moves = []
+    pg = type("PG", (), {"scroll": lambda self, n: None, "moveTo": lambda self, x, y: moves.append((x, y))})()
+    monkeypatch.setattr(computer, "_pyautogui", lambda: pg)
+    monkeypatch.setattr(computer, "mouse_position", lambda: (500, 500))  # over the other window
+    monkeypatch.setattr(instant, "_windows", lambda: [_win("Untitled - Notepad", True, (0, 0, 100, 100)),
+                                                      _win("Inbox - Google Chrome", False, (200, 200, 900, 900))])
+    run_instant(match_instant_command("scroll down"), title=title, trace_dir=tmp_path, actions={"focus": lambda t: t})
+    assert moves == moved

@@ -691,9 +691,10 @@ NOTCHES = {"small": 2, "": 5, "large": 15}  # of the mouse wheel
 VOLUME_PRESSES = {"small": 2, "": 5, "large": 10}  # one press is about 2%
 
 
-def _wheel(direction: str, notches: int) -> None:
+def _wheel(direction: str, notches: int, named: bool = False) -> None:
     """Turn the wheel. It goes to the window under the pointer, so a pointer that rests on the bar's microphone button
-    (or on the desktop) is first put over the window in front."""
+    (or on the desktop) is first put over the window in front.
+    named: the window in front was asked for by name, so a pointer over any other one is moved too."""
     from alice.tools.computer import _pyautogui, mouse_position
 
     from alice.reflex import observers
@@ -708,7 +709,7 @@ def _wheel(direction: str, notches: int) -> None:
         def on(rects: list[Any]) -> bool:
             return any(r and r[0] <= at[0] < r[2] and r[1] <= at[1] < r[3] for r in rects)
 
-        if on(bars) or not on(seen):
+        if on(bars) or not on([window.rect] if named else seen):
             left, top, right, bottom = window.rect
             pg.moveTo((left + right) // 2, (top + bottom) // 2)
     # Wheel delta unit: 120 = one notch on Windows, one notch on X11, one line on macOS (as in tools/computer.py).
@@ -833,7 +834,7 @@ def run_instant(plan: InstantPlan, *, mode: str = "drive", allow_irreversible: b
         clocks.mark_first_action()
         first_ms = round((time.perf_counter() - t0) * 1000, 3)
         if plan.kind == "scroll":
-            acts["scroll"](plan.arg, NOTCHES[plan.amount])
+            acts["scroll"](plan.arg, NOTCHES[plan.amount], *([True] if title else []))
             return finish(InstantResult("acted", f"scrolled {plan.arg}", plan, first_action_ms=first_ms))
         if plan.kind == "key" and plan.game:
             from alice.reflex.play import GAP
