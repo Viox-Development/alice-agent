@@ -958,6 +958,7 @@ class Chat:
         self.agent.on_compact = lambda old: sess.archive(self.sid, old)  # keep summarized messages on screen
         self.queued = False
         self.holds = 0  # requests that work with this chat right now (AppState.at)
+        self.passing = False  # opened for such requests only: the last of them closes it
         # Task results and system notes that arrived while a turn worked (#1219): each starts its own turn after this
         # one ends. Steered into the running turn they read as "the user wrote this while you were working" and the
         # chat showed them as the user's pending message.
@@ -2010,12 +2011,16 @@ class AppState:
             if chat is None:
                 raise BadRequest(400, _("no such chat"))
             chat.holds += 1
+            chat.passing = chat.passing or opened
         try:
             yield chat
         finally:
             with self._chats_lock:
                 chat.holds -= 1
-            if opened and not (keep and not (sess.sessions_dir() / f"{sid}.json").exists()):
+                if keep and not (sess.sessions_dir() / f"{sid}.json").exists():
+                    chat.passing = False
+                last = chat.passing and not chat.holds  # not "who opened it": another request may still be at it then
+            if last:
                 self._drop_if_idle(chat)
 
     def _relink_task(self, chat: Chat) -> None:

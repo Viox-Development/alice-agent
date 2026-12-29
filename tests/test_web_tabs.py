@@ -170,6 +170,17 @@ def test_a_tab_whose_chat_isnt_open_leaves_nothing_open(tabs, state):
     assert one.http.get("/api/changes", params={"sid": "../x"}).status_code == 400
 
 
+def test_the_last_of_two_requests_closes_the_chat_they_shared(tabs, state):
+    one, _two = tabs
+    first, second = state.at(one.sid), state.at(one.sid)
+    chat = first.__enter__()
+    assert second.__enter__() is chat and one.sid in state.background
+    first.__exit__(None, None, None)
+    assert one.sid in state.background  # the second still works with it
+    second.__exit__(None, None, None)
+    assert one.sid not in state.background
+
+
 def test_a_new_chat_keeps_what_its_tab_set_before_the_first_message(tabs, state, workdir):
     one, two = tabs
     (workdir / "sub").mkdir()
