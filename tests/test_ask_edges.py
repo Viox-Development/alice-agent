@@ -57,6 +57,23 @@ def test_a_message_field_stays_one_whoever_it_is_to(name, sends):
     assert sends_on_enter(name, "edit") is sends
 
 
+@pytest.mark.parametrize("command, want", [
+    ("gh -R deniz/notes pr comment 12 -b x", "gh pr comment 12 deniz/notes"),
+    ("gh.cmd issue create -t a", "gh issue create"),
+    ('& "C:\\Program Files\\GitHub CLI\\gh.exe" pr comment 4', "gh pr comment 4"),
+    ("C:\\tools\\gh.exe release create", "gh release create"),
+])
+def test_other_spellings_of_gh_are_recorded(command, want):
+    assert actionlog.command_sends(command) == want
+
+
+@pytest.mark.parametrize("args, yes", [
+    ({"name": "Reply"}, False), ({"goal": "click the Reply button"}, False), ({"goal": "reply to Deniz with a yes"}, True),
+])
+def test_opening_a_reply_box_is_no_send(args, yes):
+    assert actionlog.sends("ui_act", args, "computer") is yes
+
+
 def test_a_send_is_recorded_as_soon_as_the_input_is_in():
     from alice.tools import browser
 

@@ -36,6 +36,9 @@ def _short(v: Any, n: int) -> str:
 
 
 GITHUB_OUT = {"pr_comment", "issue_create", "review_reply", "pr_create"}
+# A "Reply" button only opens the box to write in
+_OPENS_REPLY = re.compile(r"^(reply|yanıtla)$|\b(click|press|tap)( on)?( the)? ['\"]?reply\b['\"]?( button)?|\breply button\b|"
+                          r"\byanıtla (butonu|düğmesi|tuşu)\w*", re.I)
 _SEND_WORDS = re.compile(r"\b(?:send|post|publish|submit|reply|tweet|gönder|paylaş|yayınla|yanıtla)\b", re.I)
 
 
@@ -46,6 +49,7 @@ _GH_NO_SEND = {"-h", "--help", "-w", "--web", "--dry-run"}
 def command_sends(command: str) -> str:
     """What a shell command puts in front of other people with the GitHub CLI: the kind and where ("gh pr comment 12
     owner/repo"), never the text. "" for any other command."""
+    command = re.sub(r"\\(?=[\w.])", "/", command)  # a Windows path keeps its separators through the lexer
     try:
         lex = shlex.shlex(command, posix=True, punctuation_chars=";&|()\n")
         lex.whitespace, lex.whitespace_split, lex.commenters = " \t\r", True, ""
@@ -55,7 +59,11 @@ def command_sends(command: str) -> str:
     found, part = [], []
     for word in [*words, ";"]:
         if word and not word.strip(";&|()\n"):
-            if len(part) > 2 and part[0] in ("gh", "gh.exe") and part[2] in _GH_SENDS.get(part[1], ()) \
+            if part and part[0].rsplit("/", 1)[-1].lower() in ("gh", "gh.exe", "gh.cmd"):
+                part = ["gh", *part[1:]]
+                if len(part) > 2 and part[1] in ("-R", "--repo"):
+                    part = ["gh", *part[3:], *part[1:3]]
+            if len(part) > 2 and part[0] == "gh" and part[2] in _GH_SENDS.get(part[1], ()) \
                     and not _GH_NO_SEND.intersection(part):
                 what = " ".join(part[:3])
                 if len(part) > 3 and re.fullmatch(r"\d+|https://github\.com/\S+", part[3]):
@@ -86,7 +94,8 @@ def sends(tool: str, args: dict[str, Any], risk: str) -> bool:
     if tool == "github":
         return str(args.get("action")) in GITHUB_OUT
     if tool in ("browser", "ui_act", "reflex", "computer_task"):
-        said = " ".join(str(args.get(k) or "") for k in ("goal", "task", "name", "label", "target", "text_of", "element"))
+        said = " ".join(_OPENS_REPLY.sub(" ", str(args.get(k) or "").strip())
+                        for k in ("goal", "task", "name", "label", "target", "text_of", "element"))
         return bool(_SEND_WORDS.search(said))
     return False
 
