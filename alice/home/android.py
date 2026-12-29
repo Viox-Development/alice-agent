@@ -188,7 +188,7 @@ class Device:
             return f"{self.kind}: {'on' if cur == 'Awake' else 'asleep' if cur else 'unknown'}"
         if state == "on" and cur != "Awake":
             self.shell("input keyevent KEYCODE_WAKEUP")
-        elif state == "off" and cur == "Awake":
+        elif state == "off" and cur != "Asleep":  # a screensaver ("Dreaming") is a lit screen too
             self.shell("input keyevent KEYCODE_SLEEP")
         elif state == "toggle":
             self.shell("input keyevent KEYCODE_POWER")

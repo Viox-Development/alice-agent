@@ -236,6 +236,9 @@ def test_pause_in_schedules_and_replaces(env, monkeypatch):
     assert media._timers["pause"] is second
     # When the timer fires, play_pause is pressed
     env.platform("win32")
+    from alice.extras import nowplaying
+
+    monkeypatch.setattr(nowplaying, "pause", lambda: None)  # else it pauses what this PC is really playing
     second.fn()
     assert env.presses == [(media.VK["play_pause"], 1)]
 
