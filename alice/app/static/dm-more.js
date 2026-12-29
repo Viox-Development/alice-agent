@@ -208,7 +208,7 @@ function appRow(parent) {
     const waiting = APP_WAITING.has(u.state);
     mxGo(parent, _("App"), waiting && u.latest ? `v${u.current} → v${u.latest}` : "v" + u.current, appUpdateSheet,
       { warn: waiting || u.state === "failed",
-        help: u.state === "failed" ? _("The last update failed. Tap to see why.") : u.state === "waiting" ? _("Waiting for Android's approval") : waiting ? _("An update is ready. Tap to install it.") : _("Tap to check for updates.") });
+        help: u.state === "failed" ? _("The last update failed. Tap to see why.") : u.state === "waiting" ? _("Waiting for Android's approval") : waiting ? _("An update is ready. Tap to install it.") : u.state === "store" ? _("Updates come from Google Play.") : _("Tap to check for updates.") });
   } else if (ALICE_WEB) {
     // the app's own row, off: what it would do, and the way to it
     const r = el("div", "mx-line"), w = el("div", "mx-line-w");
@@ -241,6 +241,7 @@ function appUpdateBody(c, u) {
     c.appendChild(a);
   }
   const say = {
+    store: _("Updates come from Google Play."),
     idle: _("The app looks for a new release on GitHub when it starts and once a day."),
     checking: _("Looking at GitHub…"),
     current: _("Up to date."),
@@ -262,13 +263,13 @@ function appUpdateBody(c, u) {
   }
   if (u.checked_at) c.appendChild(el("p", "sub", _("Last checked {when}", { when: new Date(u.checked_at).toLocaleString(ALICE_LOCALE) })));
   const busy = ["checking", "downloading", "verifying"].includes(u.state);
-  const label = u.state === "failed" ? _("Try again") : u.state === "waiting" ? _("Show again") : APP_WAITING.has(u.state) ? _("Update") : _("Check for updates");
+  const label = u.state === "failed" ? _("Try again") : u.state === "waiting" ? _("Show again") : u.state === "store" ? _("Open Google Play") : APP_WAITING.has(u.state) ? _("Update") : _("Check for updates");
   const row = el("div", "btns");
   const go = btn("btn p", label, () => { try { NATIVE.checkUpdate(); } catch (e) { /* none */ } });
   go.disabled = busy;
   row.append(btn("btn", _("Close"), () => closeSheet(null)), go);
   c.appendChild(row);
-  if (NATIVE.updateLog) {
+  if (NATIVE.updateLog && u.state !== "store") {
     const log = el("details", "sub");
     log.append(el("summary", "", _("Update log")));
     const pre = el("pre", "");

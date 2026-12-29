@@ -247,7 +247,7 @@ public class MainActivity extends Activity {
     private void setupWeb() {
         web = new WebView(this);
         web.setBackgroundColor(getColor(R.color.bg));
-        setContentView(web);
+        setContentView(Views.inside(this, web));
         WebSettings s = web.getSettings();
         s.setJavaScriptEnabled(true);
         s.setDomStorageEnabled(true);

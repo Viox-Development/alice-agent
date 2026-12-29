@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- true in the build for Google Play (src/play): updates come from there, not from GitHub -->
+    <bool name="from_play">false</bool>
+</resources>

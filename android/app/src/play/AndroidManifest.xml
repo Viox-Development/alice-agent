@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Laid over the app's own manifest in the build for Google Play (-Pplay, app/build.gradle). -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
+
+    <!-- Google Play updates its apps itself and takes none that do it on their own -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" tools:node="remove" />
+    <uses-permission android:name="android.permission.UPDATE_PACKAGES_WITHOUT_USER_ACTION" tools:node="remove" />
+
+    <!-- From target 36 on Android doesn't call onBackPressed unless this is off -->
+    <application android:enableOnBackInvokedCallback="false" tools:targetApi="33">
+        <receiver android:name=".UpdateReceiver" tools:node="remove" />
+    </application>
+</manifest>

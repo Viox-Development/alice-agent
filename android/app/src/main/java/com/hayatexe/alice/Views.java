@@ -1,6 +1,10 @@
 package com.hayatexe.alice;
 
 import android.app.Activity;
+import android.widget.FrameLayout;
+import android.view.WindowInsets;
+import android.os.Build;
+import android.graphics.Insets;
 import android.app.AlertDialog;
 import android.content.ClipData;
 import android.content.ClipboardManager;
@@ -44,7 +48,22 @@ final class Views {
         col.setOrientation(LinearLayout.VERTICAL);
         col.setPadding(dp(24), dp(top), dp(24), dp(32));
         sv.addView(col);
-        a.setContentView(sv);
+        a.setContentView(inside(a, sv));
+    }
+
+    /** From target 35 on Android draws the app under its bars, the camera's cutout and the keyboard: the view then sits in a
+     *  frame that keeps clear of them. Below that the system does it, and the view is used as it is. */
+    static View inside(Activity a, View v) {
+        if (Build.VERSION.SDK_INT < 35 || a.getApplicationInfo().targetSdkVersion < 35) return v;
+        FrameLayout frame = new FrameLayout(a);
+        frame.setBackgroundColor(a.getColor(R.color.bg));
+        frame.addView(v, new FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+        frame.setOnApplyWindowInsetsListener((box, all) -> {
+            Insets in = all.getInsets(WindowInsets.Type.systemBars() | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+            box.setPadding(in.left, in.top, in.right, in.bottom);
+            return WindowInsets.CONSUMED;
+        });
+        return frame;
     }
 
     int dp(int v) { return Math.round(v * a.getResources().getDisplayMetrics().density); }

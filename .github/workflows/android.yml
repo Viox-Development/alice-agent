@@ -76,6 +76,21 @@ jobs:
       - name: Test and build the APK
         run: ./gradlew --no-daemon testDebugUnitTest assembleRelease
       - run: cp app/build/outputs/apk/release/app-release.apk ALICE.apk
+      - name: The bundle for Google Play
+        # The same app without its own updater (app/src/play), signed with the same key; uploaded to Play Console by hand.
+        run: |
+          mv app/build/outputs "$RUNNER_TEMP/outputs"
+          ./gradlew --no-daemon bundleRelease -Pplay
+          cp app/build/outputs/bundle/release/app-release.aab ALICE.aab
+          rm -rf app/build/outputs && mv "$RUNNER_TEMP/outputs" app/build/outputs
+          M=$(find app/build/intermediates/bundle_manifest app/build/intermediates/packaged_manifests app/build/intermediates/merged_manifest -name AndroidManifest.xml 2>/dev/null | head -1)
+          grep -oE 'targetSdkVersion="[0-9]+"|versionCode="[0-9]+"|versionName="[^"]+"' "$M"
+          grep -q 'targetSdkVersion="36"' "$M"
+          ! grep -E 'REQUEST_INSTALL_PACKAGES|UPDATE_PACKAGES_WITHOUT' "$M"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ALICE-aab
+          path: android/ALICE.aab
       - name: The phone UI is in the APK
         run: |
           unzip -l ALICE.apk > "$RUNNER_TEMP/apk.txt"

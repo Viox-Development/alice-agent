@@ -39,7 +39,10 @@ def bundlePhoneUi = tasks.register("bundlePhoneUi", BundlePhoneUi) {
 def ciBuild = (System.getenv("GITHUB_RUN_NUMBER") ?: "1").toInteger()
 def coreVersion = (rootProject.file("../alice/__init__.py").text =~ /__version__\s*=\s*"([^"]+)"/)[0][1]
 def tag = System.getenv("TAG") ?: ""
-def appVersionName = tag ==~ /v\d+\.\d+\.\d+.*/ ? tag.substring(1) : "${coreVersion}-ci.${ciBuild}"
+// ./gradlew bundleRelease -Pplay: the app for Google Play (src/play). Play takes new apps from target 36 on and none that
+// updates itself, so this one leaves updates to Play; the APK on GitHub stays as it is.
+def play = project.hasProperty("play")
+def appVersionName = play && !tag ? coreVersion : tag ==~ /v\d+\.\d+\.\d+.*/ ? tag.substring(1) : "${coreVersion}-ci.${ciBuild}"
 
 android {
     namespace "com.hayatexe.alice"
@@ -49,7 +52,7 @@ android {
         applicationId "com.hayatexe.alice"
         minSdk 26
         // With 35 Android forces edge-to-edge drawing; 34, because the page doesn't handle the safe areas itself.
-        targetSdk 34
+        targetSdk play ? 36 : 34  // from 35 on MainActivity and Views keep clear of the bars (Views.inside)
         versionCode ciBuild
         versionName appVersionName
     }
@@ -88,6 +91,12 @@ android {
         main {
             // a plain folder (AGP 9 takes no Provider here); preBuild depends on the task that fills it
             assets.srcDir(layout.buildDirectory.dir("generated/phone-ui").get().asFile)
+        }
+        if (play) {
+            release {
+                manifest.srcFile "src/play/AndroidManifest.xml"
+                res.srcDir "src/play/res"
+            }
         }
     }
 }

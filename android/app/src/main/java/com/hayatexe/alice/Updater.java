@@ -78,6 +78,10 @@ final class Updater {
      */
     static void check(Context c, boolean interactive) {
         Context app = c.getApplicationContext();
+        if (app.getResources().getBoolean(R.bool.from_play)) {  // Google Play updates it: a tap on Update opens its page there
+            if (interactive) openPlay(app);
+            return;
+        }
         synchronized (Updater.class) {  // two taps, or a tap and the daily look, never start two
             long now = System.currentTimeMillis();
             UpdateFlow.Next next = UpdateFlow.next(interactive, busy, sp(app).getLong("out_at", 0), alive(app),
@@ -171,10 +175,24 @@ final class Updater {
     /** Android has answered: nothing is out any more. */
     static void ended(Context c) { forget(c); }
 
+    private static void openPlay(Context c) {
+        String id = "details?id=" + c.getPackageName();
+        for (String at : new String[]{"market://" + id, "https://play.google.com/store/apps/" + id}) {
+            try {
+                c.startActivity(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse(at)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+                return;
+            } catch (android.content.ActivityNotFoundException ignored) { }
+        }
+    }
+
     /** The page's view of the update (AliceNative.updateState). */
     static String stateJson(Context c) {
         JSONObject s = state;
         try {
+            if (c.getResources().getBoolean(R.bool.from_play)) {
+                return new JSONObject().put("state", "store").put("current", versionName(c)).put("current_code", versionCode(c))
+                        .put("part", "app").toString();
+            }
             if (s.length() == 0) {
                 s = new JSONObject().put("state", "idle");
                 String err = sp(c).getString("last_error", "");
