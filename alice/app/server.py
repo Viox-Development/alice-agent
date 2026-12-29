@@ -2618,21 +2618,22 @@ class AppState:
     def tools_switch(self, d: dict[str, Any]) -> tuple[dict[str, Any], int]:
         """Turn one tool, or every tool of one MCP server (name "mcp__<server>__*"), on or off (#1158). The list is
         [agent] tools_off in config.toml, which every chat and the core read again at each turn."""
-        from alice.config import set_config_value
+        from alice.config import _WRITE_LOCK, set_config_value
 
         name, on = str(d.get("name", "")).strip(), bool(d.get("on"))
-        off = self.agent.tools_off()
-        known = name in self.agent.tools or (name.startswith("mcp__") and name.endswith("__*") and any(
-            t.startswith(name[:-1]) for t in self.agent.tools))
-        if not known and not (on and name in off):  # one that is gone can still be taken off the list
-            return {"ok": False, "error": _("no such tool: {name}", name=name)}, 404
-        if on and name not in off and tool_is_off(name, off):
-            return {"ok": False, "error": _("{name} is off with its whole MCP server; turn the server on first",
-                                            name=name)}, 400
-        new = [o for o in off if o != name] + ([] if on else [name])
-        self.cfg.data.setdefault("agent", {})["tools_off"] = new
-        set_config_value("agent", "tools_off", new)
-        return {"ok": True}, 200
+        with _WRITE_LOCK:  # read and write in one piece: two switches at once lost one of them
+            off = self.agent.tools_off()
+            known = name in self.agent.tools or (name.startswith("mcp__") and name.endswith("__*") and any(
+                t.startswith(name[:-1]) for t in self.agent.tools))
+            if not known and not (on and name in off):  # one that is gone can still be taken off the list
+                return {"ok": False, "error": _("no such tool: {name}", name=name)}, 404
+            if on and name not in off and tool_is_off(name, off):
+                return {"ok": False, "error": _("{name} is off with its whole MCP server; turn the server on first",
+                                                name=name)}, 400
+            new = [o for o in off if o != name] + ([] if on else [name])
+            self.cfg.data.setdefault("agent", {})["tools_off"] = new
+            set_config_value("agent", "tools_off", new)
+            return {"ok": True}, 200
 
     def subagents_view(self, chat: Chat | None = None) -> dict[str, Any]:
         """Agents panel: the chat's subagents (the front one's without it) and custom subagent definitions."""
@@ -6101,7 +6102,11 @@ def make_handler(state: AppState):
                 except ValueError as e:  # invalid message index: client error
                     return self._json({"ok": False, "error": str(e)}, 400)
                 return self._json({"ok": True, **out, "history": state.history_for(sid), **state.status(sid)})
-            ok = revert_change(chat.agent.checkpoints, str(d.get("path", "")))
+            path = str(d.get("path", ""))
+            try:
+                ok = revert_change(chat.agent.checkpoints, path)
+            except OSError as e:  # open in another program, or write-protected
+                return self._json({"ok": False, "error": _("could not restore: {path} ({error})", path=path, error=e)}, 500)
             return self._json({"ok": ok, "changes": session_changes(chat.agent.checkpoints, chat.ctx.cwd)}, 200 if ok else 404)
 
         # -------------------------------------------------------------- POST
