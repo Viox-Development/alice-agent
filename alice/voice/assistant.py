@@ -706,6 +706,9 @@ class VoiceAssistant:
             voice_log(f"follow-up: audio straight to the live model ({audio.seconds:.1f} s of audio, not transcribed)")
             if ptt:
                 self._learn_voice(audio, sure=True)
+                if self.muted:  # the key ends "Alice sus" here too, else the answer came and she stayed silent after it
+                    self.muted = False
+                    voice_log("hush lifted")
             self._live_q_at = time.monotonic()
             self._live_q = queue.Queue()
             self._pre_text = (None, True)
@@ -1000,7 +1003,10 @@ class VoiceAssistant:
             if e.limited:
                 # Quota exhausted: instead of showing the same English error every 5 minutes, use the normal voice path for an hour.
                 self._live_down = time.monotonic() + LIVE_LIMIT_WAIT
-                self._trouble(_("The Gemini live voice quota is used up; for an hour I'll carry on with the normal voice path (STT + model + TTS)."))
+                chatgpt = "chatgpt" in type(getattr(self.live, "active", self.live)).__module__
+                self._trouble(_("The ChatGPT live voice limit is reached; for an hour I'll carry on with the normal voice path (STT + model + TTS).")
+                              if chatgpt else
+                              _("The Gemini live voice quota is used up; for an hour I'll carry on with the normal voice path (STT + model + TTS)."))
             else:
                 self._live_down = time.monotonic() + 300  # carry on with the normal path for 5 min
                 # the raw error is in the voice_log line above; the screen gets what happened and what to do

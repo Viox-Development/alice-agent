@@ -33,8 +33,8 @@ _GOES_ON = {"ve", "sonra", "then", "and", "bir", "bi", "the"}  # more is coming:
 _COUNT = {"iki": 2, "uc": 3, "dort": 4, "bes": 5, "two": 2, "twice": 2, "three": 3, "four": 4, "five": 5,
           "2": 2, "3": 3, "4": 4, "5": 5}
 
-_GAME = re.compile(r"(?<!\d)2048(?!\d)|\b(1024|tetris|tetrio|snake|yilan oyunu|pac ?man|threes|sokoban|labirent|maze|frogger|crossy road|"
-                   r"columns|dr\.? ?mario)\b")
+_GAME = re.compile(r"(?<!\d)2048(?!\d)|\b(1024|tetris|tetrio|snake|yilan oyunu|pac ?man|threes|sokoban|frogger|crossy road|"
+                   r"dr\.? ?mario)\b")
 # The game is only talked about there: a video, a search, an article, its source code.
 _ABOUT = re.compile(r"\b(youtube|twitch|kick|vimeo|wikipedia|vikipedi|google search|google'?da ara|reddit|github|gitlab|"
                     r"stack overflow|bing|duckduckgo|discord|whatsapp|telegram|gmail|outlook|steam|nasil|how to|"
@@ -51,6 +51,8 @@ def directions(text: str) -> list[str]:
     words = re.sub(r" (m[iu]s[iu]n([iu]z)?)\b", r"\1", re.sub(r"[^\w']+", " ", norm(text or ""))).split()
     if not words or len(words) > 4 * MOVES or words[-1] in _GOES_ON:
         return []
+    if "right" in words and set(words) <= {"right", "now", "ok", "okay", "alice", "then"} and len(words) > 1:
+        return []  # "right now", "ok, right": talk, not a move
     out: list[str] = []
     times = 1
     for word in words:

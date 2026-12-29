@@ -820,14 +820,13 @@ class TTSRouter:
 
     def warm_up(self) -> None:
         """Load the local voice model onto the GPU in the background so the first answer doesn't wait 20-25 s."""
-        load = getattr(self.local, "_load", None)
-        if load is None or self.policy().get("local_gpu") is False:
+        load = getattr(self.local, "ensure_server", None)
+        if load is None or self.policy().get("local_gpu") is False or self.order()[0] is not self.local:
             return
 
         def run() -> None:
             try:
-                with self.local._lock:
-                    load()
+                load()
             except Exception:  # noqa: BLE001 - if warm-up fails, it loads on the first sentence
                 pass
 

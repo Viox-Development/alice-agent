@@ -3065,6 +3065,7 @@
  "The ALICE core checks every few minutes; fixes arrive in the chat that opened the PR.": "Kontrolleri ALICE çekirdeği birkaç dakikada bir yapar; düzeltmeler PR'ı açan sohbete gelir.",
  "The ALICE server you run, or 127.0.0.1 for a test": "Çalıştırdığın ALICE sunucusu, deneme için 127.0.0.1",
  "The Android app comes from GitHub Releases ({url}) and updates itself from there, also with this computer off.": "Android uygulaması GitHub Releases'tan gelir ({url}) ve bu bilgisayar kapalıyken de kendini oradan günceller.",
+ "The ChatGPT live voice limit is reached; for an hour I'll carry on with the normal voice path (STT + model + TTS).": "ChatGPT canlı ses sınırına ulaşıldı; bir saat boyunca normal ses yoluyla (yazıya çevirme + model + seslendirme) devam edeceğim.",
  "The DCS listener did not start": "DCS dinleyicisi başlamadı",
  "The Gemini balance is empty. Top it up at aistudio.google.com/billing.": "Gemini bakiyen bitmiş. aistudio.google.com/billing adresinden yükleyebilirsin.",
  "The Gemini live voice quota is used up; for an hour I'll carry on with the normal voice path (STT + model + TTS).": "Gemini canlı ses kotası doldu; bir saat normal sesli yolla (STT + model + TTS) devam ediyorum.",

@@ -597,7 +597,8 @@ def _run(cfg, argv) -> int:
                         emit=lambda s: console.print(f"[dim]  {escape(s)}[/]"), 
                         live=with_one_model(cfg, agent, make_live(cfg, agent), voice_log),
                         end_silence=float(v.get("end_silence", 0.5)), **live_text_options(v),
-                        speaker_gate=SpeakerGate.load(cfg, log=voice_log), social=SocialWatch(cfg, log=voice_log).reason)
+                        speaker_gate=SpeakerGate.load(cfg, log=voice_log), social=SocialWatch(cfg, log=voice_log).reason,
+                        social_ptt=v.get("social_mode", "wake") == "ptt")
     keys = _("push-to-talk: {key}", key=va.ptt_key) if va.ptt_key else ""
     wake = "'Hey Alice'" if va.wake_phrase or va.wake_model else ""
     console.print(_("[bold magenta]ALICE[/] listening ({how}). [dim]Ctrl+C to quit[/]", how=", ".join(filter(None, [keys, wake]))))

@@ -504,14 +504,13 @@ def test_router_warm_up_loads_the_local_model_in_the_background():
 
     class Local:
         name = "chatterbox"
-        _lock = threading.Lock()
 
-        def _load(self):
-            loaded.append(self._lock.locked())
+        def ensure_server(self):  # the one local engine has this; a `_load` that none has was looked for
+            loaded.append(1)
 
     router(None, Local()).warm_up()
     _join_warm()
-    assert loaded == [True]
+    assert loaded == [1]
 
 
 def test_router_warm_up_skips_in_flight_and_without_a_loader_and_swallows_errors():
@@ -519,9 +518,8 @@ def test_router_warm_up_skips_in_flight_and_without_a_loader_and_swallows_errors
 
     class Local:
         name = "chatterbox"
-        _lock = threading.Lock()
 
-        def _load(self):
+        def ensure_server(self):
             calls.append(1)
             raise RuntimeError("CUDA out of memory")
 

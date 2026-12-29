@@ -108,7 +108,7 @@ _SITE_EN = re.compile(r"^(?:open(?: up)?|go to|visit|launch) (?P<name>.+?)(?: we
 _CASE = re.compile(r"(?:'(?:y|n)?[iuae]|(?<=[a-z0-9])(?:y|n)?[iuae])$")
 
 _ENGINE = "|".join(sorted(_SEARCH, key=len, reverse=True))
-_SEARCH_TR = re.compile(rf"^(?P<site>{_ENGINE})(?:(?:'?[dt][ae]n?)|(?:'?y?[iu])? (?:ac(?: ve)?|acip)) (?P<q>.+) (?:ara|arat)$")
+_SEARCH_TR = re.compile(rf"^(?P<site>{_ENGINE})(?:(?:'?[dt][ae]n?| [dt][ae](?! vinci))|(?:'?y?[iu])? (?:ac(?: ve)?|acip)) (?P<q>.+) (?:ara|arat)$")
 _SEARCH_EN = [re.compile(rf"^search (?:on )?(?P<site>{_ENGINE}) for (?P<q>.+)$"),
               re.compile(rf"^(?:open|go to) (?P<site>{_ENGINE}) and search (?:for )?(?P<q>.+)$"),
               re.compile(rf"^search (?:for )?(?P<q>.+) on (?P<site>{_ENGINE})$")]
