@@ -1721,6 +1721,17 @@ async function loadProjects() {
 }
 function renderProjects() {}  // dm-create.js has it
 function drawProjects() {}  // dm-create.js has it
+// A question of a team is answered once: not by a second tap, not from the box a new drawing made, not from the other
+// screen that shows it. A refused answer can be sent again.
+const ANSWERED = new Set();
+async function answerProject(pid, qid, text) {
+  const key = pid + ":" + qid;
+  if (ANSWERED.has(key)) return false;
+  ANSWERED.add(key);
+  const r = await api("/api/project/action", { id: pid, action: "answer", name: qid, text });
+  if (!r || !r.ok) { ANSWERED.delete(key); toast((r && r.error) || _("failed")); return false; }
+  return true;
+}
 function askBox(pid, q) {
   const box = el("div", "ask");
   const p = el("div");
@@ -1731,9 +1742,7 @@ function askBox(pid, q) {
   const go = el("button", "", _("Send"));
   const sendIt = async () => {
     const t = inp.value.trim();
-    if (!t) return;
-    const r = await api("/api/project/action", { id: pid, action: "answer", name: q.id, text: t });
-    if (!r || !r.ok) return toast((r && r.error) || _("failed"));
+    if (!t || !(await answerProject(pid, q.id, t))) return;
     toast(_("Answer sent"));
     loadProjects();
   };
@@ -2292,9 +2301,7 @@ async function drawPending(body) {
       inp.placeholder = _("Your answer…");
       const go = btn("", _("Send"), async () => {
         const t = inp.value.trim();
-        if (!t) return;
-        const r = await api("/api/project/action", { id: p.id, action: "answer", name: q.id, text: t });
-        if (!r || !r.ok) return toast((r && r.error) || _("failed"));
+        if (!t || !(await answerProject(p.id, q.id, t))) return;
         box.classList.add("done");
         loadProjects();
       });

@@ -52,3 +52,39 @@ def test_waiting_questions_stay_while_the_computer_is_out_of_reach():
       await p.win.loadProjects(); await p.settle();
       eq([p.$("#projBadge").hidden, p.eval("S.projects.length")], [false, 1]);
     """)
+
+
+def test_an_answer_to_a_project_question_goes_out_once():
+    page(r"""
+      await open();
+      let done; routes["/api/project/action"] = () => new Promise((r) => { done = r; });
+      p.eval('show("proj"); openProject({ id: "p1", title: "T" })'); await p.settle();
+      const send = async (box, text) => { box.querySelector("input").value = text; await p.tap("Send", box); };
+      await send(p.$(".ask"), "this"); await send(p.$(".ask"), "this");
+      eq(sent("/api/project/action").length, 1, "tapped twice");
+      p.eval("STACK.proj[STACK.proj.length - 1].refresh()"); await p.settle();
+      await send(p.$(".ask"), "this");
+      eq(sent("/api/project/action").length, 1, "drawn again meanwhile");
+      done({ ok: false, error: "no" }); await p.settle();
+      await send(p.$(".ask"), "this");
+      eq(sent("/api/project/action").length, 2, "refused: it can be sent again");
+      done({ ok: true }); await p.settle();
+      await send(p.$(".ask"), "this");
+      eq(sent("/api/project/action").length, 2, "taken");
+    """)
+
+
+def test_the_waiting_screen_sends_an_answer_once():
+    page(r"""
+      await open();
+      await p.win.loadProjects(); await p.settle();
+      let done; routes["/api/project/action"] = () => new Promise((r) => { done = r; });
+      p.eval('show("bell"); DM.tasksTab = "pending"; renderBell()'); await p.settle();
+      const box = p.$(".ask2");
+      box.querySelector("input").value = "this";
+      await p.tap("Send", box); await p.tap("Send", box);
+      eq(sent("/api/project/action").length, 1);
+      done({ ok: false, error: "no" }); await p.settle();
+      await p.tap("Send", box);
+      eq(sent("/api/project/action").length, 2, "refused: it can be sent again");
+    """)
