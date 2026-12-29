@@ -527,7 +527,8 @@ def _save(sid: str, agent: Agent, ctx: ToolContext) -> None:
     from alice import session as sess
 
     sess.save(sid, agent.messages, ctx.cwd, sess.load_extra(sid))
-    if agent.checkpoints:
+    # Also when they were dropped (summarized, rewound): a resumed chat would get the old ones at the wrong messages.
+    if agent.checkpoints or sess.checkpoints_path(sid).exists():
         sess.save_checkpoints(sid, agent.checkpoints)
 
 

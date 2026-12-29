@@ -627,3 +627,28 @@ def test_brain_sees_images_follows_the_model_serving_this_chat(workdir):
     assert not agent._brain_sees_images()  # a model picked for the chat wins over last_ref
     r.role_overrides[agent.role] = ["c:claude-x"]
     assert agent._brain_sees_images()
+
+
+def test_compact_keeps_the_users_request_not_a_background_report(workdir):
+    # A long tool chain started by a background task's report: the report is not what the user asked for.
+    agent, _, _ = make_agent(workdir, script=["# Summary\nsorting the photos is under way"], compact_at_tokens=16000,
+                             compact_shared_cache=False)
+    agent.messages += [{"role": "user", "content": "sort the photos, keep the originals"},
+                       {"role": "assistant", "content": "started a helper"},
+                       {"role": "user", "content": "[Session finished] helper done", "_kind": "task_result"}]
+    for i in range(12):
+        agent.messages += [{"role": "assistant", "content": "", "tool_calls": [call("peek", {}, f"c{i}")]},
+                           {"role": "tool", "tool_call_id": f"c{i}", "name": "peek", "content": "x" * 8000}]
+    assert agent.compact() is True
+    head = agent.messages[1]["content"]
+    ongoing = head.split("## Ongoing work: the user's latest request (verbatim)", 1)[1]
+    assert "sort the photos, keep the originals" in ongoing and "helper done" not in ongoing
+
+
+def test_the_request_after_compaction_skips_the_limit_resume_but_keeps_a_tasks_instructions(workdir):
+    from alice.agent import _last_request
+    from alice.limitwait import RESUME_TEXT
+
+    task = {"role": "user", "content": "check every link in the docs", "_kind": "system_note"}
+    resume = {"role": "user", "content": RESUME_TEXT, "_kind": "system_note"}
+    assert _last_request([task, resume]) == "check every link in the docs"
