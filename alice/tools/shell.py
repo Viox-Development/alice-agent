@@ -483,6 +483,7 @@ class RunCommand(Tool):
             procs: dict[int, BgProc] = ctx.state.setdefault("bg_procs", {})
             proc = procs[pop.pid] = BgProc(pop.pid, command, pop, log, time.time(), notify=can_background(ctx),
                                            git=git_before, folder=Path(wd))
+            _record_sent(proc)
             time.sleep(1.5)
             head = log.read_bytes().decode("utf-8", errors="replace")[-2000:]
             state = "running" if pop.poll() is None else f"finished (code {pop.returncode})"
@@ -769,6 +770,22 @@ def _watch(ctx: ToolContext, proc: BgProc) -> None:
             idle()
 
     threading.Thread(target=run, daemon=True, name=f"alice-proc-{proc.pid}").start()
+
+
+def _record_sent(proc: BgProc) -> None:
+    """A background command that sends (gh pr comment) goes on the sent record once it has ended well. As for one the turn
+    waits for, only the kind and where are kept, not the text."""
+    from alice import actionlog
+
+    said = actionlog.command_sends(proc.command)
+    if not said:
+        return
+
+    def run() -> None:
+        if proc.popen.wait() == 0:
+            actionlog.log("run_command", said, "sent")
+
+    threading.Thread(target=run, daemon=True, name=f"alice-sent-{proc.pid}").start()
 
 
 def pending(ctx: ToolContext) -> bool:
