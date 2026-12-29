@@ -325,6 +325,8 @@ def type_text(text: str, interval: float = 0.01) -> None:
     """interval: seconds between typed characters (the Drive speed, #1375)."""
     from alice.modes import own
 
+    text = text.replace("\r\n", "\n").replace("\r", "\n")  # a bare "\r" typed key by key is Enter
+
     if own.typed(text, 0.0, lambda: type_text(text, interval)):
         return
     pg = _pyautogui()
@@ -623,7 +625,7 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
         from alice.modes import own
 
         # Her own hand presses Enter for a new line (the other way pastes it): that may send what is written
-        if verdict.allowed and "\n" in text and own.hand_for(ctx) is not None:
+        if verdict.allowed and ("\n" in text or "\r" in text) and own.hand_for(ctx) is not None:
             verdict = hands.check_key(ctx, "enter")
     elif action in ("click", "double_click", "right_click", "middle_click", "drag"):
         if not name and at is not None:
