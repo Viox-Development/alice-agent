@@ -37,6 +37,7 @@ global._ = (s) => s;
 global.toast = (t) => out.toasts.push(t);
 global.autosize = () => {}; global.drawAttachments = () => {}; global.updateComposer = () => {};
 global.phoneCommand = async () => null;
+global.echoSend = global.echoTaken = global.echoRefused = () => {};  // test_phone_live_stream.py has these
 global.setSid = (sid) => { S.sid = sid; };
 global.applyStatus = () => {};
 const answers = [];  // each request waits here until the test answers it

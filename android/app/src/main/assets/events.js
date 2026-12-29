@@ -59,7 +59,7 @@
         if (this.readyState !== 1) return;  // closed by what it was told
         if (!line) { this._send(); continue; }
         const at = line.indexOf(":");
-        if (at === 0) continue;  // a comment: the server's sign of life
+        if (at === 0) { this._fire(new Event("beat")); continue; }  // a comment, the server's sign of life: the page learns that the stream lives
         const field = at < 0 ? line : line.slice(0, at);
         let value = at < 0 ? "" : line.slice(at + 1);
         if (value[0] === " ") value = value.slice(1);

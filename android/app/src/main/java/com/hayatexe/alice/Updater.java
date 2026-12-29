@@ -78,11 +78,19 @@ final class Updater {
      */
     static void check(Context c, boolean interactive) {
         Context app = c.getApplicationContext();
-        if (busy) return;
-        long now = System.currentTimeMillis();
-        if (!interactive && !UpdateFlow.due(now, sp(app).getLong("last_auto", 0))) return;
-        if (!interactive) sp(app).edit().putLong("last_auto", now).apply();
-        busy = true;
+        synchronized (Updater.class) {  // two taps, or a tap and the daily look, never start two
+            long now = System.currentTimeMillis();
+            UpdateFlow.Next next = UpdateFlow.next(interactive, busy, sp(app).getLong("out_at", 0), alive(app),
+                    !sp(app).getString("out_ask", "").isEmpty(), now);
+            if (next == UpdateFlow.Next.WAIT) {
+                if (interactive) toast(app, app.getString(R.string.update_under_way));
+                return;
+            }
+            if (next == UpdateFlow.Next.SHOW_AGAIN && showAgain(app)) return;
+            if (!interactive && !UpdateFlow.due(now, sp(app).getLong("last_auto", 0))) return;
+            if (!interactive) sp(app).edit().putLong("last_auto", now).apply();
+            busy = true;
+        }
         new Thread(() -> {
             try {
                 run(app, interactive);
@@ -94,6 +102,75 @@ final class Updater {
         }, "alice-update").start();
     }
 
+    // ---- the install that Android has: kept in the preferences, as the app may be closed while Android asks
+    private static int out(Context c) { return sp(c).getInt("out_id", -1); }
+
+    /** Does Android still have the install that was handed over? */
+    private static boolean alive(Context c) {
+        int id = out(c);
+        try {
+            return id >= 0 && c.getPackageManager().getPackageInstaller().getSessionInfo(id) != null;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Is this answer about the install that is out? An older one that was given up answers too. */
+    static boolean mine(Context c, int id) { return id >= 0 && id == out(c); }
+
+    private static void forget(Context c) {
+        sp(c).edit().remove("out_id").remove("out_at").remove("out_ask").apply();
+        NotificationManager nm = c.getSystemService(NotificationManager.class);
+        if (nm != null) nm.cancel(ID_UPDATE);  // its "tap to install" leads nowhere now
+    }
+
+    /** Give up every install of this app's that never ended: Android keeps them, with the whole file, for days. */
+    private static void giveUpOld(Context c) {
+        forget(c);  // first: giving one up is answered with "cancelled", which is nothing to tell the user
+        PackageInstaller pi = c.getPackageManager().getPackageInstaller();
+        for (PackageInstaller.SessionInfo s : pi.getMySessions()) {
+            try {
+                pi.abandonSession(s.getSessionId());
+                log(c, "gave up an unfinished install (" + s.getSessionId() + ")");
+            } catch (RuntimeException e) {
+                log(c, "could not give up install " + s.getSessionId() + ": " + e.getMessage());
+            }
+        }
+    }
+
+    /** Android waits for the user: its question is kept, shown now if ALICE is in front, else behind a notification. */
+    static void asking(Context c, Intent confirm) {
+        sp(c).edit().putString("out_ask", confirm.toUri(Intent.URI_INTENT_SCHEME)).apply();
+        String latest = sp(c).getString("out_name", "");
+        set(c, "waiting", null, "latest", latest);
+        if (open(c, confirm)) return;
+        notify(c, c.getString(R.string.update_waiting_title), c.getString(R.string.update_waiting_body), confirm);
+    }
+
+    private static boolean showAgain(Context c) {
+        try {
+            Intent confirm = Intent.parseUri(sp(c).getString("out_ask", ""), Intent.URI_INTENT_SCHEME);
+            log(c, "showing Android's question again");
+            set(c, "waiting", null, "latest", sp(c).getString("out_name", ""));
+            return open(c, confirm);
+        } catch (Exception e) {
+            return false;  // not to be read any more: the update starts over
+        }
+    }
+
+    private static boolean open(Context c, Intent confirm) {
+        if (!MainActivity.visible) return false;
+        try {
+            c.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK));
+            return true;
+        } catch (RuntimeException e) {
+            return false;
+        }
+    }
+
+    /** Android has answered: nothing is out any more. */
+    static void ended(Context c) { forget(c); }
+
     /** The page's view of the update (AliceNative.updateState). */
     static String stateJson(Context c) {
         JSONObject s = state;
@@ -101,7 +178,9 @@ final class Updater {
             if (s.length() == 0) {
                 s = new JSONObject().put("state", "idle");
                 String err = sp(c).getString("last_error", "");
-                if (!err.isEmpty()) s.put("state", "failed").put("error", err).put("latest", sp(c).getString("last_target", ""));
+                if (!sp(c).getString("out_ask", "").isEmpty() && alive(c)) {  // asked before the app was closed
+                    s.put("state", "waiting").put("latest", sp(c).getString("out_name", ""));
+                } else if (!err.isEmpty()) s.put("state", "failed").put("error", err).put("latest", sp(c).getString("last_target", ""));
             }
             s.put("current", versionName(c)).put("current_code", versionCode(c)).put("part", "app")
                     .put("checked_at", sp(c).getLong("checked_at", 0));
@@ -159,7 +238,7 @@ final class Updater {
         File apk = download(c, r, sha);
         log(c, "checksum ok (" + sha.substring(0, 12) + "…), installing");
         set(c, "installing", r);
-        install(c, apk);
+        install(c, apk, r.version);
     }
 
     private static void fail(Context c, Exception e, boolean interactive) {
@@ -193,6 +272,7 @@ final class Updater {
         log(c, "running " + versionName(c) + " (" + versionCode(c) + ")");
         sp(c).edit().remove("last_error").remove("last_target").apply();
         clearDownloads(c);
+        giveUpOld(c);
     }
 
     private static HttpURLConnection open(String url, int readMs) throws IOException {
@@ -335,7 +415,8 @@ final class Updater {
             f.delete();
     }
 
-    private static void install(Context c, File apk) throws IOException {
+    private static void install(Context c, File apk, String version) throws IOException {
+        giveUpOld(c);
         PackageInstaller pi = c.getPackageManager().getPackageInstaller();
         PackageInstaller.SessionParams p = new PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL);
         p.setAppPackageName(c.getPackageName());
@@ -351,7 +432,12 @@ final class Updater {
             }
             Intent done = new Intent(c, UpdateReceiver.class);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT | (Build.VERSION.SDK_INT >= 31 ? PendingIntent.FLAG_MUTABLE : 0);
+            // before it is handed over: the answer can come at once
+            sp(c).edit().putInt("out_id", id).putLong("out_at", System.currentTimeMillis()).putString("out_name", version).apply();
             s.commit(PendingIntent.getBroadcast(c, id, done, flags).getIntentSender());
+        } catch (IOException | RuntimeException e) {
+            giveUpOld(c);  // half written: nobody will finish it
+            throw e;
         }
     }
 

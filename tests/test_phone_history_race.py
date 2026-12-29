@@ -35,6 +35,7 @@ global.api = (path) => new Promise((resolve) => {
 });
 global.renderHistoryBatch = (items) => rendered.push([S.sid, items.map((i) => i.text).join("|")]);
 global.drawQueued = async () => {};
+global.$ = () => null; global.echoAgain = () => {};
 global.stick = () => rendered.push(["stick", S.sid]);
 const settle = () => new Promise((r) => setImmediate(r));
 """
@@ -42,7 +43,7 @@ const settle = () => new Promise((r) => setImmediate(r));
 
 def _run(tmp_path: Path, main: str) -> list:
     src = (STATIC / "m.js").read_text(encoding="utf-8")
-    gen = re.search(r"^let historyGen = 0;\n", src, re.M)
+    gen = re.search(r"^let historyGen = 0.*;\n", src, re.M)
     code = _HARNESS + (gen.group(0) if gen else "") + _function(src, "loadHistory")
     js = tmp_path / "case.js"
     js.write_text(code + "\n(async () => {\n" + main + "\nconsole.log(JSON.stringify(rendered));\n})()"

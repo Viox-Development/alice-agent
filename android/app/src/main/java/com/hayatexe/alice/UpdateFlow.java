@@ -181,6 +181,48 @@ final class UpdateFlow {
         }
     }
 
+    /** What to do when an update is asked for, or the daily look comes round. */
+    enum Next { START, SHOW_AGAIN, WAIT }
+
+    /** Given to Android, no answer yet: it is copying or checking, or its answer was lost with the app. */
+    static final long INSTALLING_MS = 10 * 60 * 1000L;
+
+    /**
+     * One update at a time. The install counts as running until Android has answered, not until it was handed over: a
+     * second tap on Update used to download and hand over another one, and each asked its own questions.
+     * working: looking or downloading now. handedOver: when the install was given to Android, 0 = none is out.
+     * alive: Android still has it. asking: Android waits for the user, and its question can be shown again.
+     */
+    static Next next(boolean tapped, boolean working, long handedOver, boolean alive, boolean asking, long now) {
+        if (working) return Next.WAIT;
+        long age = now - handedOver;
+        if (handedOver <= 0 || !alive || age < 0) return Next.START;
+        if (asking) return age >= DAY_MS ? Next.START : tapped ? Next.SHOW_AGAIN : Next.WAIT;
+        return age < INSTALLING_MS ? Next.WAIT : Next.START;
+    }
+
+    /** How an install ended, as the user should hear it. */
+    enum Outcome { ASKING, DONE, CANCELLED, BLOCKED, CHECK_REFUSED, SIGNER, STORAGE, CORRUPT, OTHER }
+
+    /**
+     * PackageInstaller's answer (its STATUS_ numbers are part of Android's API). Android gives "aborted" both when the user
+     * pressed Cancel and when the phone's app check (Play Protect) refused the file; only its message tells them apart.
+     */
+    static Outcome outcome(int status, String message) {
+        String m = message == null ? "" : message.toUpperCase(Locale.ROOT);
+        switch (status) {
+            case -1: return Outcome.ASKING;
+            case 0: return Outcome.DONE;
+            case 2: return Outcome.BLOCKED;
+            case 3: return m.contains("VERIFICATION") ? Outcome.CHECK_REFUSED : Outcome.CANCELLED;
+            case 4: return Outcome.CORRUPT;
+            case 5:
+            case 7: return Outcome.SIGNER;
+            case 6: return Outcome.STORAGE;
+            default: return m.contains("VERIFICATION") ? Outcome.CHECK_REFUSED : Outcome.OTHER;
+        }
+    }
+
     /** The automatic check is due: a day after the last one (a clock set back counts as due). */
     static boolean due(long now, long last) {
         return last <= 0 || now < last || now - last >= DAY_MS;

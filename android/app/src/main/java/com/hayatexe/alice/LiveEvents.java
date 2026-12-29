@@ -71,9 +71,13 @@ final class LiveEvents implements WebViewCompat.WebMessageListener {
 
     LiveEvents(Opener... openers) { this.openers = openers; }
 
-    /** Offer it to ALICE's own pages. A WebView without this feature keeps its own EventSource. */
+    /** Offer it to ALICE's own pages. A WebView without this feature keeps its own EventSource, which gets its events late:
+     *  the page notices that nothing comes and reads the chat again every few seconds (m.js watchStream). */
     void attach(WebView web) {
-        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) return;
+        if (!WebViewFeature.isFeatureSupported(WebViewFeature.WEB_MESSAGE_LISTENER)) {
+            Log.w(TAG, "this WebView can't hand events to the page: they come late over the account");
+            return;
+        }
         WebViewCompat.addWebMessageListener(web, "AliceEvents", new HashSet<>(Arrays.asList(PhoneUi.ORIGIN, AccountHome.ORIGIN)), this);
     }
 
