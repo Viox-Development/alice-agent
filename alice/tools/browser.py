@@ -821,7 +821,11 @@ def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> None:
     except Exception:  # noqa: BLE001 - gone, or nothing has the focus: the action itself says so
         return
     if name or role == "password":
-        asked.must_pass(ctx, SafetyGate().check(action, label=str(name), role=str(role)))
+        try:
+            page = str(loc.page.title() or "")
+        except Exception:  # noqa: BLE001 - only says where, for the action log
+            page = ""
+        asked.must_pass(ctx, SafetyGate().check(action, label=str(name), role=str(role)), page)
 
 
 def _may_open(ctx: ToolContext, url: str) -> None:

@@ -4,7 +4,7 @@
 
 Every setting of `~/.alice/config.toml` with its default and the comment that explains it, exactly as `alice init` writes it. How the file works is in [the configuration guide](../guide/config.md); `alice config get|set|list` changes it from the command line.
 
-Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[traces]`](#traces), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[live]`](#live), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[reflex]`](#reflex), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
+Sections: [`[agent]`](#agent), [`[core]`](#core), [`[notify]`](#notify), [`[gmail]`](#gmail), [`[greeting]`](#greeting), [`[permissions]`](#permissions), [`[memory]`](#memory), [`[images]`](#images), [`[plugins]`](#plugins), [`[safety]`](#safety), [`[computer_use]`](#computer_use), [`[drive]`](#drive), [`[voice]`](#voice), [`[sims]`](#sims), [`[night]`](#night), [`[anticipate]`](#anticipate), [`[timeline]`](#timeline), [`[traces]`](#traces), [`[resources]`](#resources), [`[hud]`](#hud), [`[watch]`](#watch), [`[phone]`](#phone), [`[android]`](#android), [`[samsung_tv]`](#samsung_tv), [`[modem]`](#modem), [`[brief]`](#brief), [`[quick]`](#quick), [`[app]`](#app), [`[live]`](#live), [`[thinking]`](#thinking), [`[roles]`](#roles), [`[decider]`](#decider), [`[reflex]`](#reflex), [`[routing]`](#routing), [`[providers]`](#providers), [`[cliproxy]`](#cliproxy), [`[connect]`](#connect), [`[update]`](#update), [`[kairos]`](#kairos), [`[buddy]`](#buddy), [`[github]`](#github), [`[models]`](#models).
 
 ## File header
 
@@ -40,6 +40,8 @@ default_model = ""
 # Ask before messages/posts/emails that go to someone else (Discord, WhatsApp, Gmail...) in auto mode too?
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
+# "auto": the model gets the core tools and loads the other groups when a job needs them; "all": every definition every time.
+tool_groups = "auto"
 # Permission questions of agents ALICE starts (task subagents, project agents, workflow agents):
 # "parent" = ALICE decides first: in yolo they pass, in auto ALICE's model answers, in ask they come to you. In auto a
 # step that sends, pays, deletes or can't be undone always comes to you. "user" = every question comes to you.
@@ -230,6 +232,8 @@ reply_min_seconds = 10
 # The phone gets it when you last used ALICE on the phone, or the computer had no keyboard or mouse input for this
 # many minutes. 0 = never on the phone.
 phone_away_minutes = 5
+# An ntfy.sh topic (or a full topic address) that a team's notifications also go to; pick a name nobody can guess. "" = none.
+ntfy = ""
 ```
 
 ## gmail
@@ -410,6 +414,8 @@ Feature: [Voice](../FEATURES.md#voice)
 enabled = false
 # The microphone "Hey Alice" and the ALICE Live bar listen to, by its name. "": the one the system uses. Settings -> Voice.
 input_device = ""
+# How alike a voice must be to your enrolled one (0-1, higher is stricter). Unset: from your enrollment (0.45-0.6).
+# speaker_threshold = 0.5
 # live: after "Hey Alice", a live voice-to-voice conversation with Gemini Live (~0.5 s, can be interrupted, natural
 # voice). classic: speech to text -> model -> voice. If Live can't start (internet/quota), it falls back to classic for
 # 5 min.
@@ -772,6 +778,17 @@ enabled = true
 hotkey = "<ctrl>+<alt>+a"
 region_hotkey = "<ctrl>+<alt>+s"
 clipboard_hotkey = "<ctrl>+<alt>+c"
+```
+
+## app
+
+Feature: [Desktop app](../FEATURES.md#desktop-app)
+
+```toml
+# The desktop window (`alice app`).
+[app]
+# true: the window runs inside the core (`alice core run`); false: in a process of its own.
+in_core = true
 ```
 
 ## live

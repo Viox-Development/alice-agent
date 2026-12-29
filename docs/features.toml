@@ -85,6 +85,7 @@ name = "Desktop app"
 area = "Using ALICE"
 summary = "The app window: chats, Focus, Prism, Memory, sessions and the Settings window."
 code = ["alice/app/", "alice/app/static/"]
+config = ["app"]
 commands = ["app", "shortcut"]
 extra = "app"
 docs = ["docs/guide/desktop-app.md", "docs/DESIGN.md"]
