@@ -360,7 +360,8 @@ class SamsungTV(Tool):
                                   "times | open_app: app | youtube: the video for query or url | type: text | apps | "
                                   "status."},
         "host": {"type": "string", "description": "For connect: the TV's IP address."},
-        "state": {"type": "string", "enum": ["on", "off", "toggle"], "description": "For power."},
+        "state": {"type": "string", "enum": ["on", "off", "toggle", "status"],
+                  "description": "For power. Default status: it only looks."},
         "key": {"type": "string", "description": "For key: volume_up, volume_down, mute, channel_up, channel_down, "
                                                  "up, down, left, right, ok, back, home, source, hdmi, play, pause, "
                                                  "stop, menu, exit or 0-9."},
@@ -373,9 +374,12 @@ class SamsungTV(Tool):
     risk = COMPUTER
 
     def risk_for(self, args: dict[str, Any]) -> str:
-        return READ if args.get("action") in ("find", "apps", "status") else COMPUTER
+        a = args.get("action")
+        if a in ("find", "apps", "status") or (a == "power" and args.get("state") in (None, "", "status")):
+            return READ
+        return COMPUTER
 
-    def run(self, ctx: ToolContext, action: str, host: str = "", state: str = "toggle", key: str = "",
+    def run(self, ctx: ToolContext, action: str, host: str = "", state: str = "status", key: str = "",
             times: int = 1, app: str = "", query: str = "", url: str = "", text: str = "") -> ToolResult:
         from alice.home import samsung
 
@@ -484,6 +488,8 @@ class SamsungTV(Tool):
             cur = samsung.power_state(samsung.info(host))
         except samsung.TVError:
             cur = "off"
+        if state not in ("on", "off", "toggle"):  # nothing said to change: only look
+            return f"TV {cur}"
         if state == "on" and cur == "on":
             return "the TV is already on"
         if state == "off" and cur != "on":
