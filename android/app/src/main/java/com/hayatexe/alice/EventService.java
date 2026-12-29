@@ -55,7 +55,6 @@ public class EventService extends Service {
     // failed: its error took the notification's place.
     private final Map<String, String> cloudReply = new HashMap<>();
     private final Set<String> cloudFailed = new HashSet<>();
-    private final Set<String> seenQuestions = new HashSet<>();
     private final Set<String> seenReminders = java.util.Collections.synchronizedSet(new HashSet<>());  // shown from the stream: not again from the poll
 
     static void start(Context c) {
@@ -354,14 +353,17 @@ public class EventService extends Service {
                 }
                 if (newest > last) Prefs.setLastEventTs(this, newest);
                 JSONArray projects = new JSONArray(Api.get(this, "/api/projects"));
+                Set<String> seen = Prefs.seenQuestions(this), open = new HashSet<>();
                 for (int i = 0; i < projects.length(); i++) {
                     JSONObject p = projects.getJSONObject(i);
                     if (p.optInt("questions") <= 0) continue;
                     String key = p.optString("id") + ":" + p.optInt("questions");
-                    if (seenQuestions.add(key) && !first) {
+                    open.add(key);
+                    if (!seen.contains(key) && !first) {
                         notifyAlert(this, getString(R.string.project_question), p.optString("title"), "proj-" + p.optString("id"), "bell", null);
                     }
                 }
+                Prefs.setSeenQuestions(this, open);
                 first = false;
                 Updater.check(this, false);  // a new release on GitHub? (looks once a day, #1214)
             } catch (Exception ignored) {

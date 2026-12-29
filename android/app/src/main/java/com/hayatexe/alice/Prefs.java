@@ -9,6 +9,8 @@ import com.hayatexe.alice.account.AccountClient;
 import java.io.IOException;
 import java.net.HttpURLConnection;
 import java.net.URL;
+import java.util.HashSet;
+import java.util.Set;
 
 /** Connection details: the local address of ALICE on the computer (http://192.168.1.24:8765), the relay server's
  *  address for reaching it from outside the home if there is one (https://alice-relay.….workers.dev), and the phone key. */
@@ -94,6 +96,10 @@ final class Prefs {
 
     static double lastEventTs(Context c) { return Double.longBitsToDouble(sp(c).getLong("last_event", 0)); }
     static void setLastEventTs(Context c, double ts) { sp(c).edit().putLong("last_event", Double.doubleToLongBits(ts)).apply(); }
+
+    /** The open project questions already seen: kept, so a restarted service doesn't notify them again. */
+    static Set<String> seenQuestions(Context c) { return new HashSet<>(sp(c).getStringSet("seen_questions", new HashSet<>())); }
+    static void setSeenQuestions(Context c, Set<String> keys) { sp(c).edit().putStringSet("seen_questions", new HashSet<>(keys)).apply(); }
 
     /** The address "alice phone" shows (http://ip:port/m?t=key[&r=relay]) or alice://connect?url=..., or null when raw is
      *  neither. */
