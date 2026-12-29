@@ -610,7 +610,8 @@ class RealtimeSession(CutIn):
         def over(why: str) -> bool:
             """The connection is gone. True: something was answered or done on it, so the first request must not be done
             again, as it was: "Alarmı 7'ye kur" twice, or a message sent twice."""
-            if not (state["answered"] or state["said_parts"] or state["tools"]):
+            if not (state["answered"] or state["said_parts"] or tool_thread is not None):
+                state["tools"].clear()  # asked for, not run yet: nothing was done
                 return False
             self.log(f"{why}; not starting over")
             if state["open"] and callable(self.announce):
@@ -661,8 +662,13 @@ class RealtimeSession(CutIn):
                         or (tool_thread is not None and tool_thread.is_alive()))
                 if not (busy or self._news.empty()):
                     state["asked"] = True
-                    say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
-                             f"their language.)\n{self._news.get_nowait()}")
+                    news = self._news.get_nowait()
+                    try:
+                        say_text("(Not the user speaking: a job you started for them earlier has ended. Tell them now, short, in "
+                                 f"their language.)\n{news}")
+                    except LiveError:
+                        self._news.put(news)  # for the next talk
+                        raise
                 if state["leaving"] is not None and time.monotonic() > state["leaving"][1]:
                     leave(state["leaving"][0])
                     break

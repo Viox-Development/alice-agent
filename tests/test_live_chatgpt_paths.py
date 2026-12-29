@@ -773,3 +773,21 @@ def test_think_role_fallbacks(monkeypatch):
     assert s._think_role("hava nasıl") == s.THINK_ROLE  # noqa: SLF001
     assert s.agent.router.role_overrides[s.THINK_ROLE] == ["a/1", "b/2"]
     assert "realtime think routing error: jev offline" in logs
+
+
+def test_news_that_could_not_be_sent_is_told_next_time():
+    s = session(ws=WS([{"type": "session.created"}, {"type": "response.created"},
+                       {"type": "response.output_audio.delta", "delta": ""}, {"type": "response.done"}], fail_send=True))
+    s.tell("the file is ready")
+    with pytest.raises(LiveError, match="could not send"):
+        run(s)
+    assert s._news.get_nowait() == "the file is ready"  # noqa: SLF001
+
+
+def test_a_drop_before_the_call_was_run_does_not_count_as_done():
+    s = session(ws=WS([{"type": "session.created"},
+                       {"type": "response.function_call_arguments.done", "name": "timer", "call_id": "c1", "arguments": "{}"},
+                       ConnectionResetError("reset by peer")]))
+    with pytest.raises(LiveError, match="connection dropped"):  # the first request is asked again, not left unanswered
+        run(s, "set a timer")
+    assert "timer(" not in s.history_text()
