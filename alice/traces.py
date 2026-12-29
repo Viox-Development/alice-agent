@@ -132,7 +132,7 @@ class Redactor:
         return cls(found, str(Path.home()))
 
     def text(self, value: str) -> str:
-        from alice.doctor import _KEY_SHAPES
+        from alice.keyshapes import LOOSE_RX
 
         for s in self.secrets:
             value = value.replace(s, "***")
@@ -141,7 +141,7 @@ class Redactor:
         value = _JWT.sub("***", value)
         value = _BEARER.sub(lambda m: f"{m.group(1)} ***", value)
         value = _ASSIGNED.sub(lambda m: f"{m.group(1)}{m.group(2)}{m.group(3)}***", value)
-        value = _KEY_SHAPES.sub("***", value)
+        value = LOOSE_RX.sub("***", value)
         value = _EMAIL.sub("[email]", value)
         value = _PHONE.sub("[phone]", value)
         if self.home:

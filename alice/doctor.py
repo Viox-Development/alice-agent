@@ -12,6 +12,7 @@ import time
 from dataclasses import dataclass
 from typing import Any, Callable
 
+from alice import keyshapes
 from alice.i18n import _
 
 
@@ -486,8 +487,6 @@ def probe_providers(cfg: Any, emit: Callable[[str], None] = lambda s: None,
 
 # ---------------------------------------------------------------------------------------- --json
 # Keys that slipped into a detail text are masked by their shape too, whatever their name.
-_KEY_SHAPES = re.compile(r"(gh[pousr]_[A-Za-z0-9]{8,}|github_pat_\w{8,}|sk-[\w-]{8,}|xox[abprs]-[\w-]{8,}|"
-                         r"AIza[\w-]{8,}|glpat-[\w-]{8,}|hf_[A-Za-z0-9]{8,})")
 _KEY_STATES = {"gerekmez": "not needed", "var": "set", "yok": "missing"}
 
 
@@ -527,7 +526,7 @@ def redact(value: Any, secrets: list[str], home: str = "") -> Any:
         return value
     for s in secrets:
         value = value.replace(s, "***")
-    value = _KEY_SHAPES.sub("***", value)
+    value = keyshapes.LOOSE_RX.sub("***", value)
     if home and len(home) > 1:
         for h in {home, home.replace("\\", "/")}:
             value = value.replace(h, "~")

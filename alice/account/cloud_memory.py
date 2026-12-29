@@ -23,6 +23,7 @@ from pathlib import Path, PurePosixPath
 from typing import Any
 
 from alice.config import alice_home
+from alice.keyshapes import SECRET_RX
 from alice.sync import memory as mem
 from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult, obj
 
@@ -35,8 +36,9 @@ PAGE = 16_000  # characters of a note in one answer
 NEWEST = 25  # notes named at the start of a chat
 # What a chat starts with, and how much of each: the notes beyin puts in front of a chat on the person's computer.
 OPENING = (("core.md", 2500), ("kurallar.md", 4000), ("last-session.md", 1800), ("threads.md", 2500), ("journal.md", 1000))
-_KEY = re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----|\b(?:sk|rk|pk)-[A-Za-z0-9_-]{20,}|\bgh[pousr]_[A-Za-z0-9]{30,}|"
-                  r"\bgithub_pat_\w{30,}|\bAKIA[0-9A-Z]{16}\b|\bAIza[0-9A-Za-z_-]{30,}|\bxox[abprs]-[A-Za-z0-9-]{10,}")
+# A note is kept on the server: the shorter shapes count here too.
+_KEY = re.compile(SECRET_RX.pattern + r"|\b(?:sk|rk|pk)-[A-Za-z0-9_-]{20,}|\bgithub_pat_\w{30,}|\bAIza[0-9A-Za-z_-]{30,}|"
+                  r"\bxox[abprs]-[A-Za-z0-9-]{10,}")
 _FOLD = str.maketrans({"İ": "i", "I": "i", "ı": "i"})  # one letter to whoever searches, in Turkish and in English
 
 _lock = threading.Lock()

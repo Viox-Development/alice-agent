@@ -18,6 +18,7 @@ from typing import Any, Callable
 
 import httpx
 
+from alice import keyshapes
 from alice.config import ProviderConfig
 from alice.i18n import _
 from alice.providers.spare import Spare
@@ -28,8 +29,7 @@ from alice.providers.spare import Spare
 _SECRET_PATTERNS = [
     re.compile(r"(?i)(bearer\s+)[A-Za-z0-9._~+/=-]{8,}"),
     re.compile(r"(?i)([?&](?:key|api_key|apikey|access_token|token)=)[^&\s\"']+"),
-    re.compile(r"\b(?:sk-(?:or-v1-|proj-)?|gsk_|nvapi-|csk-|xai-|ghp_|github_pat_|hf_)[A-Za-z0-9_-]{12,}"),
-    re.compile(r"\bAIza[0-9A-Za-z_-]{30,}"),
+    keyshapes.LOOSE_RX,
 ]
 
 
