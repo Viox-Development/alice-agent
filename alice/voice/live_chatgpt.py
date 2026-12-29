@@ -908,6 +908,13 @@ class RealtimeSession(CutIn):
                         self.log(f"realtime answer ended early: {status}")
                     calls = [c for c in state["calls"].values() if c["function"]["name"]]
                     state["calls"] = {}
+                    if calls and status == "cancelled":  # "dur", or they spoke into it: not wanted any more
+                        for c in calls:
+                            send({"type": "conversation.item.create", "item": {
+                                "type": "function_call_output", "call_id": c["id"],
+                                "output": "NOT DONE: the user cut in before this ran. Don't call it again unless they ask."}})
+                        del state["tools"][-len(calls):]
+                        calls = []
                     if calls:
                         if tool_thread is not None and tool_thread.is_alive():
                             tool_thread.join(5)
