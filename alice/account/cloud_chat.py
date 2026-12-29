@@ -886,7 +886,7 @@ class Chats:
         """Stop the chat's running turn and drop its waiting messages; no sid: everything of the account."""
         with self.lock, self.db:
             dropped = self.db.execute(
-                "SELECT mid, sid FROM turns WHERE state = 'queued' AND (sid = ? OR ? = '')", (sid, sid)).fetchall()
+                "SELECT mid, sid, files FROM turns WHERE state = 'queued' AND (sid = ? OR ? = '')", (sid, sid)).fetchall()
             for row, pictures in self.db.execute("SELECT rowid, images FROM turns WHERE state = 'queued' AND "
                                                  "(sid = ? OR ? = '')", (sid, sid)).fetchall():
                 self.db.execute("UPDATE turns SET state = 'stopped', images = ? WHERE rowid = ?", (_digest(pictures), row))
@@ -896,9 +896,11 @@ class Chats:
             running = self._running()
         if active is not None:
             active[2].agent.stop()
-        for mid, chat in dropped:
+        for _mid, _chat, files in dropped:  # it never runs: its files don't wait on the server any longer
+            _drop(_files(files))
+        for mid, chat, _given in dropped:
             self.publish(chat, "turn_done", client_message_id=mid, outcome="stopped")
-        for chat in {c for _m, c in dropped} | ({sid} if sid else set()):
+        for chat in {c for _m, c, _f in dropped} | ({sid} if sid else set()):
             if chat not in running:
                 self.publish(chat, "busy", value=False)
 

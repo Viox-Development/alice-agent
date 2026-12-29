@@ -1149,3 +1149,18 @@ def test_a_turn_that_ends_after_its_chat_was_deleted_writes_nothing_back(monkeyp
         assert not path.exists()
     finally:
         chats.close()
+
+
+def test_stop_frees_the_files_of_a_message_that_was_waiting(app, files):
+    from alice.app import attachments
+
+    phone = Phone(app.server)
+    phone.signup("stopfiles")
+    chats = app.start(phone)
+    sid = phone.call("new", {})["sid"]
+    a = _up(phone, "a.txt", b"x")
+    with chats.db:  # waiting, and the worker isn't woken for it
+        chats.db.execute("INSERT INTO turns (mid, sid, text, state, created, files) VALUES ('m', ?, 'x', 'queued', 0, ?)",
+                         (sid, json.dumps([a])))
+    assert phone.call("stop", {"sid": sid}) == {"ok": True}
+    assert attachments.find(a["id"]) is None
