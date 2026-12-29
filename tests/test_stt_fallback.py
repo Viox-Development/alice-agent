@@ -196,3 +196,26 @@ def test_local_whisper_warm_up_survives_missing_package(monkeypatch):
             break
         threading.Event().wait(0.01)
     assert lw._warming is False and not lw._models
+
+
+def test_a_wait_in_milliseconds_is_not_read_as_minutes():
+    assert limit_wait(resp(429, "Please try again in 577ms.")) == pytest.approx(0.577)
+    assert limit_wait(resp(429, "Please try again in 2m59.5s.")) == pytest.approx(179.5)
+
+
+def test_the_only_engine_is_asked_again_after_one_failure():
+    only = Eng("groq", text="merhaba", error=STTError("connection error"))
+    router = STTRouter([only])
+    with pytest.raises(STTError):
+        router.transcribe_file(b"x", "speech.wav")
+    only.error = None
+    assert router.transcribe_file(b"x", "speech.wav") == "merhaba"
+
+
+def test_an_engine_that_asked_to_wait_is_left_alone():
+    only = Eng("groq", error=STTError("429", retry_after=900))
+    router = STTRouter([only])
+    for _ in range(2):
+        with pytest.raises(STTError):
+            router.transcribe_file(b"x", "speech.wav")
+    assert only.calls == 1
