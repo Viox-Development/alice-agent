@@ -318,7 +318,7 @@ const S = {};
 const input = { focus: () => {} };
 let ANSWER = { ok: true, session: "same" };
 global.api = async (path) => { calls.push(["api", path]); return ANSWER; };
-for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges", "queueBack"]) global[n] = rec(n);
 global.toast = rec("toast");
 """ + _function(_src("app.js"), "clearChat_"))
     calls = _run(tmp_path, code, "calls.push(['ok', await clearChat_()]); ANSWER = { ok: false, error: 'stop first' };"
@@ -334,7 +334,7 @@ def test_the_desktop_empties_the_chat_when_another_screen_clears_it(tmp_path):
     line = re.search(r"^  cleared: .*\n", src, re.M)
     assert line
     code = (r"""
-for (const n of ["clearChat", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["clearChat", "loadSessions", "refreshChanges", "queueBack"]) global[n] = rec(n);
 const handlers = {
 """ + line.group(0) + "};\n")
     # main.js hands this chat's events to handlers and other chats' to onBackground, so no sid check is needed here.
@@ -348,7 +348,7 @@ const S = {};
 const input = { focus: () => {} };
 let ANSWER = { ok: true };
 global.api = async () => ANSWER;
-for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges"]) global[n] = rec(n);
+for (const n of ["markSection", "leaveChat", "takeDraft", "chatKey", "clearChat", "applyStatus", "loadSessions", "refreshChanges", "queueBack"]) global[n] = rec(n);
 global.toast = rec("toast");
 const opening = () => ({ late: () => false });
 """ + _function(_src("app.js"), "newChat"))

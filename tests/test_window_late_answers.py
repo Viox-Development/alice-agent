@@ -168,3 +168,18 @@ answer(3); await four; answer(2); await three;
 calls.push(["shown", S.status.session]);
 """)
     assert out == [["drawn", "b"], ["shown", "b"], ["drawn", "m"], ["shown", "m"]]
+
+
+def test_clear_puts_a_queued_message_back_into_the_box_unsent(tmp_path):
+    code = _box(*(("app.js", n) for n in ("leaveChat", "takeDraft", "clearChat_")),
+                ("ui.js", "queueBack"), ("ui.js", "flushQueue"))
+    out = _run(tmp_path, code + r"""
+S.proj = null; input.focus = () => {};
+const markSection = () => {}, clearChat = () => {}, applyStatus = () => {}, loadSessions = () => {}, refreshChanges = () => {};
+""", """
+S.queue = [{ text: "next", images: ["pic"] }]; input.value = "/clear";
+await clearChat_();
+calls.push(["box", input.value, S.attachments.join(), S.queue.length]);
+""")
+    assert ["box", "next", "pic", 0] in out
+    assert not [c for c in out if c[0] == "/api/send"]

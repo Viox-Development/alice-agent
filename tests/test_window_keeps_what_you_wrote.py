@@ -144,7 +144,7 @@ let LEFT = "";
 
 def _switching() -> str:
     box = _box(*((("app.js", n) for n in ("leaveChat", "takeDraft", "resume", "clearChat_", "newChat", "leaveDeleted", "opening"))),
-               ("ui.js", "flushQueue"))
+               ("ui.js", "flushQueue"), ("ui.js", "queueBack"))
     return box.replace("const api = async (path, body) => {", "const api_ = async (path, body) => {") + _SWITCH + (
         "const api = server;\nconst OPENING = { clicks: 0, from: null };\ninput.focus = () => {};\n")
 

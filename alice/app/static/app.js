@@ -1567,9 +1567,13 @@ async function clearChat_() {
   const from = chatKey();
   const r = await api("/api/clear", {});
   if (!r.ok) { toast(r.error || _("Could not clear the conversation")); return false; }
+  const waiting = S.queue;  // queued: back into the box, not sent by itself into the emptied chat
+  S.queue = [];
   leaveChat(from);
   if (typeof leaveCloud === "function") leaveCloud();
   clearChat(); applyStatus(r); takeDraft(); loadSessions(); refreshChanges(); input.focus();  // the same chat: what was attached stays
+  S.queue = waiting;
+  queueBack();
   return true;
 }
 // The chat in front was deleted, here or on the phone: what is written on in it would not be kept. Both the answer and the event say so.
