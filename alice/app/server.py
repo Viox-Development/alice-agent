@@ -1036,8 +1036,10 @@ class Chat:
         self.agent.checkpoints = {}
         # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
-        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside"):
+        for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside",
+                  "linked_sessions"):
             self.ctx.state.pop(k, None)
+        self._titled = False
         self.held, self.told, self.trouble = None, "", ""
         self.set_sid(sid)
         getattr(self.app, "deleted_sids", set()).discard(sid)
