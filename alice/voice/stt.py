@@ -133,7 +133,7 @@ def _cuda_ok(model) -> bool:
         return False
 
 
-_TRY_AGAIN = re.compile(r"try again in\s+(?:(\d+)h)?\s*(?:(\d+)m)?\s*(?:([\d.]+)s)?", re.I)
+_TRY_AGAIN = re.compile(r"try again in\s+(?:(\d+)h)?\s*(?:(\d+)m(?!s))?\s*(?:([\d.]+)(m?s))?", re.I)
 DAILY_HINTS = ("per day", "rpd", "daily")
 RETRY_MAX = 86400.0
 
@@ -145,8 +145,8 @@ def limit_wait(r: httpx.Response) -> float | None:
 
     wait = parse_retry_after(r.headers.get("retry-after"))
     if wait is None and (m := _TRY_AGAIN.search(r.text or "")) and any(m.groups()):
-        h, mi, sec = m.groups()
-        wait = int(h or 0) * 3600 + int(mi or 0) * 60 + float(sec or 0)
+        h, mi, sec, unit = m.groups()
+        wait = int(h or 0) * 3600 + int(mi or 0) * 60 + float(sec or 0) / (1000 if (unit or "").lower() == "ms" else 1)
     if wait is None and any(h in (r.text or "").lower() for h in DAILY_HINTS):
         from alice.providers.router import seconds_until_reset
 
@@ -683,6 +683,7 @@ class STTRouter:
         self.engines = engines
         self.cooldown = cooldown
         self.down: dict[str, float] = {}
+        self._asked_to_wait: set[str] = set()  # engines that are off because the service said how long to stay away
         self.last = ""
 
     RETRY_MAX = RETRY_MAX
@@ -719,9 +720,13 @@ class STTRouter:
         now = time.monotonic()
         if not self.engines:
             raise NoKey("no speech recognition engine")
-        for i, e in enumerate(self.engines):
-            if self.down.get(e.name, 0) > now or (getattr(e, "metered", False) and not metered):
-                continue
+        usable = [(i, e) for i, e in enumerate(self.engines) if metered or not getattr(e, "metered", False)]
+        ready = [(i, e) for i, e in usable if self.down.get(e.name, 0) <= now]
+        # A single engine has nothing to fall back to, so after a plain failure it is asked again. It used to drop
+        # every sentence for five minutes after one connection error.
+        if not ready and len(usable) == 1 and usable[0][1].name not in self._asked_to_wait:
+            ready = usable
+        for i, e in ready:
             try:
                 text = fix_names(fn(e))
                 self.last = e.name
@@ -730,6 +735,7 @@ class STTRouter:
                 # move on to the next engine
                 wait = getattr(ex, "retry_after", None)
                 self.down[e.name] = now + max(self.cooldown, min(wait or 0.0, self.RETRY_MAX))
+                (self._asked_to_wait.add if wait else self._asked_to_wait.discard)(e.name)
                 errors.append(f"{e.name}: {ex}" if isinstance(ex, STTError) else f"{e.name}: {type(ex).__name__}: {ex}")
                 # The cloud engine is off for a while: get the local one ready for the sentences after this one.
                 for later in self.engines[i + 1:]:
