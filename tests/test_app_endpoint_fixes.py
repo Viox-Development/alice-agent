@@ -45,6 +45,14 @@ def test_prs_bad_number_is_400(app, path, number):
     assert client.post(path, json={"repo": "o/r"}).status_code == 400  # a missing number is 400 too
 
 
+@pytest.mark.parametrize("path", ["/api/prs/watch", "/api/prs/rerun"])
+@pytest.mark.parametrize("repo", ["o", "../user", "o/r/../../x", "o/r?x=1", "o/r/pulls", " "])
+def test_prs_repo_that_is_no_repo_is_400(app, path, repo):
+    _state, client = app
+    assert client.post(path, json={"repo": repo, "number": 5}).status_code == 400
+    assert client.post(path, json={"repo": "o/r", "number": -5}).status_code == 400
+
+
 def test_resume_empty_id_is_400_and_keeps_current_chat(app, monkeypatch):
     from alice import session as sess
 
