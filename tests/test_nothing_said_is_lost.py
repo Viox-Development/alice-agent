@@ -219,7 +219,7 @@ def test_a_phone_in_a_pocket_gets_fewer_signs_of_life(state, monkeypatch, asked,
         try:
             httpx.get(srv.url.split("/?")[0] + f"/api/events?every={asked}", headers={"X-Alice-Token": state.token}, timeout=1)
         except httpx.HTTPError:
-            pass
+            pass  # the stream was cut on purpose: only the time it waited matters
     finally:
         srv.stop()
     assert waits == [seconds]
