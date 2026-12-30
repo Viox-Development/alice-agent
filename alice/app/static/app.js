@@ -1623,7 +1623,7 @@ async function rewindTo(mi, edit) {
   applyStatus(r);
   refreshChanges();
   toast(r.restored && r.restored.length ? _("Rewound, {n} files restored", { n: r.restored.length }) : _("Rewound"));
-  if (edit) { input.value = r.text; autosize(); input.focus(); }
+  if (edit) { input.value = r.text; S.pasted = r.pasted || []; autosize(); input.focus(); }
 }
 
 // Edit a message in place: the bubble turns into a text box; Send rewinds the conversation to before that message and sends the new text.
@@ -1686,7 +1686,8 @@ async function resendFrom(mi, text) {
   applyStatus(r);
   refreshChanges();
   if (r.restored && r.restored.length) toast(_("{n} files restored", { n: r.restored.length }));
-  if ((await submit(text)) === false && !elsewhere()) {  // rewound but not sent: the new words are not lost
+  if ((await submit(text, r.pasted || [])) === false && !elsewhere()) {  // rewound but not sent: the new words are not lost
+    S.pasted = (S.pasted || []).concat(r.pasted || []);
     input.value = [text, input.value].filter((t) => t && t.trim()).join("\n\n");
     autosize();
   }

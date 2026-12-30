@@ -722,10 +722,10 @@ class STTRouter:
             raise NoKey("no speech recognition engine")
         usable = [(i, e) for i, e in enumerate(self.engines) if metered or not getattr(e, "metered", False)]
         ready = [(i, e) for i, e in usable if self.down.get(e.name, 0) <= now]
-        # A single engine has nothing to fall back to, so after a plain failure it is asked again. It used to drop
-        # every sentence for five minutes after one connection error.
-        if not ready and len(usable) == 1 and usable[0][1].name not in self._asked_to_wait:
-            ready = usable
+        # With none left to fall back to, those that only failed are asked again. One connection error used to drop
+        # every sentence for five minutes.
+        if not ready:
+            ready = [(i, e) for i, e in usable if e.name not in self._asked_to_wait]
         for i, e in ready:
             try:
                 text = fix_names(fn(e))

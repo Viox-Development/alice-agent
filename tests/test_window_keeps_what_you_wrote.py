@@ -91,6 +91,11 @@ def test_the_cloud_chat_never_rewinds_the_computer():
         assert "isCloud()) return" in _function(app, name).split("/api/rewind")[0]
 
 
+def test_an_edited_message_keeps_its_pasted_mark():
+    assert "submit(text, r.pasted || [])" in _function(_src("app.js"), "resendFrom")
+    assert "_submit(textArg, pastes)" in _src("lumiere.js")
+
+
 def test_the_history_says_when_a_message_was_sent():
     from alice.app.server import display_history
 
