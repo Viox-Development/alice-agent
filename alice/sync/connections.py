@@ -135,7 +135,8 @@ def choose(home: Path, account: str, name: str, on: bool) -> None:
 def push(io: items.VaultIO, home: Path, account: str, side: str, have: dict[str, dict[str, str]],
          clock: Callable[[], float] = time.time) -> dict[str, list[str]]:
     """A computer's pass: what is switched on goes up when it changed, and what this computer sent and is switched off or
-    disconnected here is taken out. Another computer's are left alone."""
+    disconnected here is taken out. Another computer's are left alone when this one was only disconnected. Switched off, it
+    is taken out whoever sent it: that computer may be long gone, and one that still has it on sends it again."""
     path = home / "connections.json"
     st = _load(path)
     old = st.get("sent") if st.get("account") == account else None
@@ -157,7 +158,7 @@ def push(io: items.VaultIO, home: Path, account: str, side: str, have: dict[str,
                 sent[name] = sha
                 report["sent"].append(name)
         for name in sorted(set(sent) - (on & set(have))):
-            if theirs(name, deleted=False):  # that computer still has it on
+            if name in on and theirs(name, deleted=False):  # that computer still has it on
                 del sent[name]
                 report["removed"].append(name)
                 continue

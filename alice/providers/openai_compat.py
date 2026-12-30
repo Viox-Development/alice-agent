@@ -178,6 +178,9 @@ _ACCOUNT_BANNED_HINTS = ("violation of terms of service", "disabled in this acco
                          "account is disabled", "account suspended", "submit an appeal")
 
 
+_BAD_KEY_HINTS = ("api key not valid", "api_key_invalid", "invalid api key", "invalid_api_key", "incorrect api key", "api key expired")
+
+
 def classify_error(status: int, body: str, headers: dict[str, str] | None = None) -> ProviderError:
     body = body or ""
     low = body.lower()
@@ -223,6 +226,8 @@ def classify_error(status: int, body: str, headers: dict[str, str] | None = None
             return ProviderError("quota", short, status, retry_after)
         return ProviderError("rate_limit", short, status, retry_after)
     if status in (400, 422):
+        if any(h in low for h in _BAD_KEY_HINTS):  # Gemini says 400 to a wrong key: it was asked again and again
+            return ProviderError("auth", short, status)
         if any(h in low for h in ("credit balance", "insufficient credits", "insufficient_quota")):
             return ProviderError("quota", short, status)  # Claude API: "Your credit balance is too low" (400)
         if any(h in low for h in _NOT_FOUND_HINTS):

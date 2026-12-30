@@ -406,10 +406,14 @@ def safety_rules() -> str:
 def project_rules(cwd: Path) -> list[str]:
     """What the user and a project wrote for the agents that work there."""
     out = []
+    said: set[str] = set()  # a project often keeps the same text under two names, or one file that only points at the other
     for p in (alice_home() / "ALICE.md", cwd / "ALICE.md", cwd / "CLAUDE.md", cwd / "AGENTS.md"):
         if p.is_file():
             body = p.read_text(encoding="utf-8", errors="replace").strip()
-            if body:
+            if body == "@AGENTS.md" and p.name != "AGENTS.md" and (cwd / "AGENTS.md").is_file():
+                continue
+            if body and body not in said:
+                said.add(body)
                 out.append(f"# Instructions from {p}\n{body[:6000]}")
     return out
 

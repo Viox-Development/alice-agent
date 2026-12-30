@@ -204,6 +204,10 @@ def read_step(raw: Any, n: int, screen: Region, pressed: list[str] | None = None
         if not step.text:
             raise ToolError(f"step {n}: type needs text")
     if raw.get("seconds") is not None:
+        from alice.tools.computer import as_number
+
+        if do in (*CLICKS, "key") and as_number(raw["seconds"], "seconds") > MAX_SECONDS:  # let go early, a game or a bar is not where the model thinks
+            raise ToolError(f"step {n}: a key or button can be held for {MAX_SECONDS:g} s at most, not {raw['seconds']}. Nothing was sent")
         step.seconds = _number(raw["seconds"], "seconds", 0.0, until.MOST if step.until else MAX_SECONDS)
         if do in CLICKS and step.seconds <= A_CLICK:
             step.seconds = None

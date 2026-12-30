@@ -1332,6 +1332,10 @@ async function send() {
     const seq = OB && OB.reserve ? await OB.reserve() : undefined;
     let draftId = "";
     if (!sid && OB) {
+      if (!S.draftId) {  // written before the app was opened again and still waiting on this empty screen: the same new chat
+        const left = (await OB.list()).filter((i) => !i.sid && !i.failed && i.draftId).pop();
+        if (left && !S.draftId) S.draftId = left.draftId;
+      }
       if (!S.draftId) S.draftId = "d-" + (seq || 0) + "-" + Date.now().toString(36) + "-" + Math.random().toString(36).slice(2, 8);
       draftId = S.draftId;
     }
@@ -1783,9 +1787,14 @@ function askBox(pid, q) {
 function openProject(p) {
   push("proj", p.title || _("Project"), (body, entry) => {
     entry.at = "scenes\n" + p.id;  // its address on the web (web-address.js)
+    let read = false;
     const draw = async () => {
       const d = await api("/api/project?id=" + encodeURIComponent(p.id));
-      if (!d || !d.id) { body.replaceChildren(el("div", "empty", (d && d.error) || _("Could not open the project"))); return; }
+      if (!d || !d.id) {  // what was read stays; a page that never loaded says why
+        if (!read) body.replaceChildren(el("div", "empty", (d && d.error) || _("Could not open the project")), btn("btn", _("Try again"), draw));
+        return;
+      }
+      read = true;
       body.replaceChildren();
       const head = el("div", "meta");
       head.style.marginTop = "0";
@@ -2536,7 +2545,7 @@ function callState(ev) {
   if (ev.state === "ended") return endCall(ev.end_reason);
   if (ev.state === "active" && CALL.state !== "active") { CALL.state = "active"; CALL.t0 = Date.now(); }
   if (ev.sid) CALL.sid = ev.sid;
-  if (CALL.live && ev.live === false && CALL.state === "active") { stopLiveMic(CALL); CALL.live = false; }
+  if (CALL.live && ev.live === false && CALL.state === "active") liveOver(CALL);
   if (ev.lines && ev.lines.length && !CALL.caption) CALL.caption = ev.lines.filter((l) => l.who === "alice").map((l) => l.text).pop() || "";
   drawCall();
 }
@@ -2828,6 +2837,21 @@ function liveClear(c) {
   c.srcs = [];
   c.next = 0;
 }
+/* The computer gave up the live voice and the call goes on the other way: her sentences come as audio files, the phone
+   writes down what you say. What was still playing or waiting belonged to the live voice; without this the call stood
+   there "listening" and heard nothing. */
+function liveOver(c) {
+  if (!c.live) return;
+  stopLiveMic(c);
+  liveClear(c);
+  clearTimeout(c.quietT);
+  stopCallListening();
+  c.live = c.nativeMic = false;
+  c.mode = "thinking";
+  if (c.queue.length) playNext();
+  // her sentence about it may never come (the stream was cut): listen all the same
+  setTimeout(() => { if (CALL === c && c.state === "active" && c.mode === "thinking" && !c.turn && !c.queue.length) startCallListening(); }, 8000);
+}
 function liveMode(c) {
   const m = (c.srcs && c.srcs.length) ? "speaking" : "listening";
   if (c.nativeMic && m === "listening") { if (!c.listening) startCallListening(); return; }
@@ -2859,7 +2883,7 @@ function micSender(c) {
     inflight++;
     api("/api/call/mic", { id: c.id, pcm: b64 }).then((r) => {
       inflight--;
-      if (r && r.ok === false && r.live === false && CALL === c) { stopLiveMic(c); c.live = false; }
+      if (r && r.ok === false && r.live === false && CALL === c) liveOver(c);
     });
   };
 }
@@ -2917,7 +2941,7 @@ async function startLiveMic(c) {
     inflight++;
     api("/api/call/mic", { id: c.id, pcm: btoa(bin) }).then((r) => {
       inflight--;
-      if (r && r.ok === false && r.live === false && CALL === c) { stopLiveMic(c); c.live = false; }
+      if (r && r.ok === false && r.live === false && CALL === c) liveOver(c);
     });
   };
   proc.onaudioprocess = (e) => {

@@ -323,9 +323,15 @@ def start(ctx: ToolContext, source: str, args: Any = None, budget: int | None = 
     deliver = _deliverer(ctx, entry.sid) if background else None
     entry.telling = callable(deliver)
     idle = ctx.state.get("procs_idle")  # a chat kept open only for this run can close when it ends
+
+    def lost(text: str, why: Any) -> None:
+        from alice.tools.shell import undelivered
+
+        undelivered(ctx, entry.sid, text, why)
+
     try:
         run = launch(source, entry.spawn, args=args, budget=budget, resume_from=resume_from,
-                     on_change=lambda *_a: publish(), on_done=lambda *_a: _ended(entry, publish, deliver, idle),
+                     on_change=lambda *_a: publish(), on_done=lambda *_a: _ended(entry, publish, deliver, idle, lost),
                      resolve=lambda name: find(cwd, name), max_agents=many, concurrency=at_once)
     except ScriptError as e:
         raise ToolError(f"the workflow script is not valid: {e}") from e
@@ -427,13 +433,16 @@ def _deliverer(ctx: ToolContext, sid: str) -> Any:
     return (lambda text: to_sid(sid, text)) if callable(to_sid) and sid else ctx.state.get("deliver")
 
 
-def _ended(entry: Entry, publish: Any, deliver: Any, idle: Any = None) -> None:
+def _ended(entry: Entry, publish: Any, deliver: Any, idle: Any = None, lost: Any = None) -> None:
     entry.ready.wait(10)  # a very short script can end before launch() has returned
     publish(True)
     if entry.run is not None and (entry.run.status != "stopped" or entry.by_user) and callable(deliver):
         def tell() -> None:
             try:
-                deliver(report(entry) + ("\n\nThe user stopped it. Don't start it again unless they ask." if entry.by_user else ""))
+                text = report(entry) + ("\n\nThe user stopped it. Don't start it again unless they ask." if entry.by_user else "")
+                why = deliver(text)
+                if callable(lost):
+                    lost(text, why)
             finally:
                 entry.telling = False
                 if callable(idle):

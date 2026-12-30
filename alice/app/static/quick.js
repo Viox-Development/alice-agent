@@ -131,8 +131,17 @@ function addErr(t) { out.appendChild(el("div", "err", t)); show(); }
 
 // A stream that opens again starts with the state: the end of a job, a question and its answer may have been missed.
 let cut = false;
+let answered = "";  // the last answer shown whole
+async function lastAnswer(at) {
+  const rows = await api("/api/history?brief=1&sid=" + encodeURIComponent(at));
+  if (!Array.isArray(rows) || session !== at || busy) return;
+  const last = rows.slice(rows.map((r) => r.type).lastIndexOf("user") + 1).filter((r) => r.type === "assistant" && r.text).pop();
+  if (last && last.text !== answered) handlers.stream_end({ text: last.text });
+}
 function readAgain(st) {
+  const missed = busy && !st.busy;  // the answer was finished while nobody listened
   handlers.busy({ value: !!st.busy });
+  if (missed) lastAnswer(session);
   for (const n of [...out.querySelectorAll(".perm")]) n.remove();
   for (const p of st.pending || []) if (!p.sid || p.sid === session) handlers[p.type](p);
 }
@@ -155,7 +164,7 @@ const handlers = {
   stream_reset: () => { if (cur) { cur.el.remove(); cur = null; } },
   stream_end: (ev) => {
     if (!cur && ev.text) { cur = { el: el("div", "msg"), text: ev.text }; out.appendChild(cur.el); }
-    if (cur) cur.el.innerHTML = md(ev.text || cur.text);
+    if (cur) cur.el.innerHTML = md(answered = ev.text || cur.text);
     cur = null;
     show();
   },

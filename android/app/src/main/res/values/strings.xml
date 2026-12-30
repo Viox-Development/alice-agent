@@ -265,4 +265,7 @@
     <string name="fsi_title">Full-screen calls</string>
     <string name="fsi_text">Android doesn\'t let ALICE show a call on the whole screen yet, so when ALICE calls you only get a notification. You can allow it in the settings.</string>
     <string name="fsi_open">Open settings</string>
+    <string name="notify_title">Notifications are off</string>
+    <string name="notify_text">ALICE can\'t tell you on this phone when she needs your approval, calls you or is done with a job. You can allow notifications in the settings.</string>
+    <string name="mic_denied">Microphone permission wasn\'t given</string>
 </resources>

@@ -71,10 +71,10 @@ from alice.config import Config, alice_home
 # Without the workspace a cloud chat's files and commands would run unconfined in the server's process, next to the
 # other accounts' homes: until alice/workspace.py lands, a cloud chat gets only these (no files, shell, code, hooks,
 # self-made tools or raw HTTP to arbitrary addresses).
-TOOLS_WITHOUT_WORKSPACE = frozenset({"web_search", "weather", "todo_write", "notes"})
+TOOLS_WITHOUT_WORKSPACE = frozenset({"web_search", "todo_write"})
 # A limited account's chats (hosts.is_limited: everyone who signed up by themselves) can look things up and read the
 # files they are given, inside the workspace, but run no command, code or git and write nothing.
-TOOLS_LIMITED = frozenset({"todo_write", "ask_user", "web_search", "web_fetch", "weather", "read_file", "list_dir", "glob", "grep"})
+TOOLS_LIMITED = frozenset({"todo_write", "ask_user", "web_search", "web_fetch", "read_file", "list_dir", "glob", "grep"})
 MAX_BYTES = 2_000_000_000  # what one account may keep in its folder on the server ([server] account_max_bytes)
 FREE_BYTES = 2_000_000_000  # no message is taken while the server's disk has less than this left
 SENDS_PER_HOUR = 300

@@ -106,6 +106,8 @@ final class Prefs {
     static void setCallOnce(Context c, String once) { sp(c).edit().putString("call_once", once).apply(); }
 
     static boolean fullScreenOffered(Context c) { return sp(c).getBoolean("fsi_offered", false); }
+    static boolean notifyExplained(Context c) { return sp(c).getBoolean("notify_explained", false); }
+    static void setNotifyExplained(Context c) { sp(c).edit().putBoolean("notify_explained", true).apply(); }
     static void setFullScreenOffered(Context c) { sp(c).edit().putBoolean("fsi_offered", true).apply(); }
 
     /** The address "alice phone" shows (http://ip:port/m?t=key[&r=relay]) or alice://connect?url=..., or null when raw is

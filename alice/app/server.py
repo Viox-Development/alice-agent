@@ -4217,7 +4217,7 @@ class AppState:
 
         if closed := self.read_only(sid or self.chat.sid):
             return False, closed
-        if background and sid in self.deleted_sids:  # a late report would bring the chat back
+        if background and sid and (sid in self.deleted_sids or self._gone(sid)):  # a late report would bring the chat back
             return False, _("this chat was deleted")
         chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
         aside = text.split(" ", 1)[0].lower() == "/btw"  # a side question is no turn: the waiting work still goes on by itself
@@ -4777,20 +4777,38 @@ class AppState:
                         + (guard.wrap("task", held[:3000]) if held else "(no answer)"))  # what it read isn't known any more
                 threading.Thread(target=self.deliver, args=(parent, text), daemon=True, name="alice-report").start()
 
+    REPORT_WAIT = 6 * 3600.0  # s a report waits for room in the background chats
+
     def deliver(self, sid: str, text: str, tries: int = 30) -> str:
         """Message to chat from background (watch event, detached session result): steered into work if chat is running,
         starts a new turn if idle. Retries a few times if turn finishes at that exact moment. Empty: delivered."""
         err = ""
         full = _("the limit of {n} background chats is reached; try again when one finishes", n=self.MAX_BACKGROUND)
-        for attempt in range(max(1, tries, 600)):
+        moving = _("This chat is moving right now.")  # it stays here when the move fails; when it went, the next try says so
+        waited = 0.0
+        attempt = 0
+        while True:
             ok, err = self.send(text, sid=sid, background=True)
             if ok:
                 return ""
-            # No room for the chat right now: wait for it longer (10 min), the result would be lost otherwise.
-            if err != full and (attempt >= tries or not any(w in (err or "") for w in ("çalışıyor", "running"))):
+            # No room for the chat right now, or it is on its way: wait for it, the result would be lost otherwise.
+            if err in (full, moving):
+                if waited >= self.REPORT_WAIT:
+                    break
+                pause = 1.0 if waited < 600 else 10.0
+                waited += pause
+                time.sleep(pause)
+                continue
+            attempt += 1
+            if attempt > tries or not any(w in (err or "") for w in ("çalışıyor", "running")):
                 break
             time.sleep(1.0)
         return err or _("could not deliver")
+
+    def _gone(self, sid: str) -> bool:
+        """Was this chat deleted before ALICE was started again? Nothing of it is open or on disk."""
+        return sid not in (self.chat.sid, sess.LIVE_SID) and self.find_chat(sid) is None \
+            and not (sess.sessions_dir() / f"{sid}.json").exists()
 
     def _report_to_parent(self, chat: Chat) -> bool:
         """If detached session finished its turn, report result to parent chat (do not report if user stopped). True if

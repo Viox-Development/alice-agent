@@ -264,8 +264,15 @@ class AccountClient:
     def _session_aad(self, url: str = "") -> bytes:
         return f"{url or self.url}\0{self.keys.device_id}".encode()
 
+    def _alone(self, seconds: float = 3.0) -> Any:
+        """The app and the core write the same session file: one at a time."""
+        from alice.filelock import file_lock
+
+        self._path.parent.mkdir(parents=True, exist_ok=True)
+        return file_lock(self._path.with_suffix(".lock"), seconds)
+
     def _save(self) -> None:
-        with self._lock:
+        with self._lock, self._alone():
             self._write()
 
     def _take_newer(self) -> bool:
@@ -341,7 +348,7 @@ class AccountClient:
     def _refresh(self, stale: str = "") -> bool:
         """New tokens with the refresh token. A refresh token works once, so two threads must never both use it:
         the second one finds the access token already changed and just tries again."""
-        with self._lock:
+        with self._lock, self._alone(10.0):  # so does another process: it would use the same token up
             if stale and self._tokens.get("access") and self._tokens["access"] != stale:
                 return True
             return self._refresh_now()
@@ -359,12 +366,12 @@ class AccountClient:
             if self._take_newer():  # unless another process refreshed meanwhile
                 return True
             self._tokens = {}
-            self._save()
+            self._write()
             return False
         if status != 200 or not isinstance(answer.get("tokens"), dict):  # it is restarting or busy: signed in all the same
             raise AccountClientError(f"Can't reach the account server: it answered {status}.")
         self._tokens = answer["tokens"]
-        self._save()
+        self._write()
         return True
 
     # ---------------------------------------------------------------------------------------- the cloud chats
