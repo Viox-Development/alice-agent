@@ -6792,10 +6792,10 @@ def make_handler(state: AppState):
                     # PR panel: watch / unwatch, behavior flags, rerun failed CI.
                     from alice import prwatch
                     from alice.tools.base import ToolError
-                    from alice.tools.github import REPO_RX
+                    from alice.tools.github import names_repo
 
                     repo, number = str(d.get("repo", "")), int_field(d, "number")
-                    if not REPO_RX.fullmatch(repo) or not number or number < 0:  # both become part of GitHub's address
+                    if not names_repo(repo) or not number or number < 0:  # both become part of GitHub's address
                         return self._json({"ok": False, "error": _("repo and number are required")}, 400)
                     try:
                         if p == "/api/prs/watch":

@@ -46,7 +46,7 @@ def test_prs_bad_number_is_400(app, path, number):
 
 
 @pytest.mark.parametrize("path", ["/api/prs/watch", "/api/prs/rerun"])
-@pytest.mark.parametrize("repo", ["o", "../user", "o/r/../../x", "o/r?x=1", "o/r/pulls", " "])
+@pytest.mark.parametrize("repo", ["o", "../user", "o/r/../../x", "o/r?x=1", "o/r/pulls", " ", "o/", "/r", "o/..", "-" * 300 + "/r"])
 def test_prs_repo_that_is_no_repo_is_400(app, path, repo):
     _state, client = app
     assert client.post(path, json={"repo": repo, "number": 5}).status_code == 400
