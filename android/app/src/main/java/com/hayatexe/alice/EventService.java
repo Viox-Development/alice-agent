@@ -12,6 +12,8 @@ import android.content.pm.PackageManager;
 import android.content.pm.ServiceInfo;
 import android.os.Build;
 import android.os.IBinder;
+import android.os.PowerManager;
+import android.os.SystemClock;
 import android.service.notification.StatusBarNotification;
 
 import org.json.JSONArray;
@@ -45,6 +47,7 @@ import java.util.Set;
  */
 public class EventService extends Service {
     static final String CH_STATUS = "status", CH_ASK = "ask", CH_ALERT = "alert";
+    private static final String STREAM = "/api/events?every=40";
     static final int ID_STATUS = 1, ID_ALERT_GROUP = 2;
     private static final String GROUP = "alice.alerts";
 
@@ -55,6 +58,11 @@ public class EventService extends Service {
     // failed: its error took the notification's place.
     private final Map<String, String> cloudReply = new HashMap<>();
     private final Set<String> cloudFailed = new HashSet<>();
+    private static final Set<String> told = java.util.Collections.synchronizedSet(new HashSet<>());  // questions already in the shade
+    private static final Object NAP = new Object();  // both loops rest on it: nudge() ends the rest
+    private static volatile EventService now;
+    private volatile long heard;  // when the stream last said something (elapsedRealtime)
+    private volatile Runnable cut;  // closes the stream that is open
     private final Set<String> seenReminders = java.util.Collections.synchronizedSet(new HashSet<>());  // shown from the stream: not again from the poll
 
     static void start(Context c) {
@@ -99,6 +107,8 @@ public class EventService extends Service {
             poll = new Thread(this::pollLoop, "alice-poll");
             sse.start();
             poll.start();
+            now = this;
+            WakeReceiver.plan(this);
         }
         return START_STICKY;
     }
@@ -106,6 +116,8 @@ public class EventService extends Service {
     @Override
     public void onDestroy() {
         running = false;
+        if (now == this) now = null;
+        WakeReceiver.cancel(this);
         if (sse != null) sse.interrupt();
         if (poll != null) poll.interrupt();
         super.onDestroy();
@@ -200,6 +212,22 @@ public class EventService extends Service {
         return way + " " + who + " " + Prefs.token(this).hashCode();  // the key's hash, never the key
     }
 
+    private static void nap(long ms) throws InterruptedException {
+        long end = SystemClock.elapsedRealtime() + ms;
+        synchronized (NAP) { NAP.wait(Math.max(1, end - SystemClock.elapsedRealtime())); }
+    }
+
+    /** Doze cut the network and the phone is awake for a moment (WakeReceiver): look now, not when the rest is over. A
+     *  stream that has said nothing for longer than its sign of life takes is dead, and is opened again. */
+    static boolean nudge() {
+        EventService s = now;
+        if (s == null || !s.running) return false;
+        Runnable c = s.cut;
+        if (c != null && SystemClock.elapsedRealtime() - s.heard > 60_000) c.run();
+        synchronized (NAP) { NAP.notifyAll(); }
+        return true;
+    }
+
     private void sseLoop() {
         long wait = 2000;
         while (running) {
@@ -223,23 +251,33 @@ public class EventService extends Service {
                     // Through the ALICE account: the same event stream, signed and end-to-end encrypted.
                     Map<String, String> head = new HashMap<>();
                     head.put("Accept", "text/event-stream");
-                    t = AccountHome.tunnel(this).request("GET", "/api/events", head, null).idle(60);
+                    t = AccountHome.tunnel(this).request("GET", STREAM, head, null).idle(100);
                     if (t.status != 200) throw new IOException("HTTP " + t.status);
                     in = t.body;
                 } else {
-                    h = Prefs.open(this, Prefs.base(this), "/api/events");
+                    h = Prefs.open(this, Prefs.base(this), STREAM);
                     h.setConnectTimeout(6000);
-                    h.setReadTimeout(60000);  // when idle the server sends a keep-alive line every 15 s
+                    h.setReadTimeout(100_000);  // when idle the server sends a keep-alive line every 40 s (an older one: 15 s)
                     h.setRequestProperty("Accept", "text/event-stream");
                     in = h.getInputStream();
                 }
+                heard = SystemClock.elapsedRealtime();
+                final HttpURLConnection way = h;
+                final Tunnel.Response tunnel = t;
+                final AccountClient.Stream sky = cloud;
+                cut = () -> new Thread(() -> {  // not on the receiver's thread: closing may wait for the network
+                    if (way != null) way.disconnect();
+                    if (tunnel != null) tunnel.close();
+                    if (sky != null) sky.close();
+                }, "alice-cut").start();
                 try (BufferedReader r = new BufferedReader(new InputStreamReader(in, StandardCharsets.UTF_8))) {
                     setStatus(connectedText());
                     wait = 2000;
                     String line;
                     while (running && (line = r.readLine()) != null) {
                         // Another way, account or key since the stream opened: this line isn't for the phone any more
-                        // (a line comes at least every 15 s).
+                        // (a line comes at least every 40 s).
+                        heard = SystemClock.elapsedRealtime();
                         if (!at.equals(place())) break;
                         if (line.startsWith("data:")) handle(line.substring(5).trim());
                     }
@@ -250,11 +288,12 @@ public class EventService extends Service {
             } catch (Exception e) {
                 if (running) setStatus(getString(R.string.status_unreachable));
             } finally {
+                cut = null;
                 if (h != null) h.disconnect();
                 if (t != null) t.close();
                 if (cloud != null) cloud.close();
             }
-            try { Thread.sleep(wait); } catch (InterruptedException e) { return; }
+            try { nap(wait); } catch (InterruptedException e) { return; }
             wait = Math.min(wait * 2, 60000);
         }
     }
@@ -288,6 +327,15 @@ public class EventService extends Service {
                 }
                 return;
             }
+            if ("status".equals(type)) {  // the first word of every stream: what was asked while none was open
+                JSONArray open = ev.optJSONArray("pending");
+                for (int i = 0; open != null && i < open.length(); i++) {
+                    JSONObject p = open.optJSONObject(i);
+                    if (p != null && !told.contains(p.optString("id")) && ("permission".equals(p.optString("type")) || "ask_choice".equals(p.optString("type")))) handle(p.toString());
+                }
+                return;
+            }
+            if ("permission".equals(type) || "ask_choice".equals(type)) told.add(ev.optString("id"));
             if ("permission".equals(type)) {
                 boolean send = "send".equals(ev.optString("risk"));
                 String name = ev.optString("name");
@@ -316,6 +364,7 @@ public class EventService extends Service {
                 if ("missed".equals(ev.optString("reason"))) Calls.missed(this, ev.optString("text"));
                 else Calls.cancel(this);
             } else if ("permission_done".equals(type) || "ask_choice_done".equals(type)) {
+                told.remove(ev.optString("id"));
                 cancel(this, "perm-" + ev.optString("id"));
                 setStatus(connectedText());
             }
@@ -329,7 +378,7 @@ public class EventService extends Service {
         while (running) {
             if (Prefs.cloud(this)) {  // nothing to poll in the cloud: no alerts or projects; only the app's own update check
                 try { Updater.check(this, false); } catch (Exception ignored) { }
-                try { Thread.sleep(60000); } catch (InterruptedException e) { return; }
+                try { nap(60000); } catch (InterruptedException e) { return; }
                 continue;
             }
             try {
@@ -370,7 +419,9 @@ public class EventService extends Service {
             } catch (Exception ignored) {
                 // the computer is asleep or there's no network: again next round
             }
-            try { Thread.sleep(60000); } catch (InterruptedException e) { return; }
+            PowerManager power = getSystemService(PowerManager.class);
+            // in a pocket half as often: questions, replies and reminders come through the stream anyway
+            try { nap(power == null || power.isInteractive() ? 60_000 : 120_000); } catch (InterruptedException e) { return; }
         }
     }
 }

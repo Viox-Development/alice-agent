@@ -129,6 +129,7 @@
 
         <receiver android:name=".ActionReceiver" android:exported="false" />
         <receiver android:name=".UpdateReceiver" android:exported="false" />
+        <receiver android:name=".WakeReceiver" android:exported="false" />
 
         <receiver android:name=".BootReceiver" android:exported="true">
             <intent-filter>

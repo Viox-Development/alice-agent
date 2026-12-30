@@ -1007,6 +1007,7 @@ class Chat:
                      "subagents": subagents.export(self.ctx), "workflows": workflow.export(self.ctx),
                      "todos": todos.clean(self.ctx.state.get("todos")),
                      "pending_model": self.pending_model,
+                     "waiting": self.unread(),
                      # what the page shows of it while it isn't open (AppState.status)
                      "shown": {"ctx_tokens": self.agent.context_tokens(), "stats": self.agent.stats_view(),
                                "checkpoints": sorted(self.agent.checkpoints), "started": self.started}}
@@ -1021,10 +1022,18 @@ class Chat:
                     pass  # checkpoints are saved again on the next change
             self._title_once()
 
+    def unread(self) -> list[str]:
+        """Reports and notes ALICE hasn't read yet. They are saved with the chat, so they outlive a restart."""
+        with self.later_lock:
+            rows = [*self.ctx.state.get("bg_notes", []), *self.later]
+        return [str(r)[:20_000] for r in rows][-20:]
+
     def switch_to(self, sid: str, messages: list[dict[str, Any]] | None = None) -> None:
         """Switch to another chat with the same agent (new or saved): do not carry over previous chat's statistics,
         usage breakdown, rewind checkpoints, subagents, workflows, model, effort or ultracode to the new one. A saved chat
         opens in its own folder; a new one starts in the folder the previous chat was in."""
+        if self.ctx.state.get("bg_notes") and len(self.agent.messages) > 1:
+            self.save()  # they are that chat's: kept with it, not taken into the other one
         self.agent.reset()
         self.router.reset()
         # A new chat starts in the default mode and a saved one in its own (_restore_extra); the chat in front before
@@ -1037,7 +1046,7 @@ class Chat:
         # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
         for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside",
-                  "linked_sessions"):
+                  "linked_sessions", "bg_notes"):
             self.ctx.state.pop(k, None)
         self._titled = False
         self.held, self.told, self.trouble = None, "", ""
@@ -1103,6 +1112,9 @@ class Chat:
             if tasks := todos.clean(extra.get("todos")):
                 self.ctx.state["todos"] = tasks
             workflow.restore(self.ctx, extra.get("workflows") or [])
+            waiting = extra.get("waiting")
+            if notes := [n for n in waiting if isinstance(n, str) and n] if isinstance(waiting, list) else []:
+                self.ctx.state["bg_notes"] = notes  # read with the next message
             pending = extra.get("pending_model")
             chain = pending.get("chain") if isinstance(pending, dict) else None
             if isinstance(chain, list) and chain and all(isinstance(r, str) for r in chain):
@@ -1649,6 +1661,7 @@ class AppState:
         # Deleted chats: prevent a Chat still in memory from saving them back to disk (a deleted chat used to reappear
         # on startup).
         self.deleted_sids: set[str] = set()
+        self._on_the_way: list[tuple[str, str]] = []  # (chat, report) that deliver() is trying to hand over
         self.moving: set[str] = set()  # chats on their way to or from the cloud: nothing is written in them (chat_move.py)
         # client_message_id -> digest of the message it carried, for the last SENT_IDS_MAX sends (send_once, #1273).
         self._sent_ids: OrderedDict[str, str] = OrderedDict()
@@ -2504,10 +2517,42 @@ class AppState:
         for c in chats:
             c.agent.stop()
         for c in chats:
+            self._keep_unread(c)
+        shown = {c.sid for c in chats}
+        for sid in {s for s, _text in list(self._on_the_way)} - shown:
+            self._keep_for_closed(sid)
+        for c in chats:
             c.close(wait=10 if c is self.chat else 2)
         from alice.mcp import close_all
 
         close_all(self._mcp_servers)
+
+    def _keep_for_closed(self, sid: str) -> None:
+        """The same for a chat that isn't open: its report was waiting for room."""
+        loaded = sess.load(sid) if self._SID_RX.fullmatch(sid or "") and sid not in self.deleted_sids else None
+        if not loaded:
+            return
+        extra = sess.load_extra(sid)
+        before = extra.get("waiting")
+        extra["waiting"] = [*(before if isinstance(before, list) else []), *(t[:20_000] for s, t in list(self._on_the_way) if s == sid)][-20:]
+        try:
+            sess.save(sid, [{"role": "system", "content": ""}, *loaded[1]], Path(sess.load_cwd(sid) or self.ctx.cwd), extra)
+        except OSError:
+            pass  # as above
+
+    def _keep_unread(self, chat: Chat) -> None:
+        """ALICE closes: a report that is still on its way to this chat, and a command that ends with ALICE, are told with
+        the chat's next message."""
+        notes = [text for sid, text in list(self._on_the_way) if sid == chat.sid]
+        notes += [f"[Command pid={p.pid} was ended because ALICE closed]\n{p.command[:300]}"
+                  for p in list(chat.ctx.state.get("bg_procs", {}).values()) if p.notify and p.popen.poll() is None]
+        if notes:
+            chat.ctx.state.setdefault("bg_notes", []).extend(notes)
+        if len(chat.agent.messages) > 1 and chat.unread():
+            try:
+                chat.save()
+            except OSError:
+                pass  # the disk is full or gone: closing goes on
 
     def status(self, sid: str = "") -> dict[str, Any]:
         """The app's state as the chat `sid` sees it (the computer's front chat without one). Each device asks for the
@@ -4782,6 +4827,14 @@ class AppState:
     def deliver(self, sid: str, text: str, tries: int = 30) -> str:
         """Message to chat from background (watch event, detached session result): steered into work if chat is running,
         starts a new turn if idle. Retries a few times if turn finishes at that exact moment. Empty: delivered."""
+        mine = (sid, text)
+        self._on_the_way.append(mine)
+        try:
+            return self._deliver(sid, text, tries)
+        finally:
+            self._on_the_way.remove(mine)
+
+    def _deliver(self, sid: str, text: str, tries: int) -> str:
         err = ""
         full = _("the limit of {n} background chats is reached; try again when one finishes", n=self.MAX_BACKGROUND)
         moving = _("This chat is moving right now.")  # it stays here when the move fails; when it went, the next try says so
@@ -6075,12 +6128,15 @@ def make_handler(state: AppState):
                     return self._stream(q, "")
             q = state.bus.subscribe()
             try:
-                self._stream(q, (asked.get("sid") or [""])[0], beat=bool(asked.get("beat")))
+                every = (asked.get("every") or [""])[0]
+                self._stream(q, (asked.get("sid") or [""])[0], beat=bool(asked.get("beat")),
+                             every=min(45, max(15, int(every))) if every.isascii() and every.isdigit() and len(every) < 4 else 15)
             finally:
                 state.bus.unsubscribe(q)
 
-        def _stream(self, q: queue.Queue, sid: str, beat: bool = False) -> None:
-            """beat: the sign of life comes as an event. A page never hears of a comment, so to it a stream that a dead
+        def _stream(self, q: queue.Queue, sid: str, beat: bool = False, every: int = 15) -> None:
+            """every: seconds between two signs of life; a phone in a pocket asks for fewer, each one wakes its radio.
+            beat: the sign of life comes as an event. A page never hears of a comment, so to it a stream that a dead
             connection keeps "open" looked the same as one with nothing to say."""
             self.send_response(200)
             self.send_header("Content-Type", "text/event-stream")
@@ -6094,7 +6150,7 @@ def make_handler(state: AppState):
                 self.wfile.flush()
                 while not getattr(q, "behind", False):
                     try:
-                        ev = q.get(timeout=15)
+                        ev = q.get(timeout=every)
                         self.wfile.write(f"data: {json.dumps(ev, ensure_ascii=False)}\n\n".encode("utf-8"))
                     except queue.Empty:
                         self.wfile.write(b'data: {"type": "beat"}\n\n' if beat else b": ping\n\n")

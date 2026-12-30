@@ -26,7 +26,7 @@ def state(workdir, monkeypatch):
 
 def _command(chat):
     """A background command of this chat that still runs."""
-    proc = SimpleNamespace(pid=1, notify=True, waiting=False, popen=SimpleNamespace(poll=lambda: None))
+    proc = SimpleNamespace(pid=1, command="serve", notify=True, waiting=False, popen=SimpleNamespace(poll=lambda: None))
     chat.ctx.state.setdefault("bg_procs", {})[1] = proc
     return proc
 
