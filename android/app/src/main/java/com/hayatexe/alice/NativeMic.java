@@ -64,6 +64,7 @@ final class NativeMic {
         try { if (ns != null) ns.setEnabled(true); } catch (Exception ignored) { }
         try { if (agc != null) agc.setEnabled(true); } catch (Exception ignored) { }
         on = true;
+        CallService.start(ctx);
         Thread t = new Thread(() -> {
             short[] buf = new short[CHUNK];
             byte[] out = new byte[CHUNK * 2];
@@ -95,6 +96,7 @@ final class NativeMic {
                 if (aec != null) aec.release();
                 if (ns != null) ns.release();
                 if (agc != null) agc.release();
+                if (on) CallService.stop(ctx);  // it ended by itself: nobody says stop
                 on = false;
             }
         }, "alice-mic");
@@ -105,6 +107,7 @@ final class NativeMic {
     synchronized void stop() {
         if (!on) return;
         on = false;
+        CallService.stop(ctx);
         AudioManager am = (AudioManager) ctx.getSystemService(Context.AUDIO_SERVICE);
         if (am != null) {
             try {

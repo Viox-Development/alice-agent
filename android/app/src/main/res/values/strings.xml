@@ -14,6 +14,7 @@
     <string name="ch_alerts">Alerts</string>
     <string name="ch_alerts_desc">Important alerts from the computer</string>
     <string name="connecting">Connecting…</string>
+    <string name="call_listening">Live call: ALICE is listening</string>
     <string name="status_connected">Connected · approvals and alerts show up here</string>
     <string name="status_connected_relay">Connected (over the internet) · approvals and alerts show up here</string>
     <string name="status_unreachable">Can\'t reach the computer, retrying</string>

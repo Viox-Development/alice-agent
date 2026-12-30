@@ -6248,7 +6248,10 @@ def make_handler(state: AppState):
                     from alice.app.attachments import clean_files
 
                     text = str(d.get("text", "")).strip()
-                    images = [str(i) for i in (d.get("images") or [])][:6]
+                    images = d.get("images") or []
+                    if not isinstance(images, list) or not all(isinstance(i, str) for i in images):
+                        return self._json({"ok": False, "error": _("bad picture")}, 400)
+                    images = images[:6]
                     files, bad = clean_files(d.get("files"))
                     if bad:
                         return self._json({"ok": False, "error": bad}, 400)

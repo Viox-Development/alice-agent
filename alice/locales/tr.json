@@ -4213,6 +4213,7 @@
  "avg {avg}, highest {max} ({when})": "ort {avg}, en yüksek {max} ({when})",
  "awaiting review": "inceleme bekliyor",
  "bad message id": "geçersiz mesaj kimliği",
+ "bad picture": "geçersiz resim",
  "base {nm} miles, {deg} degrees": "üs {nm} mil, {deg} derece",
  "base_url must start with http(s)": "base_url http(s) ile başlamalı",
  "bat": "yarasa",
