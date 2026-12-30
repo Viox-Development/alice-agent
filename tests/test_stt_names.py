@@ -136,6 +136,8 @@ def test_scribe_keyterms_have_names_and_user_hints():
     assert "Lumi" in sent[-1]
     many = ElevenScribe("sk-test-0000", hints=lambda: [f"n{i}" for i in range(200)])
     assert len(many.keyterms()) == ElevenScribe.MAX_KEYTERMS
+    forty = ElevenScribe("sk-test-0000", hints=lambda: [f"n{i}" for i in range(40)])
+    assert "n39" in forty.keyterms()  # the user's own words are not the ones left out
 
 
 def test_make_stt_reads_hints_from_config_on_every_call(monkeypatch):

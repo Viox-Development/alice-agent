@@ -195,8 +195,9 @@ class ElevenScribe:
         self.client = client or httpx.Client(timeout=httpx.Timeout(20, connect=8))
 
     def keyterms(self) -> list[str]:
-        """The fixed flight terms, the everyday names (#1548) and the user's own ([voice] stt_hints), once each."""
-        return _unique([*self.KEYTERMS, *NAMES, *self.hints()])[: self.MAX_KEYTERMS]
+        """The fixed flight terms, the user's own words ([voice] stt_hints) and the everyday names (#1548), once each. The
+        user's come before the names: with many of them it was theirs that fell off the end."""
+        return _unique([*self.KEYTERMS, *self.hints(), *NAMES])[: self.MAX_KEYTERMS]
 
     # Paid by the character of audio: in the chain it only stands in while Groq is off (#1550), and the voice
     # assistant sends it only what the local wake gate let through (STTRouter.transcribe).

@@ -53,6 +53,12 @@ def test_prs_repo_that_is_no_repo_is_400(app, path, repo):
     assert client.post(path, json={"repo": "o/r", "number": -5}).status_code == 400
 
 
+@pytest.mark.parametrize("images", [5, "AAAA", {"a": 1}, [5], [None]])
+def test_pictures_that_are_none_are_400(app, images):
+    _state, client = app
+    assert client.post("/api/send", json={"text": "look", "images": images}).status_code == 400
+
+
 def test_resume_empty_id_is_400_and_keeps_current_chat(app, monkeypatch):
     from alice import session as sess
 
