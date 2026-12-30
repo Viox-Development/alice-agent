@@ -212,6 +212,17 @@ def test_the_only_engine_is_asked_again_after_one_failure():
     assert router.transcribe_file(b"x", "speech.wav") == "merhaba"
 
 
+def test_engines_that_all_failed_are_asked_again_but_not_one_that_asked_to_wait():
+    limited = Eng("groq", error=STTError("429", retry_after=900))
+    broken = Eng("other", text="merhaba", error=STTError("connection error"))
+    router = STTRouter([limited, broken])
+    with pytest.raises(STTError):
+        router.transcribe_file(b"x", "speech.wav")
+    broken.error = None
+    assert router.transcribe_file(b"x", "speech.wav") == "merhaba"
+    assert limited.calls == 1
+
+
 def test_an_engine_that_asked_to_wait_is_left_alone():
     only = Eng("groq", error=STTError("429", retry_after=900))
     router = STTRouter([only])

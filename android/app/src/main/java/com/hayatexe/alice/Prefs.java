@@ -140,6 +140,7 @@ final class Prefs {
     static boolean saveFromUrl(Context c, String raw) {
         Uri u = pairing(raw);
         if (u == null) return false;
+        if (!"https".equals(u.getScheme()) && !Origins.nearby(u.getHost())) return false;
         String t = u.getQueryParameter("t"), base = address(u);
         String r = u.getQueryParameter("r");
         if (r != null && !r.startsWith("https://")) r = null;  // the relay only over an encrypted connection

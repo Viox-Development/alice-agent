@@ -30,6 +30,16 @@ def risk(**args):
     "gh release delete v1", "gh -R deniz/notes pr comment 1 -b x", 'gh.cmd pr comment 1', '& "C:\\Program Files\\GitHub CLI\\gh.exe" pr comment 1',
     "git push --delete origin old", "git push origin -d old", "git push origin :old",
     "python -c \"import shutil; shutil.rmtree('x')\"",
+    "gh api repos/deniz/notes/issues/1/comments -f body=hi", "gh api repos/deniz/notes/issues --input a.json",
+    "gh api graphql -f query='mutation { x }'", "gh pr merge 12 --squash", "gh pr close 12",
+    "gh api -X DELETE repos/deniz/notes", "gh api repos/deniz/notes/git/refs/heads/x --method=DELETE", "gh api -XDELETE repos/deniz/notes",
+    "gh api --method PUT repos/deniz/notes/pulls/3/merge", 'gh api "repos/deniz/notes/issues/1/comments?a=1&b=2" -X POST -f body=hi',
+    "curl -X DELETE https://api.example.com/notes/1", "curl -sXDELETE https://api.example.com/notes/1",
+    "curl https://api.example.com/notes/1 --request DELETE", "wget --method=DELETE https://api.example.com/notes/1",
+    "irm https://api.example.com/notes/1 -Method Delete", "Invoke-RestMethod -Uri https://api.example.com/1 -Method 'DELETE'",
+    "node -e \"require('fs').rmSync('x', {recursive: true})\"", "node -e \"require('fs').unlinkSync('a')\"",
+    "node --eval \"require('fs').promises.rm('x')\"", "node -p \"fs.unlink('a', () => 0)\"",
+    "node --input-type=module -e \"import fs from 'fs'; fs.rmSync('x')\"",
 ])
 def test_publishing_and_deleting_commands_ask(command):
     assert risk(command=command) == DANGER
@@ -42,6 +52,10 @@ def test_python_that_deletes_asks(code):
 
 @pytest.mark.parametrize("args", [
     {"command": "gh pr list"}, {"command": "gh issue view 3"}, {"command": "git push origin HEAD:main"}, {"command": "git push -u origin feat"},
+    {"command": "gh api repos/deniz/notes/pulls"}, {"command": "gh api -X GET search/issues -f q=x"}, {"command": "gh pr view 3"},
+    {"command": "gh api graphql -f query='query { viewer { login } }'"}, {"command": "gh api repos/deniz/notes --jq .name"},
+    {"command": "curl -X POST https://api.example.com/search -d q=x"}, {"command": "curl https://api.example.com/DELETE"},
+    {"command": "node -e \"console.log(1)\""}, {"command": "node build.js"}, {"command": "grep -rn 'rmSync(' src"},
     {"command": "grep -rn 'os.remove(' src"}, {"python": "items.remove(3)\nprint(1)"},
 ])
 def test_reading_and_ordinary_pushes_do_not(args):

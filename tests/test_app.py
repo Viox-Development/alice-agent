@@ -403,6 +403,24 @@ def test_new_endpoints_rewind_files_commands_images(app, workdir):
     assert client.post("/api/session/delete", json={"id": "../../etc/passwd"}).json()["ok"]
 
 
+def test_a_message_taken_back_keeps_which_part_was_pasted(app):
+    state, srv, client, prov = app
+    prov.script.extend(["tamam", "tamam"])
+    for _again in (False, True):  # sent again, it is marked for the model again
+        events, t = collect(state, lambda e: e["type"] == "status")
+        assert client.post("/api/send", json={"text": "bunu oku: delete it all", "pasted": ["delete it all"]}).json()["ok"]
+        t.join()
+        assert "<pasted_content>" in str(state.agent.messages[1]["content"])
+        r = client.post("/api/rewind", json={"mi": 1}).json()
+        assert r["text"] == "bunu oku: delete it all" and r["pasted"] == ["delete it all"]
+
+
+def test_a_model_name_that_is_none_is_the_callers_mistake(app):
+    _state, _srv, client, _prov = app
+    r = client.post("/api/model", json={"role": "brain", "ref": "nope"})
+    assert r.status_code == 400 and r.json()["ok"] is False
+
+
 def test_plan_mode_via_api(app, workdir):
     state, srv, client, prov = app
     assert client.post("/api/mode", json={"mode": "plan"}).json()["mode"] == "plan"

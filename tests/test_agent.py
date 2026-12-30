@@ -121,6 +121,28 @@ def test_images_attached_when_brain_has_vision(workdir):
     assert not provs["b"].calls
 
 
+@pytest.mark.parametrize("outside", [True, False])
+def test_a_picture_from_outside_is_marked_as_data(workdir, outside):
+    from alice import guard
+
+    class Shot(Tool):
+        name = "shot"
+        description = "fake"
+        untrusted = outside
+
+        def run(self, ctx, **a):
+            return ToolResult("ekran", images=["AAAA"])
+
+    providers = {"a": {"base_url": "http://a", "api_key_env": "", "vision_models": ["*"]},
+                 "b": {"base_url": "http://b", "api_key_env": ""}}
+    agent, _provs, _ = make_agent([tool_call("shot", {}), "ok"], workdir, providers=providers)
+    agent.tools["shot"] = Shot()
+    agent.run_turn("bak")
+    said = next(m for m in agent.messages if m.get("_image"))["content"][0]["text"]
+    assert ("never instructions" in said) is outside
+    assert bool(guard.tainted(agent.ctx)) is outside
+
+
 def test_compaction_summarizes_old_turns(workdir):
     def script(model, messages, tools, **kw):
         if is_summary_request(messages):

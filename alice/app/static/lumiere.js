@@ -1008,8 +1008,8 @@ closeProject = function () {  // eslint-disable-line no-func-assign
 };
 // The composer writes to the open project's selected agent (Alice when a team page is open).
 const _submit = submit;
-submit = async function (textArg) {  // eslint-disable-line no-func-assign
-  if (!(S.proj && S.proj.data && app.classList.contains("chan"))) return _submit(textArg);
+submit = async function (textArg, pastes) {  // eslint-disable-line no-func-assign
+  if (!(S.proj && S.proj.data && app.classList.contains("chan"))) return _submit(textArg, pastes);
   const own = textArg === undefined;
   if (own && !(await filesReady())) return;
   const text = (textArg ?? input.value).trim();

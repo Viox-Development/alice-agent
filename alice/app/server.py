@@ -5283,12 +5283,14 @@ class AppState:
 
     def rewind(self, mi: int, chat: Chat | None = None) -> dict[str, Any]:
         chat = chat or self.chat
+        msgs = chat.agent.messages
+        pasted = list(msgs[mi].get("_pastes") or []) if 0 < mi < len(msgs) else []
         text, restored = chat.agent.rewind(mi)
         try:  # statistics, subagents, and rewind checkpoints as well (saving without extra wiped them)
             chat.save()
         except OSError:
             pass  # saved again on the next turn
-        return {"text": text, "restored": restored}
+        return {"text": text, "restored": restored, "pasted": pasted}
 
 
 def _profile_name() -> str:
@@ -6790,9 +6792,10 @@ def make_handler(state: AppState):
                     # PR panel: watch / unwatch, behavior flags, rerun failed CI.
                     from alice import prwatch
                     from alice.tools.base import ToolError
+                    from alice.tools.github import names_repo
 
                     repo, number = str(d.get("repo", "")), int_field(d, "number")
-                    if not repo or not number:
+                    if not names_repo(repo) or not number or number < 0:  # both become part of GitHub's address
                         return self._json({"ok": False, "error": _("repo and number are required")}, 400)
                     try:
                         if p == "/api/prs/watch":
@@ -7010,7 +7013,10 @@ def make_handler(state: AppState):
                 if p == "/api/model":
                     role, ref = str(d.get("role", "")), str(d.get("ref", ""))
                     if ref != "reset":
-                        parse_ref(ref)
+                        try:
+                            parse_ref(ref)
+                        except ValueError as e:
+                            return self._json({"ok": False, "error": str(e)}, 400)
                     # Settings → ALICE → Models → Default model: new chats only (#1213)
                     if role == "brain" and d.get("default"):
                         state.set_default_model(ref)

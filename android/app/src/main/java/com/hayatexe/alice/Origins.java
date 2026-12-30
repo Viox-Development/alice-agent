@@ -39,6 +39,23 @@ final class Origins {
         return !mainFrame && accept != null && accept.trim().toLowerCase(Locale.ROOT).startsWith("text/html");
     }
 
+    /** May the phone talk to host without encryption? Only on the home network or a private one like Tailscale: the key in
+     *  the address would cross the internet readable to anyone on the way. */
+    static boolean nearby(String host) {
+        String h = lower(host);
+        if (h.startsWith("[") && h.endsWith("]")) h = h.substring(1, h.length() - 1);
+        if (h.isEmpty()) return false;
+        if (h.indexOf(':') >= 0) return h.equals("::1") || h.matches("(fe[89ab]|f[cd][0-9a-f])[0-9a-f]:.*");
+        if (h.matches("[0-9]{1,3}(\\.[0-9]{1,3}){3}")) {
+            String[] p = h.split("\\.");
+            int a = Integer.parseInt(p[0]), b = Integer.parseInt(p[1]);
+            return a == 10 || a == 127 || a == 192 && b == 168 || a == 172 && b >= 16 && b <= 31
+                    || a == 169 && b == 254 || a == 100 && b >= 64 && b <= 127;
+        }
+        // A bare name ("my-pc", not a number, which is an address too) and the endings kept for private networks
+        return h.matches("[a-z][a-z0-9_-]*") || h.matches(".+\\.(local|lan|home|internal|home\\.arpa|ts\\.net)");
+    }
+
     private static URI parse(String s) {
         if (s == null || s.isEmpty()) return null;
         try {

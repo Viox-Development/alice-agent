@@ -40,6 +40,14 @@ DEFAULTS: dict[str, Any] = {"protected_branches": ["main", "master"], "merge_met
                             "require_checks": True, "clone_dir": ""}
 
 REPO_RX = re.compile(r"[\w-][\w.-]*/[\w-][\w.-]*")  # "owner/repo"; ".." cannot escape the folder
+
+
+def names_repo(text: str) -> bool:
+    """REPO_RX for text a page sends: without a regular expression, so a long one costs nothing."""
+    parts = text.split("/") if len(text) <= 200 else []
+    return len(parts) == 2 and all(p and p[0] != "." and all(c.isalnum() or c in "._-" for c in p) for p in parts)
+
+
 # Files that must not end up in a commit; keys in added lines are found with keyshapes.SECRET_RX.
 SECRET_FILES = re.compile(r"(^|/)(\.env(\.[^/]*)?|id_rsa|id_ed25519|id_ecdsa|\.netrc|_netrc|\.git-credentials|\.pypirc|[^/]*\.(pem|key))$", re.I)
 

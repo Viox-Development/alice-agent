@@ -17,6 +17,14 @@ public class OriginsTest {
     }
 
     @Test
+    public void withoutEncryptionOnlyNearby() {
+        for (String h : new String[]{"192.168.1.24", "10.0.0.2", "172.16.0.1", "172.31.9.9", "127.0.0.1", "169.254.3.4", "100.101.102.103",
+                "my-pc", "MY-PC.local", "pc.lan", "pc.tail1234.ts.net", "[fd7a:115c::1]", "[fe80::1]", "::1"}) assertTrue(h, Origins.nearby(h));
+        for (String h : new String[]{"", null, "8.8.8.8", "172.32.0.1", "100.128.0.1", "192.169.1.1", "example.com", "192.168.1.5.example.com",
+                "local.example.com", "2130706433", "0x7f000001", "[2001:db8::1]"}) assertFalse(h, Origins.nearby(h));
+    }
+
+    @Test
     public void lookAlikesAreNotOurs() {
         // The two from the issue: a longer host, and userinfo hiding the real host.
         assertFalse(Origins.same("https://relay.example.com", "https://relay.example.com.evil.io/x"));

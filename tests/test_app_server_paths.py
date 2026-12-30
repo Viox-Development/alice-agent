@@ -1183,7 +1183,7 @@ def test_changing_folder_when_the_last_folder_cannot_be_remembered(state, monkey
 def test_rewind_when_the_chat_cannot_be_saved(state, monkeypatch):
     monkeypatch.setattr(state.agent, "rewind", lambda mi: ("hello", 2))
     monkeypatch.setattr(state.chat, "save", lambda: (_ for _ in ()).throw(OSError("read-only")))
-    assert state.rewind(3) == {"text": "hello", "restored": 2}
+    assert state.rewind(3) == {"text": "hello", "restored": 2, "pasted": []}
 
 
 

@@ -1186,19 +1186,19 @@ async function filesReady() {
 }
 // What was pasted into the box and is still in it as pasted: the model is told that it comes from somewhere else, so an
 // instruction inside a log or a mail isn't taken for the user's own. Short pastes (a word, a path) are the user's wording.
-function pastedIn(text) {
-  const p = (S.pasted || []).filter((x) => text.includes(x));
+function pastedIn(text, pastes = S.pasted) {
+  const p = (pastes || []).filter((x) => text.includes(x));
   return p.length ? { pasted: p } : {};
 }
 // Enter pressed again while the box's message is still on its way does nothing: it went out twice.
-async function submit(textArg) {
-  if (textArg !== undefined) return sendMessage(textArg);
+async function submit(textArg, pastes) {
+  if (textArg !== undefined) return sendMessage(textArg, pastes);
   const key = chatKey(), going = S.going || (S.going = new Set());
   if (going.has(key)) return;
   going.add(key);
   try { await sendMessage(); } finally { going.delete(key); }
 }
-async function sendMessage(textArg) {
+async function sendMessage(textArg, pastes) {
   if (textArg === undefined && S.textFiles.length && !(await filesReady())) return;
   const typed = input.value, key = chatKey();  // another chat can be open by the time the server answers
   const sentFiles = textArg === undefined ? S.textFiles.slice() : [];
@@ -1206,7 +1206,7 @@ async function sendMessage(textArg) {
   const images = textArg === undefined ? S.attachments.slice() : [];
   const files = textArg === undefined && S.textFiles.length ? attachPayload(S.textFiles) : [];
   if (!text && !images.length && !files.length) return;
-  const pasted = textArg === undefined ? pastedIn(text) : {};
+  const pasted = pastedIn(text, textArg === undefined ? S.pasted : pastes);
   hidePopup();
   if (typeof isCloud === "function" && isCloud()) {  // a cloud chat (cloud.js): no commands, files or queue; the cloud runs messages in order itself
     if (!(await cloudSubmit(text, images, files))) return false;

@@ -117,13 +117,16 @@ await leaveDeleted("a"); calls.push(["deleted", S.pasted]);
 
 
 def test_an_edited_message_that_could_not_be_sent_is_back_in_the_box(tmp_path):
-    code = _box(("app.js", "resendFrom"), ("ui.js", "submit"), ("ui.js", "sendMessage"))
+    code = _box(("app.js", "resendFrom"), ("ui.js", "pastedIn"), ("ui.js", "submit"), ("ui.js", "sendMessage"))
     out = _run(tmp_path, code.replace("const api =", "const unused =") + """
-const api = async (path) => (path === "/api/rewind" ? { ok: true, history: [] } : { ok: false, error: "no" });
+const api = async (path, d) => {
+  if (path === "/api/rewind") return { ok: true, history: [], pasted: ["words", "gone since"] };
+  calls.push(["pasted", d.pasted]); return { ok: false, error: "no" };
+};
 const hidePopup = () => {}, renderHistory = () => {}, applyStatus = () => {}, refreshChanges = () => {};
 const runCommand = async () => false;
 """, """
 await resendFrom(1, "edited words");
 calls.push(["box", input.value]);
 """)
-    assert ["box", "edited words"] in out
+    assert ["box", "edited words"] in out and ["pasted", ["words"]] in out

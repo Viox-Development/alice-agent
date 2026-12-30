@@ -69,7 +69,16 @@ DANGEROUS = [
     r"git\s+push\b[^\n|;&]*\s(--delete|--mirror|-[a-z]*d[a-z]*|:[^\s;&|]+)(?=\s|$)",
     # The GitHub CLI putting something in front of other people, or deleting it there
     (r"(?:" + _CMD_POS + r"gh|[/\\]gh)(?:\.exe|\.cmd)?[\"']?\s+(?:(?:-R|--repo)(?:\s+|=)\S+\s+)?"
-     r"(?:pr\s+(?:comment|review)|issue\s+(?:comment|create|delete)|release\s+(?:create|delete)|repo\s+delete|gist\s+(?:create|delete))\b"),
+     r"(?:pr\s+(?:comment|review|merge|close)|issue\s+(?:comment|create|delete)|release\s+(?:create|delete)|repo\s+delete|gist\s+(?:create|delete))\b"),
+    # The same through GitHub's API: any method that changes something there
+    (r"(?:" + _CMD_POS + r"gh|[/\\]gh)(?:\.exe|\.cmd)?[\"']?\s+api\b[^\n|;]*\s(?:-X\s*=?|--method(?:\s+|=))[\"']?(?:DELETE|PUT|PATCH|POST)\b"),
+    # Fields without a method are a POST; a GraphQL question has fields too, only a mutation changes something
+    (r"(?:" + _CMD_POS + r"gh|[/\\]gh)(?:\.exe|\.cmd)?[\"']?\s+api\b(?![^\n|;]*(?:\sgraphql\b|\s(?:-X\s*=?|--method(?:\s+|=))[\"']?GET\b))"
+     r"[^\n|;]*\s(?:-f|--field|--raw-field|--input)(?![\w-])"),
+    (r"(?:" + _CMD_POS + r"gh|[/\\]gh)(?:\.exe|\.cmd)?[\"']?\s+api\b[^|;]*\bgraphql\b[^|;]*\bmutation\b"),
+    # Deleting at a web address
+    r"\bcurl(?:\.exe)?\b[^\n|;]*\s(?:-[a-z]*X\s*=?|--request(?:\s+|=))[\"']?DELETE\b", r"\bwget(?:\.exe)?\b[^\n|;]*\s--method(?:\s+|=)[\"']?DELETE\b",
+    r"\b(?:iwr|irm|Invoke-WebRequest|Invoke-RestMethod)\b[^\n|;]*\s-Me\w*(?:\s+|:)[\"']?DELETE\b",
     r":\(\)\s*\{\s*:\|:&\s*\};:",  # fork bomb
     r"Set-ExecutionPolicy\s+Unrestricted", r"netsh\s+advfirewall\s+set\s+.*off",
     # Running a script straight from the internet: "curl ... | sudo bash", "irm ... | iex",
@@ -82,6 +91,10 @@ DANGEROUS = [
 _DANGER_RX = [re.compile(p, re.I) for p in DANGEROUS]
 # Deleting from Python code (python=, or -c on the command line)
 _PY_DELETES = re.compile(r"\brmtree\s*\(|\bos\.(remove|unlink|rmdir|removedirs)\s*\(|\.(unlink|rmdir)\s*\(")
+# The same from Node (node -e)
+_NODE_DELETES = re.compile(r"\b(?:rm|rmdir|unlink)Sync\s*\(|\bfs(?:\.promises|/promises[\"']\s*\))?\.(?:rm|rmdir|unlink)\s*\(|"
+                           r"\)\.(?:promises\.)?(?:rm|rmdir|unlink)\s*\(|\brimraf\b")
+_NODE_RUN = re.compile(r"\b(?:node|bun)(?:\.exe)?[\"']?\s[^\n|;]*?(?:-[a-z]*[ep]|--eval|--print)(?=[\s=\"'])", re.I)
 # Programs that lock a file or leave an install half-done when two copies run at once: in parallel
 # runs, these wait for each other (see RunCommand.exclusive_key).
 _GIT_RX = re.compile(r"(?:^|[;&|({]|\s)git(?:\.exe)?\s", re.I)
@@ -399,7 +412,8 @@ class RunCommand(Tool):
             return DANGER  # leaving the sandbox always requires approval
         text = str(args.get("command") or "") + "\n" + str(args.get("python") or "")
         code = text if _INLINE_CODE_RX.search(text) else str(args.get("python") or "")
-        return DANGER if is_dangerous(text) or _PY_DELETES.search(code) else EXEC
+        node = _NODE_RUN.search(text)
+        return DANGER if is_dangerous(text) or _PY_DELETES.search(code) or node and _NODE_DELETES.search(text, node.end()) else EXEC
 
     def summary(self, args: dict[str, Any]) -> str:
         if args.get("python") and not args.get("command"):
