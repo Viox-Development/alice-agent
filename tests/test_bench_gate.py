@@ -3,6 +3,9 @@
 from __future__ import annotations
 
 import json
+import os
+import subprocess
+import sys
 from pathlib import Path
 
 import pytest
@@ -65,8 +68,11 @@ def test_committed_baseline_passes_and_planted_regressions_fail(tmp_path):
     # floor keeps this test about the gates; a planted 200 ms sleep per decision still clears it by far.
     relaxed = tmp_path / "baseline.json"
     relaxed.write_text(json.dumps({**gate.load_baseline(), "p95_floor_ms": 100.0}), encoding="utf-8")
-    result, fails, text = gate.run_gate(5, baseline_path=relaxed)
-    assert fails == [], text
+    # In a process of its own, as the CI job runs it: the memory counted is the whole process's, and other tests' threads
+    # and models are in this one (148 MB on a Mac once, where the harness takes a few).
+    r = subprocess.run([sys.executable, "-m", "tests.bench.gate", "-n", "5", "--baseline", str(relaxed)], capture_output=True,
+                       text=True, encoding="utf-8", timeout=300, cwd=Path(__file__).parents[1], env={**os.environ, "PYTHONUTF8": "1"})
+    assert r.returncode == 0, r.stdout[-3000:] + r.stderr[-2000:]
     _, fails, _ = gate.run_gate(2, inject="skip-verify", baseline_path=relaxed)
     assert any("false-done" in f for f in fails)
     _, fails, _ = gate.run_gate(1, inject="sleep200", baseline_path=relaxed)

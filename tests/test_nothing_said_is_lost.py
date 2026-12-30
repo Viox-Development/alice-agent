@@ -133,3 +133,93 @@ def test_a_project_page_stays_when_it_cannot_be_read_again():
       await p.settle();
       if (!text().includes("the goal") || text().includes("gone")) throw new Error(text());
     """)
+
+
+def _reopened(state, workdir, sid):  # noqa: F811
+    from tests.conftest import FakeProvider
+
+    state.shutdown()
+    state.shutdown = lambda: None  # the fixture would wait for it a second time
+    again = AppState(state.cfg, workdir, "auto", provider_factory=lambda pc: FakeProvider("a", lambda *a, **k: "ok"))
+    try:
+        return again.chat_for(sid).ctx.state.get("bg_notes")
+    finally:
+        again.shutdown()
+
+
+def _talked(chat):
+    chat.agent.messages += [{"role": "user", "content": "hi"}, {"role": "assistant", "content": "hello"}]
+    chat.save()
+    return chat.sid
+
+
+def test_what_alice_has_not_read_yet_outlives_a_restart(state, workdir):  # noqa: F811
+    from types import SimpleNamespace
+
+    sid = _talked(state.chat)
+    state.chat.ctx.state["bg_notes"] = ["a report"]
+    state.chat.later.append("a late one")
+    state._on_the_way.append((sid, "one on its way"))
+    proc = SimpleNamespace(pid=1, command="npm run dev", notify=True, popen=SimpleNamespace(poll=lambda: None))
+    state.chat.ctx.state["bg_procs"] = {1: proc}
+    state._keep_unread(state.chat)
+    state.chat.ctx.state["bg_procs"] = {}
+    state._on_the_way.clear()
+    notes = _reopened(state, workdir, sid)
+    assert notes[:2] == ["a report", "one on its way"] and "npm run dev" in notes[2] and notes[3] == "a late one"
+
+
+def test_a_report_that_waited_for_room_is_kept_for_its_closed_chat(state, workdir):  # noqa: F811
+    sid = _talked(state.chat)
+    state.new_session()
+    assert state.chat.sid != sid
+    state._on_the_way.append((sid, "done"))
+    assert _reopened(state, workdir, sid) == ["done"]
+
+
+def test_a_note_stays_with_its_chat(state):  # noqa: F811
+    from alice import session as sess
+
+    sid = _talked(state.chat)
+    state.chat.ctx.state["bg_notes"] = ["for the first chat"]
+    state.new_session()
+    assert not state.chat.ctx.state.get("bg_notes")
+    assert sess.load_extra(sid)["waiting"] == ["for the first chat"]
+
+
+def test_a_note_is_read_once(state):  # noqa: F811
+    from alice import session as sess
+
+    sid = _talked(state.chat)
+    state.chat.ctx.state["bg_notes"] = ["the build is done"]
+    state.chat.agent.run_turn("and?")
+    state.chat.save()
+    assert "the build is done" in str(state.chat.agent.messages) and sess.load_extra(sid)["waiting"] == []
+
+
+@pytest.mark.parametrize("asked,seconds", [("", 15), ("40", 40), ("9999", 15), ("200", 45), ("1", 15), ("x", 15)])
+def test_a_phone_in_a_pocket_gets_fewer_signs_of_life(state, monkeypatch, asked, seconds):  # noqa: F811
+    from alice.app.server import AppServer
+
+    waits = []
+
+    class Quiet:
+        behind = False
+
+        def get(self, timeout):
+            waits.append(timeout)
+            raise ConnectionResetError
+
+    monkeypatch.setattr(state.bus, "subscribe", Quiet)
+    monkeypatch.setattr(state.bus, "unsubscribe", lambda q: None)
+    srv = AppServer(state, owns_state=False).start()
+    try:
+        import httpx
+
+        try:
+            httpx.get(srv.url.split("/?")[0] + f"/api/events?every={asked}", headers={"X-Alice-Token": state.token}, timeout=1)
+        except httpx.HTTPError:
+            pass  # the stream was cut on purpose: only the time it waited matters
+    finally:
+        srv.stop()
+    assert waits == [seconds]
