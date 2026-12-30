@@ -95,6 +95,16 @@ def test_another_computers_connection_is_left_alone(pc, tmp_path):
     assert cn._in_vault(io)[0].keys() == {"gmail:own"}
 
 
+def test_switched_off_it_goes_even_if_a_computer_that_is_gone_sent_it_last(pc, tmp_path):
+    io, two = items.MemoryIO("cloud"), tmp_path / "pc2" / "sync"
+    for home, side in ((pc, "pc:a"), (two, "pc:b")):
+        cn.choose(home, "acc", "gmail:own", True)
+        cn.push(io, home, "acc", side, cn.here())
+    cn.choose(pc, "acc", "gmail:own", False)
+    assert cn.push(io, pc, "acc", "pc:a", cn.here())["removed"] == ["gmail:own"] and not cn._in_vault(io)[0]
+    assert cn.push(io, two, "acc", "pc:b", cn.here())["sent"] == ["gmail:own"]  # that one is still there, and has it on
+
+
 def test_the_core_signs_in_by_itself_and_keeps_its_access_token(pc, core, monkeypatch):
     io = items.MemoryIO("cloud")
     cn.choose(pc, "acc", "gmail:own", True)

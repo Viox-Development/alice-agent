@@ -78,10 +78,14 @@ def command_sends(command: str) -> str:
     return ", ".join(found)
 
 
-def log_screen(tool: str, sends_made: list[str]) -> None:
-    """Sends made with the mouse or the keyboard, once the step that made them succeeded."""
+def log_screen(tool: str, sends_made: list[str], unsure: bool = False) -> None:
+    """Sends made with the mouse or the keyboard. unsure: the step that made them ended with an error, so the click may
+    have gone out all the same: the record says so instead of saying nothing."""
     for said in sends_made:
-        log(tool, f"{tool} · {said}", "sent")
+        if unsure:
+            log(tool, f"{tool} · {said}", "failed", detail="the step ended with an error; it may have been sent all the same")
+        else:
+            log(tool, f"{tool} · {said}", "sent")
 
 
 def sends(tool: str, args: dict[str, Any], risk: str) -> bool:

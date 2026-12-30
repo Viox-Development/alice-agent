@@ -265,4 +265,7 @@
     <string name="fsi_title">Tam ekran arama</string>
     <string name="fsi_text">Android henüz ALICE\'in aramayı tam ekran göstermesine izin vermiyor; ALICE aradığında yalnızca bildirim görürsün. Ayarlardan izin verebilirsin.</string>
     <string name="fsi_open">Ayarları aç</string>
+    <string name="notify_title">Bildirimler kapalı</string>
+    <string name="notify_text">ALICE onayını istediğinde, seni aradığında ya da bir iş bittiğinde bunu telefonda bildiremez. Bildirimlere ayarlardan izin verebilirsin.</string>
+    <string name="mic_denied">Mikrofon izni verilmedi</string>
 </resources>

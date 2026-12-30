@@ -775,6 +775,12 @@ def _to_background(ctx: ToolContext, job: FgJob, limit: int, git: dict[str, str]
                       still_running=True)
 
 
+def undelivered(ctx: ToolContext, sid: str, report: str, why: Any) -> None:
+    """A report that didn't get into its chat goes with that chat's next message. why: app.deliver's answer, empty: delivered."""
+    if why and isinstance(why, str) and str(ctx.state.get("session_id") or "") == sid:
+        ctx.state.setdefault("bg_notes", []).append(report)
+
+
 def _watch(ctx: ToolContext, proc: BgProc) -> None:
     """Tell the chat that started it when a background command ends."""
     sid = str(ctx.state.get("session_id") or "")
@@ -788,8 +794,9 @@ def _watch(ctx: ToolContext, proc: BgProc) -> None:
         if proc.notify and not proc.waiting and not ctx.state.get("procs_closed") and callable(deliver):
             proc.notify = False
             secs = int(time.time() - proc.started)
-            deliver(f"[Command pid={proc.pid} finished: exit code {code}, {secs} s]\n{proc.command[:300]}\n"
-                    f"--- end of output ---\n{proc.text()[-3000:]}")
+            report = (f"[Command pid={proc.pid} finished: exit code {code}, {secs} s]\n{proc.command[:300]}\n"
+                      f"--- end of output ---\n{proc.text()[-3000:]}")
+            undelivered(ctx, sid, report, deliver(report))
         elif callable(idle):
             idle()
 

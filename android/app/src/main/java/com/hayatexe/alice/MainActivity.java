@@ -492,9 +492,25 @@ public class MainActivity extends Activity {
     public void onRequestPermissionsResult(int req, String[] perms, int[] res) {
         super.onRequestPermissionsResult(req, perms, res);
         if (req == REQ_MIC && res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED) startListening(lastLang);
-        else if (req == REQ_MIC) js("aliceVoice", "{\"type\":\"error\",\"text\":\"Mikrofon izni verilmedi\"}");
+        else if (req == REQ_MIC) js("aliceVoice", "{\"type\":\"error\",\"text\":" + JSONObject.quote(getString(R.string.mic_denied)) + "}");
         if (req == REQ_LIVE_MIC) js("aliceMicPermission", res.length > 0 && res[0] == PackageManager.PERMISSION_GRANTED ? "true" : "false");
-        if (req == REQ_NOTIFY) EventService.start(this);
+        if (req == REQ_NOTIFY) {
+            EventService.start(this);
+            if (res.length > 0 && res[0] != PackageManager.PERMISSION_GRANTED) explainNotifications();
+        }
+    }
+
+    /** Without notifications ALICE can't say on the phone that she asks, calls or is done: said once, with the way to allow them. */
+    private void explainNotifications() {
+        if (isFinishing() || Prefs.notifyExplained(this)) return;
+        Prefs.setNotifyExplained(this);
+        Views.ask(this, getString(R.string.notify_title), getString(R.string.notify_text), R.string.fsi_open, () -> {
+            try {
+                startActivity(new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName()));
+            } catch (Exception ignored) {
+                // a phone without that settings page: the text says what is missing
+            }
+        }, null);
     }
 
     private void js(String fn, String json) {

@@ -118,6 +118,7 @@ def test_classify_error():
     assert classify_error(429, "Rate limit reached, try again in 2s").kind == "rate_limit"
     assert classify_error(413, "Request too large for model").kind == "too_large"
     assert classify_error(400, "The model `x` does not exist").kind == "not_found"
+    assert classify_error(400, "API key not valid. Please pass a valid API key.").kind == "auth"
     assert classify_error(400, "This model's maximum context length is 8192").kind == "too_large"
     assert classify_error(401, "invalid api key").kind == "auth"
     assert classify_error(503, "overloaded").kind == "server"

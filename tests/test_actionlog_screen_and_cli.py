@@ -33,7 +33,7 @@ def test_a_send_button_and_a_sending_enter_are_noted_without_the_text():
 
 
 @pytest.mark.parametrize("fails", [False, True])
-def test_the_record_gets_a_screen_send_only_when_the_step_succeeded(fails):
+def test_the_record_says_when_a_screen_send_is_unsure(fails):
     from alice.agent import Agent
     from alice.tools.base import ToolResult
 
@@ -48,7 +48,8 @@ def test_the_record_gets_a_screen_send_only_when_the_step_succeeded(fails):
     tool = SimpleNamespace(name="hands", risk_for=lambda a: "computer")
     Agent._execute(agent, {"id": "1"}, tool, {"steps": [{"do": "click"}], "note": "private words"}, "hands")
     rows = actionlog.recent()
-    assert [r["summary"] for r in rows] == ([] if fails else ["hands · send: 'Send' (Deniz - Chat)"])
+    assert [(r["summary"], r["outcome"]) for r in rows] == [("hands · send: 'Send' (Deniz - Chat)", "failed" if fails else "sent")]
+    assert ("may have been sent" in str(rows)) is fails  # the click was made before the step failed
     assert "private words" not in str(rows)
 
 

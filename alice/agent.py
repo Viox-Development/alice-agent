@@ -1607,6 +1607,11 @@ class Agent:
             return final
         except AllProvidersFailed as e:
             self.ui.stream_end("", "")
+            if checking or kasa_round:
+                # The answer is out already; only the hidden follow-up had no model. Nothing is left half done.
+                log.info("hidden follow-up without a model: %s", e)
+                self._drop_hidden()
+                return answered if checking else final
             self._repair_after_interrupt()
             # The turn used to end here silently: a small info line on screen, nothing in the chat log.
             # The user didn't notice the work had stopped and waited, then had to type "devam et" (continue).
@@ -2766,6 +2771,8 @@ class Agent:
                 and not self._log_outward(tool, args, summary, "failed" if failed else "sent", result.text) \
                 and not result.is_error:
             actionlog.log_screen(tool.name, screen)  # a send button or Enter: the call's words didn't say it sends
+        elif result.is_error and screen and not actionlog.sends(tool.name, args, tool.risk_for(args)):
+            actionlog.log_screen(tool.name, screen, unsure=True)
         fenced = self._keep(call, self._fence(tool, result))
         self.ui.tool_end(call["id"], tool.name, result)
         return fenced

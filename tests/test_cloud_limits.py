@@ -134,7 +134,7 @@ def test_a_new_account_can_chat_and_read_its_files_but_run_nothing(app, files, c
 
     # every name of the list is a real tool: a renamed one would silently take the ability away
     everything = {t.name for t in cloud_chat.cloud_tools(load_config())}
-    assert cloud_chat.TOOLS_LIMITED - {"weather"} <= everything  # weather has no confined version yet (placement.py)
+    assert cloud_chat.TOOLS_LIMITED | cloud_chat.TOOLS_WITHOUT_WORKSPACE <= everything
     few = tools("20260101-000000-aaaaaa")
     assert {"web_search", "read_file"} <= few <= cloud_chat.TOOLS_LIMITED
     assert not few & {"run_command", "write_file", "edit_file", "apply_patch", "git", "file_ops", "test_run", "http_request"}
