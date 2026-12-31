@@ -101,6 +101,12 @@ def remove(rid: str) -> bool:
     return True
 
 
+def limits(about: Any) -> bool:
+    """Does a "never" or "always ask first" rule name what this pattern finds? Also yes when the rules can't be read."""
+    data = _known()
+    return data is None or any(r["kind"] in ("never", "ask_first") and about.search(str(r["rule"])) for r in _rules(data))
+
+
 def for_prompt() -> str:
     """The section of the system prompt; "" without rules."""
     data = _known()

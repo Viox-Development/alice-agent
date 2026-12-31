@@ -392,6 +392,17 @@ def user_words(messages: list[dict[str, Any]], n: int) -> list[str]:
     return out[::-1]
 
 
+ANSWER_HEAD = "The user's answer: "  # ask_user's result
+
+
+def answered(m: dict[str, Any]) -> str:
+    """What the user answered on a question card, where this message is ask_user's result."""
+    c = m.get("content")
+    if m.get("role") != "tool" or m.get("name") != "ask_user" or not isinstance(c, str) or not c.startswith(ANSWER_HEAD):
+        return ""
+    return c[len(ANSWER_HEAD):].strip()
+
+
 def _request_text(m: dict[str, Any]) -> str:
     c = m.get("_display") or m.get("content")
     if isinstance(c, list):
@@ -399,6 +410,7 @@ def _request_text(m: dict[str, Any]) -> str:
     return str(c or "").strip()
 
 
+BRIEF_MARK = "(written by the chat that started this task) "  # in front of what a model wrote, among the user's words
 EARLIER_HEAD = "## Everything the user asked for so far (verbatim, oldest first)"
 # The main chat never ends, and each summary of a summary loses something: what was settled goes into the vault once.
 KEEP_NOTE = """## Once, with your next reply
@@ -421,6 +433,8 @@ def _keeps_settled(state: Any) -> bool:
 def _all_requests(old: list[dict[str, Any]], limit: int = 6000) -> str:
     """Every message of the user in the part that is summarized, plus those an earlier summary carried: the newest whole
     ones that fit. A restriction said once at the start of a long job was lost with the first summary that missed it."""
+    from alice.safety.asked import limits_in
+
     asks: list[str] = []
     for m in old:
         c = m.get("content")
@@ -429,12 +443,21 @@ def _all_requests(old: list[dict[str, Any]], limit: int = 6000) -> str:
                 kept = str(c).split(EARLIER_HEAD, 1)[1].split("\n## ", 1)[0]
                 asks += [a.strip() for a in kept.split("\n- ") if a.strip()]
         elif _is_request(m) and not m.get("_kind") and not thinking.from_background(_request_text(m)):
-            asks.append(_clip(_request_text(m), 1200).replace("\n- ", "\n* ").replace("\n## ", "\n# "))
+            said = str(m["_own"]) if m.get("_own") else _request_text(m)
+            short = _clip(said, 1200)
+            if short != said and (limit_set := limits_in(said if m.get("_own") else user_words([m], 1)[0])) and limit_set not in short:
+                short = f"{limit_set}\n{short}"  # it stood in the part that was cut out
+            asks.append((BRIEF_MARK if m.get("_from") in ("brief", "chat") else "") + short.replace("\n- ", "\n* ").replace("\n## ", "\n# "))
+        elif answer := answered(m):
+            asks.append(_clip(answer, 1200).replace("\n- ", "\n* ").replace("\n## ", "\n# "))
     out: list[str] = []
     for a in reversed(asks):
         if sum(map(len, out)) + len(a) > limit:
             break
         out.append(a)
+    for a in reversed(asks[:len(asks) - len(out)]):  # no room, but "never send without asking me" holds until it is taken back
+        if not a.startswith(BRIEF_MARK) and (limit_set := limits_in(a)) and limit_set not in out:
+            out.append(limit_set)
     return "\n- ".join(["", *reversed(out)]).lstrip("\n") if out else ""
 
 
@@ -613,6 +636,8 @@ class Agent:
         self._inbox_ids: list[str] = []
         self._unread: list[str] = []
         self.taken_ids: list[str] = []  # the ids take_inbox handed back with the messages it took
+        self.taken_own: str | None = None  # of what take_inbox handed back, the user's part, where not all of it is theirs
+        self.fresh_answers: list[str] = []  # what the user answered to ask_user in the tool calls running now
         self.next_turn_ids: list[str] = []  # ids of the messages the next run_turn's prompt carries (the app sets it)
         self.on_receipt: Callable[[str, str], Any] | None = None
         self._call_counts: dict[str, int] = {}
@@ -1237,6 +1262,10 @@ class Agent:
     def _run_turn(self, user_text: str, max_steps: int | None, images: list[str] | None, recall: str) -> str:
         from alice.mentions import expand_mentions
 
+        # "brief" (a task's, written by a model) or "chat" (more from the chat that started it): not the user's words. Taken
+        # before anything can end the turn, or the user's next message would carry it.
+        written = "" if self.is_child else str(self.ctx.state.pop("msg_from", "") or "")
+        own_part = "" if self.is_child else str(self.ctx.state.pop("msg_own", "") or "")
         pastes = self.pastes.pop(user_text, None)
         content_text = user_text
         if self._users_own(user_text):  # "@path" opens a file: not when a page, a mail or a model wrote it
@@ -1339,6 +1368,10 @@ class Agent:
             msg["_pastes"] = pastes
         if kind:
             msg["_kind"] = kind
+        if written:
+            msg["_from"] = written
+        if written == "mixed":
+            msg["_own"] = own_part
         if images:
             msg["_user_images"] = len(images)
         if picture_files:
@@ -1973,6 +2006,8 @@ class Agent:
         with self._inbox_lock:
             self._expected = False
             out, self._inbox = self._inbox, []
+            own = [t for t, _imgs in out if t not in self._steer_notes]
+            self.taken_own = "\n\n".join(own) if len(own) < len(out) else None
             self.taken_ids, self._inbox_ids = [m for m in self._inbox_ids if m], []
             self._steer_notes.clear()  # they go in as a new turn of their own
             return out
@@ -2013,7 +2048,8 @@ class Agent:
             for (text, images), mid in zip(items, ids):
                 self._mark_background(text)
                 reply = self._replies.pop(text, "")
-                head = self._steer_notes.pop(text, "") or STEER_HEAD
+                noted = self._steer_notes.pop(text, "")
+                head = noted or STEER_HEAD
                 guard.take_over(self.ctx, head)
                 pastes = self.pastes.pop(text, None)
                 body = f"{_answered_note(reply) if reply else head}\n{tag_pastes(text, pastes) if pastes else text}"
@@ -2022,6 +2058,8 @@ class Agent:
                     content = [{"type": "text", "text": body}] + [
                         {"type": "image_url", "image_url": {"url": data_url(b)}} for b in images]
                 msg: dict[str, Any] = {"role": "user", "content": content, "_display": text, "_steer": True}
+                if noted:  # kept apart from the head, which a quick reply replaces
+                    msg["_from"] = "chat"
                 if reply:
                     msg["_reply"] = reply
                 if pastes:
@@ -2380,6 +2418,8 @@ class Agent:
                     self.messages.append({"role": "tool", "tool_call_id": c["id"], "name": c["function"]["name"],
                                           "content": text})
             raise
+        finally:
+            self.fresh_answers = []  # they are in the conversation now
 
     def _add_results(self, calls: list[dict[str, Any]], results: list[ToolResult]) -> None:
         from alice import guard
@@ -3359,7 +3399,8 @@ class Agent:
             summary += f"\n\n{KEEP_NOTE}"
         if todos.left(tasks := todos.clean(self.ctx.state.get("todos"))):
             summary += "\n\nThe task list (todo_write) as it stands:\n" + todos.text(tasks)
-        head = [self.messages[0], {"role": "user", "content": f"{SUMMARY_HEAD}\n{summary}"}]
+        asked_at = max((float(m.get("_sent_at") or m.get("_asked_at") or 0) for m in old if m.get("role") == "user"), default=0.0)
+        head = [self.messages[0], {"role": "user", "content": f"{SUMMARY_HEAD}\n{summary}", "_asked_at": asked_at}]
         if self.messages[cut]["role"] == "user":  # keep the roles alternating
             head.append({"role": "assistant", "content": ACK_SUMMARY})
         self.messages = head + self.messages[cut:]

@@ -60,7 +60,7 @@ def test_hands_hold_enter_and_a_line_break_at_the_end_to_it(monkeypatch, name, w
     monkeypatch.setattr(hands, "typing_into", lambda hand=None: (name, "Edit"))
     monkeypatch.setattr("alice.modes.own.hand_for", lambda ctx: None)
     monkeypatch.setattr("alice.reflex.observers.foreground_title", lambda: "Bir pencere")
-    monkeypatch.setattr(asked, "must_pass", lambda ctx, v, where="": seen.append(v.needs_confirmation))
+    monkeypatch.setattr(asked, "must_pass", lambda ctx, v, where="", place="": seen.append(v.needs_confirmation))
     ctx = SimpleNamespace(state={})
     hands._gate(ctx, hands.Step("key", keys=["enter"]))
     hands._gate(ctx, hands.Step("type", text="merhaba\n"))

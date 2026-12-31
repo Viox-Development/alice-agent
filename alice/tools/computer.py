@@ -637,7 +637,8 @@ def ask_first(ctx: ToolContext, action: str, at: Any = None, keys: str = "", nam
     from alice.modes import own
     from alice.reflex.observers import foreground_title
 
-    asked.must_pass(ctx, verdict, "" if own.hand_for(ctx) is not None else foreground_title())
+    asked.must_pass(ctx, verdict, "" if own.hand_for(ctx) is not None else foreground_title(),
+                    hands.place_of(ctx, None if action in ("key", "type") else at) if verdict.needs_confirmation else "")
 
 
 class Computer(Tool):
