@@ -1000,7 +1000,7 @@ def test_deleting_an_unreadable_chat_still_deletes_it(state):
 def test_chat_for_refuses_a_bad_id_and_a_full_background(state, monkeypatch):
     assert state.chat_for("../../etc") is None
     assert state.chat_for(state.chat.sid) is state.chat
-    monkeypatch.setattr(AppState, "running", lambda self: ["a", "b", "c"])
+    monkeypatch.setattr(AppState, "running", lambda self: ["x"] * AppState.MAX_BACKGROUND)
     assert state.chat_for("brand-new-chat") is None
 
 

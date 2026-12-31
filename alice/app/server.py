@@ -1614,7 +1614,7 @@ class SessionsAPI:
 
 
 class AppState:
-    MAX_BACKGROUND = 3  # number of chats that can run concurrently in the background
+    MAX_BACKGROUND = 8  # number of chats that can run concurrently in the background
     # Message ids send_once remembers: the phone's outbox retries its oldest message first, so a lost answer is
     # retried long before hundreds of newer sends push its id out.
     SENT_IDS_MAX = 512
