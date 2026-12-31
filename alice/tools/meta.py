@@ -823,7 +823,11 @@ class AskUser(Tool):
             q.allowed = bool(answer)
         if not answer:
             return ToolResult("The user didn't answer or closed the question. Don't assume; ask briefly or stop.")
-        return ToolResult(f"The user's answer: {answer}")
+        from alice.agent import ANSWER_HEAD
+
+        if isinstance(fresh := getattr(agent, "fresh_answers", None), list):
+            fresh.append(answer)  # a call beside this one may be a send that the answer holds back
+        return ToolResult(f"{ANSWER_HEAD}{answer}")
 
 
 class SkillTool(Tool):

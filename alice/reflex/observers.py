@@ -135,6 +135,21 @@ def foreground_title() -> str:
     return buf.value
 
 
+def title_of(hwnd: Any) -> str:
+    """Title of that window (empty outside Windows, and where it can't be read)."""
+    if sys.platform != "win32" or not hwnd:
+        return ""
+    import ctypes
+    from ctypes import wintypes
+
+    buf = ctypes.create_unicode_buffer(512)
+    try:
+        ctypes.windll.user32.GetWindowTextW(wintypes.HWND(int(hwnd)), buf, 512)
+    except (AttributeError, OSError, TypeError, ValueError, ctypes.ArgumentError):
+        return ""
+    return buf.value
+
+
 BAR_TITLE = "ALICE Live"  # the bar's window (alice/app/live.py): never what the user means by "the screen"
 SEEN_MIN = 0.4  # a window counts as one the user can see when at least this share of it is not covered
 LOOK_MAX = 3  # other windows looked at for one click
@@ -270,7 +285,7 @@ def look_elsewhere(ctx: ToolContext, spec: Any, goal: str, skip: str = "", windo
     if spec.place:  # "YouTube'daki": the window that says so first
         seen.sort(key=lambda w: not any(p in norm(w.title) for p in spec.place))
     state = getattr(ctx, "state", None)
-    keys = ("ui_elems", "ui_items", "ui_window")
+    keys = ("ui_elems", "ui_items", "ui_window", "ui_title")
     kept = {k: state[k] for k in keys if k in state} if isinstance(state, dict) else {}
     for w in seen[:LOOK_MAX]:
         try:

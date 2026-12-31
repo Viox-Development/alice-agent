@@ -402,6 +402,44 @@ def check_key(ctx: ToolContext, keys: str) -> Any:
     return SafetyGate().check("key", keys=keys, label=name, role=role, context=foreground_title() if hand is None else "")
 
 
+def _front_elsewhere() -> str:
+    """The title of the window in front on macOS and Linux X11; "" on Wayland, which tells nobody."""
+    if sys.platform == "darwin":
+        from alice.modes.own.mac import MacOS
+
+        return str(getattr(MacOS().active(), "title", "") or "")
+    if sys.platform.startswith("linux"):
+        from alice.modes.own.x11_api import X11, session
+
+        if session():
+            api = X11()
+            try:
+                return str(api.title(api.active()) or "")
+            finally:
+                api.close()
+    return ""
+
+
+def place_of(ctx: ToolContext, at: Any = None) -> str:
+    """The title of the window an input goes to: the one at the point, else the one with the keyboard she types with. "" where
+    the system doesn't say."""
+    from alice.modes import drive, own
+    from alice.reflex.observers import foreground_title
+
+    try:
+        if at is not None:
+            found = drive._window_at((at[0], at[1]))
+            return found[1] if found is not None else foreground_title() or _front_elsewhere()
+        hand = own.hand_for(ctx)
+        if hand is None or not hand.types_elsewhere():
+            return foreground_title() or _front_elsewhere()
+        number = hand.keyboard_window()
+        title = getattr(hand.api, "title", None)
+        return str(title(number) if title is not None else getattr(hand.api.window(number), "title", "") or "")
+    except Exception:  # noqa: BLE001 - only says where
+        return ""
+
+
 def _gate(ctx: ToolContext, step: Step) -> None:
     """Sending, paying, deleting, a password field: the user's yes first, as for every other click and key."""
     from alice.safety import asked
@@ -428,7 +466,8 @@ def _gate(ctx: ToolContext, step: Step) -> None:
     from alice.modes import own
     from alice.reflex.observers import foreground_title
 
-    asked.must_pass(ctx, verdict, "" if own.hand_for(ctx) is not None else foreground_title())
+    asked.must_pass(ctx, verdict, "" if own.hand_for(ctx) is not None else foreground_title(),
+                    place_of(ctx, step.points[-1] if step.points and step.do not in ("key", "type") else None) if verdict.needs_confirmation else "")
 
 
 def _off_limits(ctx: ToolContext, step: Step, hand: Any = None) -> None:

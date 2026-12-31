@@ -11,7 +11,7 @@ There are four modes. Choose one under the message box, with Shift+Tab or with `
 | **Plan** | `plan` | read and research; she writes a plan and changes nothing |
 | **Ask** | `ask` | asks before everything except reading |
 | **Automatic** | `auto` | works on her own, and asks before the things below. This is the default. |
-| **Full access** | `yolo` | asks about nothing |
+| **Full access** | `yolo` | asks about nothing, except [what can't be undone](#before-something-that-cant-be-undone) other than sending |
 
 Each chat keeps its own mode. What new chats start with is on Settings → ALICE → Permissions and safety.
 
@@ -57,12 +57,18 @@ back. Such a rule tells her how to act; it doesn't switch off an approval or the
 
 When ALICE works on the screen and is about to press **Send**, **Pay**, **Buy**, **Delete** or **Publish**, or to type
 into a password or card field, she stops and counts down from 10 seconds. **Now** does it. If you do nothing, it isn't
-done. This holds in every mode, unless you asked for exactly that step. A button on a web page counts too, and so does
+done. This holds in every mode, unless you asked for exactly that step or it is a send in Full access. A button on a web page counts too, and so does
 Enter in a form. When you talk to her, a "yes" is for the step she just asked about and for no other.
 
 - When your last message says plainly to send or to post something ("write it and send it"), she does it once without the
   countdown. "Write it but don't send it" or "show me first" keeps it. Paying, deleting, agreeing to terms and passwords
   always ask.
+- In **Full access** she sends without the countdown, in the chat, its tasks and its subagents, but not while you talk to
+  her by voice. Posting, paying, deleting,
+  agreeing to terms, closing programs and passwords still ask, and so does a send button that also does one of these ("Send
+  payment") or is on the page of a bank or a wallet, or in a window whose name she can't read. A proposal of hers that
+  you accepted sends only once you say so in its chat. "Don't send it yet" or "just a draft" holds until you say to send, for up
+  to 12 hours. A limit you set and a rule of yours about sending hold here too.
 - A limit you set for the chat ("never send anything without asking me") stays until you take it back ("you don't have to
   ask any more"). Until then the countdown comes even after "write it and send it".
 - Cookie banners, filters and the order of a list don't ask.

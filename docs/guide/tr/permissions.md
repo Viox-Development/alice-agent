@@ -11,7 +11,7 @@ Dört mod var. Mesaj kutusunun altından, Shift+Tab ile ya da `/mode` ile seçer
 | **Plan** | `plan` | okur, araştırır; plan yazar, bir şeyi değiştirmez |
 | **Sor** | `ask` | okumak dışında her şeyi sorar |
 | **Otomatik** | `auto` | kendi başına çalışır, aşağıdakileri sorar. Varsayılan bu. |
-| **Tam erişim** | `yolo` | hiçbir şeyi sormaz |
+| **Tam erişim** | `yolo` | [geri alınamayacak adımlar](#geri-alınamayacak-bir-şeyden-önce) dışında hiçbir şeyi sormaz; göndermeyi de sormaz |
 
 Her sohbet kendi modunu tutar. Yeni sohbetlerin neyle başlayacağı Ayarlar → ALICE → İzinler ve güvenlik sayfasında.
 
@@ -57,11 +57,17 @@ kural ona nasıl davranacağını söyler; onayı ya da aşağıdaki denetimi ka
 
 ALICE ekranda **Gönder**, **Öde**, **Satın al**, **Sil** ya da **Yayınla** düğmesine basacaksa, parola ya da kart
 alanına yazacaksa durur ve 10 saniyeden geri sayar. **Şimdi** dersen yapar. Bir şeye basmazsan yapılmaz. Tam olarak o
-adımı istemediysen her modda böyledir. Web sayfasındaki düğme ve formda Enter da buna dahil. Sesle konuşurken "tamam"
+adımı istemediysen her modda böyledir; yalnız Tam erişimde göndermek sorulmaz. Web sayfasındaki düğme ve formda Enter da buna dahil. Sesle konuşurken "tamam"
 yalnız az önce sorduğu adım için geçerlidir.
 
 * Son mesajında açıkça gönder ya da paylaş dediysen ("yaz ve gönder") geri saymadan bir kez yapar. "Yaz ama gönderme" ya da
   "önce bana göster" dersen bekler. Ödemek, silmek, şartları kabul etmek ve parolalar her zaman sorulur.
+* **Tam erişim** modunda geri saymadan gönderir; sohbette, görevlerinde ve alt ajanlarında aynıdır, sesli
+  konuşmada değil. Paylaşmak, ödemek,
+  silmek, şartları kabul etmek, program kapatmak ve parolalar yine sorulur. Bunlardan birini de yapan gönder düğmesi
+  ("Ödemeyi gönder") ve banka ya da cüzdan sayfasındaki, ya da adını okuyamadığı penceredeki gönder düğmesi de sorulur. Kabul
+  ettiğin bir önerisi ancak kendi sohbetinde gönder dersen gönderir. "Henüz gönderme" ya da "taslak yaz" dersen
+  sen gönder diyene kadar, en fazla 12 saat bekler. Koyduğun sınır ve göndermekle ilgili kuralın burada da geçerlidir.
 * Sohbet için koyduğun sınır ("bana sormadan hiçbir şey gönderme") sen kaldırana kadar geçerlidir ("artık sorma"). O zamana
   kadar "yaz ve gönder" desen de geri sayar.
 * Çerez bildirimleri, filtreler ve liste sıralaması sorulmaz.

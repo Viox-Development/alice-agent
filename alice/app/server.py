@@ -1043,10 +1043,15 @@ class Chat:
         self.agent.stats = {k: 0 for k in self.agent.stats}
         self.agent.usage_models, self.agent.usage_tools = {}, {}
         self.agent.checkpoints = {}
+        if self.ctx.state.get("report_to"):  # how the task works (_relink_task) is the task's
+            from alice.modes import policy, step_confirm
+
+            for k in (policy.STATE_KEY, policy.TURN_KEY, step_confirm.STATE_KEY):
+                self.ctx.state.pop(k, None)
         # "report_to"/"report_title" belong to the detached session that was open: carried over, the chat switched to
         # would send its own "[Session finished]" to itself (or to its parent), and each one starts a new turn: a loop.
         for k in ("subagents", "subagent_ids", "workflows", "workflow_budget", "report_to", "report_title", "report_outside",
-                  "linked_sessions", "bg_notes"):
+                  "linked_sessions", "bg_notes", "proposed", "msg_from", "msg_own"):
             self.ctx.state.pop(k, None)
         self._titled = False
         self.held, self.told, self.trouble = None, "", ""
@@ -1326,8 +1331,9 @@ class SessionsAPI:
         self.words = ""  # the user's own messages that go along with the next start() or message() (tools/sessions.py)
         self.last_stop = ""  # what stop() did when the task wasn't running: the session tool tells the model
 
-    def start(self, prompt: str, title: str, fork: bool, opts: Any = None) -> tuple[str, str]:
-        """opts: alice.subagents.Options picked by ALICE for the task (model, permission mode, thinking, folder or
+    def start(self, prompt: str, title: str, fork: bool, opts: Any = None, by_user: bool = False,
+              proposed: bool = False) -> tuple[str, str]:
+        """by_user: the user typed the prompt (Focus). proposed: it is ALICE's own proposal, which they accepted. opts: alice.subagents.Options picked by ALICE for the task (model, permission mode, thinking, folder or
         worktree; #1059). Empty fields keep the parent chat's choice."""
         from alice import subagents
         from alice.modes import step_confirm
@@ -1357,6 +1363,8 @@ class SessionsAPI:
             chat.router.task_fallback = bool(app.cfg.agent.get("task_model_fallback", True))
             chat.ctx.state["report_to"] = parent.sid
             chat.ctx.state["report_title"] = title
+            if proposed:
+                chat.ctx.state["proposed"] = True  # a send in it needs their word, in full access too (alice/safety/asked.py)
             app.background[sid] = chat
         try:
             from alice import work
@@ -1367,11 +1375,15 @@ class SessionsAPI:
                 meta["works"] = works  # the task reopened from disk still only shows, or asks before each step
             if opts.permission_mode:
                 meta["permission_mode"] = opts.permission_mode  # kept when the task is reopened from disk
+            if proposed:
+                meta["proposed"] = True
             sess.set_meta(sid, title=title, task=meta)
         except OSError:
             pass  # the title is set again on the next save
         parent.ctx.state.setdefault("linked_sessions", []).append(sid)
         words, self.words = self.words, ""
+        if not by_user:
+            chat.ctx.state["msg_from"] = "brief"
         ok, err = app.send(prompt, sid=sid, note=guard.handed(parent.ctx, words))
         if not ok:
             return "", err or "could not start the session"
@@ -2059,6 +2071,8 @@ class AppState:
             return
         chat.router.task_fallback = bool(self.cfg.agent.get("task_model_fallback", True))
         chat.ctx.state["report_to"] = task["parent"]
+        if task.get("proposed"):
+            chat.ctx.state["proposed"] = True
         if isinstance(task.get("works"), dict):
             chat.ctx.state.update(task["works"])
         chat.ctx.state["report_title"] = str(meta.get("title") or sid)
@@ -2264,9 +2278,11 @@ class AppState:
                 return False
             if err is None:
                 self.chat.switch_to(sid, msgs)
+                self._relink_task(self.chat)  # a task stays one, with its chat's mode over it, wherever it is opened
                 return True
             self._swap_in(Chat(self, sess.saved_cwd(sid) or self.ctx.cwd, self.new_mode(), sid=sid,
                                messages=msgs), old_busy=True)
+            self._relink_task(self.chat)
             self.chat.apply_channel()
             return True
 
@@ -5091,6 +5107,8 @@ class AppState:
                 chat.ctx.state["msg_kind"] = kind
                 if lead:
                     chat.ctx.state["msg_note"] = lead
+                if FOCUS_NOTE in lead:
+                    chat.ctx.state["msg_from"] = "chat"
                 pub({"type": "busy", "value": True})
                 start = len(agent.messages)
                 given = list(images)
@@ -5193,6 +5211,9 @@ class AppState:
                 if left and not agent.cancel.is_set() and not chat.abandoned:
                     joined = "\n\n".join(t for t, _ts in left)
                     agent.next_turn_ids = list(agent.taken_ids)  # delivered when the new turn takes them (#1397)
+                    if agent.taken_own is not None:  # some of it came from the chat that started this task
+                        chat.ctx.state["msg_from"] = "mixed" if agent.taken_own else "chat"
+                        chat.ctx.state["msg_own"] = agent.taken_own
                     self._start_turn(chat, joined, joined, [img for _ts, imgs in left for img in imgs][:6])
                 else:
                     for rid in agent.taken_ids:  # stopped before the turn took them: say so, never "delivered"
@@ -6287,7 +6308,7 @@ def make_handler(state: AppState):
                                 with state.at(sid, keep=True) as chat:  # the task reports to the chat it was started from
                                     api = SessionsAPI(state, chat)
                                     api.words = ACCEPTED_NOTE.format(title=row["title"])
-                                    new, err = api.start(row["prompt"], row["title"], False)
+                                    new, err = api.start(row["prompt"], row["title"], False, proposed=True)
                             finally:
                                 if err:  # refused or failed: the card stays as it was
                                     work.put_back(row)
@@ -6303,7 +6324,7 @@ def make_handler(state: AppState):
                         title = str(d.get("title") or "").strip() or text.splitlines()[0][:80]
                         main = work.main_sid()  # without one named: not whatever chat is in front just now
                         with state.at(sid or (main if main and state._SID_RX.fullmatch(main) else ""), keep=True) as chat:
-                            new, err = SessionsAPI(state, chat).start(text, title, False)
+                            new, err = SessionsAPI(state, chat).start(text, title, False, by_user=True)
                         if err:
                             return self._json({"ok": False, "error": err}, 409)
                         state.bus.publish({"type": "work"})

@@ -123,7 +123,7 @@ def _flow(ctx: ToolContext, app: App, flow: str, args: dict[str, Any], max_steps
         if verdict.category in said_yes:
             return
         try:
-            asked.must_pass(ctx, verdict)
+            asked.must_pass(ctx, verdict, place=f"{app.name} {app.url or ''} {app.window_title or ''}")
         except ToolError as e:
             raise Refused(str(e)) from None
 
