@@ -873,6 +873,7 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
         _may_read(ctx, title_text)
         ctx.state["ui_elems"] = wrappers
         ctx.state["ui_items"] = {i["id"]: i for i in items}
+        ctx.state["ui_title"] = title_text  # there is no handle to ask for it later
         return title_text, items
     if IS_MAC and not IS_WIN:
         from alice.tools import macax
@@ -884,6 +885,7 @@ def collect_ui_elements(ctx: ToolContext, title: str | None = None, limit: int =
         _may_read(ctx, title_text)
         ctx.state["ui_elems"] = wrappers
         ctx.state["ui_items"] = {i["id"]: i for i in items}
+        ctx.state["ui_title"] = title_text  # there is no handle to ask for it later
         return title_text, items
     if not IS_WIN:
         raise ToolError("ui_elements works on Windows (UI Automation), Linux (AT-SPI) and macOS (Accessibility) for now. "
@@ -1059,10 +1061,10 @@ def _ask_first(ctx: ToolContext, element_id: Any, action: str) -> None:
                 role = "password"
         except Exception:  # noqa: BLE001 - not a UI Automation element, or gone: its name has to do
             pass
-    from alice.reflex.observers import foreground_title
+    from alice.reflex.observers import foreground_title, title_of
 
     asked.must_pass(ctx, SafetyGate().check("check" if action == "toggle" else action, label=name, role=role),
-                    foreground_title())
+                    foreground_title(), title_of(ctx.state.get("ui_window")) or str(ctx.state.get("ui_title") or ""))  # the list's window may be behind another
 
 
 def _with_mouse(el: Any, how: str = "click_input") -> None:

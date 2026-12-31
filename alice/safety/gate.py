@@ -14,7 +14,7 @@ cannot be taken back:
   irreversible. No scorer, a failing scorer or a likely-irreversible answer asks the user: the gate fails closed.
 
 Two things never reach the pill. What the user has just ordered in their own words (alice/safety/asked.py: sending and
-publishing only) goes on; a browser's security warning and a money transfer stop here, because they are the user's to do.
+publishing only) goes on, and so does a send in full access that no limit of theirs stands against; a browser's security warning and a money transfer stop here, because they are the user's to do.
 
 A verdict that needs the user goes to the confirmation pill (`confirm`): the action, a countdown, Cancel and Now.
 The countdown running out is Cancel, never Allow. Where no one can answer (a voice turn, an unattended run, an

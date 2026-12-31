@@ -1779,8 +1779,8 @@ def _gate_step(agent: "ScreenAgent", choice: str, item: Item | None, a: Any, goa
         return None
     from alice.safety import asked
 
-    if asked.by_the_user(getattr(agent, "step_ctx", None), verdict):
-        log.append(f"{step}. the user asked for it themselves: {verdict.summary()}")
+    if passes := asked.may_pass(getattr(agent, "step_ctx", None), verdict, f"{scr.title} \n {scr.location}"):
+        log.append(f"{step}. {passes}: {verdict.summary()}")
         return None
     answer = confirm(verdict, agent.confirm)
     if answer.confirmed:

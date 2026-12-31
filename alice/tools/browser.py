@@ -838,7 +838,16 @@ def _ask_enter(ctx: ToolContext, page: Any, loc: Any) -> None:
         title = str(page.title() or "")
     except Exception:  # noqa: BLE001 - nothing has the focus
         return
-    asked.must_pass(ctx, SafetyGate().check("key", keys="enter", label=str(name), role=str(role), context=title))
+    asked.must_pass(ctx, SafetyGate().check("key", keys="enter", label=str(name), role=str(role), context=title),
+                    place=_address(page))
+
+
+def _address(page: Any) -> str:
+    """The page's address without what comes behind the "?": a wallet's Send button says no more than "Send"."""
+    try:
+        return re.split(r"[?#]", str(page.url or ""), maxsplit=1)[0]
+    except Exception:  # noqa: BLE001 - only says where
+        return ""
 
 
 def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> str:
@@ -858,7 +867,7 @@ def _ask_first(ctx: ToolContext, action: str, loc: Any, script: str) -> str:
         except Exception:  # noqa: BLE001 - only says where, for the action log
             page = ""
         verdict = SafetyGate().check(action, label=str(name), role=str(role))
-        asked.must_pass(ctx, verdict, page)
+        asked.must_pass(ctx, verdict, page, _address(getattr(loc, "page", None)))
         return verdict.category if verdict.needs_confirmation else ""
     return ""
 
