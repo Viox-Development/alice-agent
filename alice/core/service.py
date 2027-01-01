@@ -561,6 +561,8 @@ class Core:
         if self.does("night"):
             steps.append((_("night cycle"), self._night))
         steps.append((_("memory care"), self._kasa_care))
+        if self.does("worktree_cleanup"):
+            steps.append((_("worktree cleanup"), self._worktree_cleanup))
         if self.does("anticipation"):  # game prep and the spoken morning prep are for the PC
             steps.append((_("anticipation"), lambda: self.anticipator.check()))
         if self.does("morning"):
@@ -570,6 +572,14 @@ class Core:
                 fn()
             except Exception as e:  # noqa: BLE001 - one step must not stop the others
                 self._step_error(name, e)
+
+    def _worktree_cleanup(self) -> None:
+        """Worktrees ALICE opened whose pull request is merged are taken away (alice/worktree_care.py)."""
+        from alice import worktree_care
+
+        done = worktree_care.sweep(self.cfg)
+        if done:
+            self.notifier.send(Notification(_("Worktree cleanup"), "\n".join(done), "info", "github", kind="info"))
 
     def _maybe_prwatch(self, now: float) -> None:
         """If there is a watched PR and it is time, check in the background. A fix can take minutes: the tick does not

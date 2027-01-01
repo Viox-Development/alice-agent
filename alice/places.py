@@ -46,7 +46,7 @@ COMMAND_TOOLS = frozenset({
 # listed: they run everywhere.
 CORE: dict[str, frozenset[str]] = {
     **dict.fromkeys(("pc_monitor", "watch_export", "net_watch", "phone_watch", "game_health", "update", "account_sync",
-                     "greeting", "voice_latency", "weekly", "anticipation", "morning", "hud", "clipboard"), frozenset({"pc"})),
+                     "greeting", "voice_latency", "weekly", "anticipation", "morning", "hud", "clipboard", "worktree_cleanup"), frozenset({"pc"})),
     "kairos": frozenset({"pc", hosts.WEB}),
     "night": frozenset({"pc", hosts.WEB}),
 }

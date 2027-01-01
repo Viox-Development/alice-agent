@@ -43,6 +43,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import worktree_care
 from alice import guard
 from alice.i18n import _
 from alice.tools.base import Tool, ToolContext, ToolError, ToolResult, full_spec, make_diff
@@ -624,6 +625,7 @@ class Team:
         r = _git(top, "worktree", "add", "-b", m.branch, str(path), "HEAD")
         if r.returncode != 0:
             raise ToolError(_("{name}: could not open the worktree: {output}", name=m.name, output=(r.stderr or r.stdout).strip()[:300]))
+        worktree_care.record(path, "team")
         try:  # keep .alice-team out of git status (in a worktree .git is a file: ask git for the path)
             gp = _git(top, "rev-parse", "--git-path", "info/exclude").stdout.strip()
             excl = (top / gp) if gp and not Path(gp).is_absolute() else Path(gp or top / ".git" / "info" / "exclude")

@@ -483,6 +483,10 @@ class RunCommand(Tool):
         # The sandbox can write to .git: if a hook or config changes (ALICE or the user later runs git outside
         # the sandbox it kicks in), a warning is added to the result.
         git_before = gitsafe.snapshot(wd) if boxed else None
+        from alice import worktree_care
+
+        worktree_care.touch(wd)
+        opening = worktree_care.watch(command if command != "python -" else python, wd)
         limit = int(ctx.config.agent.get("tool_output_chars", 12000))
         if background and stdin:
             raise ToolError("a background process can't take stdin/python; write the code to a file and run the file")
@@ -513,7 +517,12 @@ class RunCommand(Tool):
                 proc.notify = False  # the model sees the end right here
             elif proc.notify:
                 _watch(ctx, proc)
-            return ToolResult(f"started in the background pid={pop.pid}, state: {state}\nlog: {log}\n{head}")
+            if pop.returncode is None:
+                worktree_care.follow(opening, pop)
+                hint = ""
+            else:
+                hint = worktree_care.noted(opening)
+            return ToolResult(f"started in the background pid={pop.pid}, state: {state}\nlog: {log}\n{head}{hint}")
         timeout = max(1, min(int(timeout), 1800))
         # Output goes to a temp file instead of a pipe: if a windowed program the command started (e.g. Blender)
         # inherits the pipes, subprocess.run kept waiting forever even after the timeout.
@@ -537,6 +546,7 @@ class RunCommand(Tool):
             if how == "timeout" and can_background(ctx) and not ctx.cancelled():
                 job.request = "timeout"
             if how not in ("done", "timeout") or job.request == "timeout":
+                worktree_care.follow(opening, pop)
                 return _to_background(ctx, job, limit, git_before, Path(wd))
             timed_out = how == "timeout"
             if timed_out:
@@ -560,6 +570,7 @@ class RunCommand(Tool):
                 pass  # a windowed program the command opened still holds it
         if IS_WIN:
             out, err = clean_ps_noise(out), clean_ps_noise(err)
+        hint = worktree_care.noted(opening)
         if timed_out:
             return ToolResult(f"TIMEOUT ({timeout} s). Use background=true for long jobs. If you are opening a windowed "
                               "program, use windows action=open instead of run_command; for Blender use the blender tool."
@@ -570,6 +581,7 @@ class RunCommand(Tool):
         if err.strip():
             body += ("\n[stderr]\n" if out.strip() else "[stderr]\n") + err
         body = smart_truncate(body.strip(), limit, failed=returncode != 0) or "(no output)"
+        body += hint
         if len(out) + len(err) > limit:
             # So truncated output is not lost: the full output is written to a temp file the model can read.
             # mkstemp opens the file as 0600 on POSIX; write_bytes would leave it 0644 and expose the output to

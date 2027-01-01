@@ -32,7 +32,7 @@ from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
-from alice import give_back, todos, traces
+from alice import give_back, todos, traces, worktree_care
 from alice.telemetry import request
 from alice.tools.base import READ, COMPUTER, DANGER, SEND, Tool, ToolContext, ToolError, ToolResult, check_args, full_spec, truncate, unknown_params
 from alice.tools.scoped_lock import EVERYTHING, LockCycle
@@ -1077,7 +1077,8 @@ class Agent:
         self._turn_error = False
         turn_started = time.monotonic()
         try:
-            final = self._run_turn(user_text, max_steps, images, recall)
+            with worktree_care.using(self):
+                final = self._run_turn(user_text, max_steps, images, recall)
         finally:
             self.first = self.meanwhile = self._routing = None  # a turn that ended before using them must not hand them to the next one
             self._drop_pilot()

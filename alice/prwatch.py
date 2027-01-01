@@ -31,6 +31,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import worktree_care
 from alice.i18n import _
 
 from alice.config import alice_home
@@ -320,6 +321,7 @@ def worktree_for(cfg: Any, w: Watch, branch: str, token: str | None) -> Path:
     code, out = run_git(["worktree", "add", "--detach", str(wt), f"origin/{branch}"], base, check=False)
     if code != 0:
         raise ToolError(_("could not open the worktree: {output}", output=out[-300:]))
+    worktree_care.record(wt, "PR watch")
     return wt
 
 

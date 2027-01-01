@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, Callable
 
-from alice import guard
+from alice import guard, worktree_care
 from alice.config import alice_home
 from alice.subagents import LIVE_EVERY, Sub, SubUI, build_child, child_context
 from alice.tools.base import READ, Tool, ToolContext, ToolError, ToolResult
@@ -417,6 +417,7 @@ class _Worktree:
             code, out = _git(["worktree", "add", "-b", branch, str(path), base], root)
         if code != 0:
             raise ToolError(f"could not open a worktree: {out[-300:]}")
+        worktree_care.record(path, "workflow", base=base)
         try:
             rel = os.path.relpath(Path(cwd).resolve(), root.resolve())
         except ValueError:  # another drive (subst, junction): the worktree's own root
