@@ -3,7 +3,7 @@
    dialogs, an open team, the setup) brought to the same register. app.css sits under all of this in a layer. */
 
 /* ================================================================== ground */
-:root { --rail-w: 288px; --lu-col: 700px; }
+:root { --rail-w: 288px; --lu-col: 700px; --lu-line: 56em; }  /* the column where there is no talk to measure; a line of running text at most */
 /* app.css's names for the same things */
 :root, :root[data-theme] {
   --bg: var(--at-surface); --side: var(--at-side); --panel: var(--at-surface); --raised: var(--at-raised);
@@ -87,7 +87,10 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-av img { width: 100%; height: 100%; object-fit: cover; }
 
 /* ================================================================== the talk */
-.lu-talk { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.lu-talk { position: relative; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; container-type: inline-size; }
+/* The column grows with the talk itself, not with the window: the rail and the side pane take their share. The 360px
+   left over is where ALICE's little companion stands beside the message box. In a small window it stays 700px. */
+.lu-talk > * { --lu-col: clamp(700px, 100cqi - 360px, 1600px); --chat-w: var(--lu-col); }
 .lu-head { position: relative; display: grid; grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); align-items: start; gap: 12px; height: 84px; padding: 8px 14px; flex: none; }
 .lu-head-l { display: flex; align-items: center; gap: 4px; min-width: 0; min-height: 34px; }
 .lu-head-r { display: flex; justify-content: flex-end; gap: 2px; }
@@ -107,7 +110,14 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-flow { display: flex; flex-direction: column; gap: 8px; width: 100%; max-width: var(--lu-col); min-height: 100%; margin: 0 auto; padding: 8px 26px 20px; }
 .lu-flow > :first-child { margin-top: auto; }
 #app.empty #messages { display: flex; }
-#app.wide { --lu-col: 1200px; }
+#app.wide .lu-talk > * { --lu-col: max(min(100cqi, 1200px), 100cqi - 360px); --lu-line: 80em; }  /* wide: all of it, and longer lines of text */
+/* a wide column is for tables, code and what tools print; running text stops where it can still be read */
+.lu-talk .prose :is(p, h1, h2, h3, h4), .lu-talk .prose li:not(:has(pre, table)), .lu-talk .lu-thought .tbody { max-width: var(--lu-line); }
+.lu-talk .lu-mine { max-width: min(78%, var(--lu-line)); }
+/* a table never splits a word or a number to fit: one that is too wide scrolls in itself */
+.lu-talk .prose table { display: block; width: fit-content; max-width: 100%; overflow-x: auto; }
+.lu-talk .prose :is(th, td) { overflow-wrap: normal; word-break: normal; }
+#app #onboard { --chat-w: 700px; }  /* the first steps are a short list, not a page-wide one */
 
 /* what stands around an answer: her thought, the steps she took, the work it reports on */
 .lu-thought { margin: 0 0 6px 2px; }
@@ -241,7 +251,7 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 .lu-empty b { font-weight: 500; color: var(--at-text); }
 #app.tasks-max:not(.task-page-open) .lu-empty { display: flex; }
 /* with the rail away, the pages without a head line still need the way back to it */
-#app:is(.tasks-max, .create-max).side-hidden .lu-talk { display: block; position: absolute; top: 0; inset-inline-start: 0; z-index: 3; }
+#app:is(.tasks-max, .create-max).side-hidden .lu-talk { container-type: normal; display: block; position: absolute; top: 0; inset-inline-start: 0; z-index: 3; }
 #app:is(.tasks-max, .create-max).side-hidden .lu-talk > :not(.lu-head), #app:is(.tasks-max, .create-max) .lu-head > :not(.lu-head-l) { display: none; }
 #app:is(.tasks-max, .create-max) .lu-head { display: block; height: auto; }
 
@@ -384,7 +394,7 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 #projectView .pv-summary > summary > span:first-child { flex: none; font-weight: 500; color: var(--at-text); }
 #projectView .pv-summary .sum-peek { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #projectView .pf-msg:not(.me) { max-width: 100%; padding: 0; border: 0; border-radius: 0; background: none; box-shadow: none; }
-#projectView .pf-msg.me { align-self: flex-end; max-width: 78%; padding: 10px 14px; border: 0; border-radius: var(--at-r-lg) var(--at-r-lg) 5px var(--at-r-lg); background: var(--at-mine); color: var(--at-text); }
+#projectView .pf-msg.me { align-self: flex-end; max-width: min(78%, var(--lu-line)); padding: 10px 14px; border: 0; border-radius: var(--at-r-lg) var(--at-r-lg) 5px var(--at-r-lg); background: var(--at-mine); color: var(--at-text); }
 #projectView .tl-day { font-size: var(--at-fs-small); font-weight: 500; letter-spacing: 0; text-transform: none; }
 
 /* ================================================================== a file opened in its window */
