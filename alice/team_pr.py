@@ -13,6 +13,7 @@ import subprocess
 from pathlib import Path
 from typing import Any
 
+from alice import worktree_care
 from alice.config import alice_home
 from alice.tools.base import ToolError
 
@@ -44,6 +45,7 @@ def prepare(team: Any) -> str:
         r = _git(top, "worktree", "add", "-b", branch, str(wt), "HEAD", timeout=300)
         if r.returncode != 0:
             raise ToolError(f"could not create the project branch: {(r.stderr or r.stdout).strip()[:300]}")
+        worktree_care.record(wt, "team PR")
     rel = Path(team.cwd).resolve().relative_to(top.resolve()) if Path(team.cwd).resolve() != top.resolve() else Path()
     team.pr_repo, team.pr_base, team.pr_branch, team.pr_top = repo, base, branch, str(top)
     team.pr_sha = _git(wt, "rev-parse", "HEAD").stdout.strip()

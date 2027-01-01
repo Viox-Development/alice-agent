@@ -37,7 +37,7 @@ API = "https://api.github.com"
 TOKEN_ENVS = ("GITHUB_TOKEN", "GH_TOKEN", "GITHUB_PERSONAL_ACCESS_TOKEN", "GITHUB_PAT")
 NO_WINDOW = 0x08000000 if sys.platform == "win32" else 0
 DEFAULTS: dict[str, Any] = {"protected_branches": ["main", "master"], "merge_method": "squash",
-                            "require_checks": True, "clone_dir": ""}
+                            "require_checks": True, "clone_dir": "", "worktree_cleanup": True}
 
 REPO_RX = re.compile(r"[\w-][\w.-]*/[\w-][\w.-]*")  # "owner/repo"; ".." cannot escape the folder
 
@@ -824,7 +824,8 @@ class Git(Tool):
         "Commit or push only when the user asked for it. Not on a protected branch: first switch create=true, then commit, "
         "push, github pr_create. Look at status and diff before a commit, and take in only what belongs to it.\n"
         "worktree: open a separate working copy of the same repository (branch; created with create=true if missing) "
-        "and move there: to work on another branch without touching the current changes. worktrees: list. "
+        "and move there: to work on another branch without touching the current changes. worktrees: list, and which are "
+        "finished (copies ALICE opened are removed by themselves once their PR is merged). "
         "worktree_remove: remove the copy at path (refused if it has uncommitted changes)."
     )
     parameters = obj({
@@ -884,8 +885,11 @@ class Git(Tool):
         if action == "audit":
             return self._audit(ctx, root)
         if action == "worktrees":
+            from alice import worktree_care
+
             _, out = run_git(["worktree", "list"], root)
-            return ToolResult(out)
+            extra = worktree_care.describe(ctx.config, root)
+            return ToolResult(f"{out}\n\n{extra}" if extra else out)
         if action == "worktree":
             return self._worktree(ctx, root, branch, create)
         if action == "worktree_remove":
@@ -944,6 +948,9 @@ class Git(Tool):
             code, out = run_git(args, root, check=False)
             if code != 0:
                 raise ToolError(f"could not open the working copy:\n{out}")
+            from alice import worktree_care
+
+            worktree_care.record(target, "git tool")
         switch = ctx.state.get("set_cwd")
         if callable(switch):
             switch(target)
@@ -1422,6 +1429,9 @@ class GitHub(Tool):
         m = method or cfg.get("merge_method", "squash")
         res = api.call("PUT", f"/repos/{repo}/pulls/{number}/merge",
                        json={"merge_method": m, "sha": p["head"]["sha"]})
+        from alice import worktree_care
+
+        worktree_care.kick(ctx.config)
         return ToolResult(f"#{number} merged ({m}): {res.get('sha', '')[:7]}")
 
 

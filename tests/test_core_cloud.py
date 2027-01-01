@@ -78,7 +78,7 @@ def test_a_pc_tick_still_runs_them(tmp_path, monkeypatch):
 @pytest.mark.parametrize("host, want", [
     ("cloud", ["important e-mails", "health report", "memory care"]),
     ("pc:0123456789ab", ["voice mode latency report", "important e-mails", "health report", "weekly summary",
-                         "night cycle", "memory care", "anticipation", "morning prep"]),
+                         "night cycle", "memory care", "worktree cleanup", "anticipation", "morning prep"]),
 ])
 def test_the_memory_job_steps(tmp_path, monkeypatch, host, want):
     core = make(tmp_path, host)
@@ -91,6 +91,7 @@ def test_the_memory_job_steps(tmp_path, monkeypatch, host, want):
     for attr, label in (("_latency_report", "voice mode latency report"), ("_important_mail", "important e-mails"),
                         ("_health_report", "health report"), ("_weekly", "weekly summary"),
                         ("_kasa_care", "memory care"),
+                        ("_worktree_cleanup", "worktree cleanup"),
                         ("_morning", "morning prep")):
         monkeypatch.setattr(core, attr, lambda *a, _l=label: ran.append(_l))
     monkeypatch.setattr(core, "_night", lambda: ran.append("night cycle"))

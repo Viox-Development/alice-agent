@@ -498,6 +498,16 @@ def saved_cwd(session_id: str) -> Path | None:
     return cwd if cwd is not None and cwd.is_dir() else None
 
 
+def opened_cwd(session_id: str) -> Path | None:
+    """saved_cwd for a chat that is being opened to go on: a worktree cleaned up since it was saved comes back."""
+    raw = load_cwd(session_id)
+    if raw:
+        from alice import worktree_care
+
+        worktree_care.reopen(Path(raw))
+    return saved_cwd(session_id)
+
+
 # The user's name and pin for a chat. Kept separate because the session file is rewritten from scratch at every step:
 # {"<id>": {"title": "...", "pinned": true}}
 def _meta_path() -> Path:

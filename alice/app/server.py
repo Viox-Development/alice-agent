@@ -1062,7 +1062,7 @@ class Chat:
         if messages is not None:
             self.agent.messages = self.agent.messages[:1] + messages
             self._restore_extra()
-            cwd = sess.saved_cwd(sid)
+            cwd = sess.opened_cwd(sid)
             if cwd is not None and cwd != self.ctx.cwd:
                 self.app.set_cwd(cwd, self)
         self.apply_channel()
@@ -1979,7 +1979,7 @@ class AppState:
         with self._chats_lock:
             if self.live is None or self.live.abandoned:
                 loaded = sess.load(sess.LIVE_SID)
-                cwd = sess.saved_cwd(sess.LIVE_SID) or Path.home()
+                cwd = sess.opened_cwd(sess.LIVE_SID) or Path.home()
                 self.live = Chat(self, cwd, self.new_mode(), sid=sess.LIVE_SID,
                                  messages=loaded[1] if loaded else None, live=True)
                 self.live.agent.keeps_on = True  # "ben dur diyene kadar devam et"
@@ -2021,7 +2021,7 @@ class AppState:
             loaded = sess.load(sid)
             # A saved chat opens in its own directory: even if the user switched to another project, PR watch tasks
             # are executed in that chat's repository.
-            cwd = (sess.saved_cwd(sid) if loaded else None) or self.ctx.cwd
+            cwd = (sess.opened_cwd(sid) if loaded else None) or self.ctx.cwd
             if not loaded:  # deleted in one tab and written to in another: it is a new chat now, and it is kept
                 self.deleted_sids.discard(sid)
             # Its own mode and model come back from its file; a new one starts with the defaults, not with whatever the
@@ -2280,7 +2280,7 @@ class AppState:
                 self.chat.switch_to(sid, msgs)
                 self._relink_task(self.chat)  # a task stays one, with its chat's mode over it, wherever it is opened
                 return True
-            self._swap_in(Chat(self, sess.saved_cwd(sid) or self.ctx.cwd, self.new_mode(), sid=sid,
+            self._swap_in(Chat(self, sess.opened_cwd(sid) or self.ctx.cwd, self.new_mode(), sid=sid,
                                messages=msgs), old_busy=True)
             self._relink_task(self.chat)
             self.chat.apply_channel()

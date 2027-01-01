@@ -1184,6 +1184,8 @@ Feature: [GitHub](../FEATURES.md#github)
 protected_branches = ["main", "master"]  # pushing to these (and the repository's default branch) is refused unless called again with protected=true, which then asks for approval
 merge_method = "squash"                  # merging PRs: merge | squash | rebase
 require_checks = true                    # a PR isn't merged while CI is red or still running
+worktree_cleanup = true                  # remove the git worktrees ALICE opened once their PR is merged and nothing in
+                                         # them is unsaved (branches stay; log: ~/.alice/worktrees-removed.jsonl)
 clone_dir = ""                           # repositories opened from GitHub; empty = ~/GitHub/<owner>/<repo>
 undercover = "off"                       # undercover mode: off | on | auto (public repositories only). While on,
                                          # commits, PRs and comments go unsigned and without mentioning ALICE/AI

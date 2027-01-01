@@ -25,6 +25,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import worktree_care
 from alice.i18n import _
 from alice.permissions import Permissions
 from alice.tools.base import ToolContext
@@ -323,6 +324,7 @@ def place(parent: Any, ctx: ToolContext, sub_id: str, opts: Options) -> Path | N
     r = _git(top, "worktree", "add", "-b", opts.branch, str(tree), "HEAD")
     if r.returncode != 0:
         raise ToolError(f"could not open the worktree: {(r.stderr or r.stdout).strip()[:300]}")
+    worktree_care.record(tree, "subagent")
     return tree / where.relative_to(top)
 
 
