@@ -176,6 +176,7 @@ body { color: var(--at-text); font: 400 var(--at-fs-body)/1.5 var(--at-font); }
 #dock > :is(#planbar, #queue, #team, #dockTop) { max-width: none; }
 .pb-ring .fg { stroke: var(--at-run); }
 #jump { right: 0; border-radius: 11px; background: var(--at-raised); border-color: var(--at-line); }
+#dock:has(.buddy.above:not([hidden])) #jump { right: 58px; }  /* the little one sits in that corner in a small window */
 .lu-write-wrap { position: relative; }
 .lu-write { display: flex; flex-wrap: wrap; align-items: flex-end; padding: 6px; border: 1px solid var(--at-line); border-radius: var(--at-r-xl); background: var(--at-card); box-shadow: var(--at-shadow-near); }
 .lu-write textarea { flex: 1 1 0; min-width: 0; height: 36px; max-height: min(320px, 40vh); padding: 7px 4px; border: 0; outline: 0; resize: none; background: none; color: var(--at-text);
