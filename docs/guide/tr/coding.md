@@ -100,7 +100,11 @@ ALICE bir şeyi bekleyip sonra kendi başına devam edebilir. Beklerken hiçbir 
 3. **Ne yapsın:** aynı sohbette devam eder, ayrı bir görev başlatır ya da yalnız bildirim gönderir.
 
 Ne anladığını gösterir, kaydetmeden önce sorar. "Her seferinde" demezsen bir kez çalışır ve 30 gün bekler; o zamana kadar
-bir şey olmazsa söyler. Listeyi görmek, birini durdurmak ya da silmek için "neyi bekliyorsun?" diye sor.
+bir şey olmazsa söyler.
+
+Ayarlar → Otomasyonlar → **Kurallar ve görevler** hepsini listeler, telefonda da: ne beklediği, en son ne zaman çalıştığı,
+durdurmak için bir düğme ve **Sil**. **Dene** uydurma bir olay oynatır; çalışır mıydı, ALICE ne okurdu gösterir ama hiçbir
+şey yapmaz. Yenisini o sayfanın üstündeki kutuya da yazabilirsin.
 
 Onu uyandıran metin onun için yalnız bilgidir, asla emir değildir; yetkisi de bunu söylediğin sohbetinkinden fazla olmaz.
 Biri onu bir saatte altıdan çok uyandırırsa durdurulur, sana bildirim gelir.

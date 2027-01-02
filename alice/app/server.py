@@ -3576,7 +3576,9 @@ class AppState:
         if self._automations is None:
             from alice.app.automations import Automations
 
-            self._automations = Automations(self.router, self.cfg)
+            from alice import work
+
+            self._automations = Automations(self.router, self.cfg, wakes=self.wakes.wakes, main_chat=lambda: work.main_sid() or self.sid)
         return self._automations
 
     _system = None

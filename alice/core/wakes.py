@@ -163,7 +163,10 @@ class Wake:
         if self.hours:
             out.append(_("between {hours}", hours=self.hours))
         if self.modes:
-            out.append(_("mode: {modes}", modes=", ".join(self.modes)))
+            words = {"flight": _("you are in a game"), "!flight": _("you are not in a game"), "quiet": _("it is night"), "!quiet": _("it is not night"),
+                     "dev": _("you are writing code"), "!dev": _("you are not writing code")}
+            known = [words.get(m) or _("the mode is {mode}", mode=m.replace("!", "≠ ")) for m in self.modes]
+            out.append((" + " if all(m.startswith("!") for m in self.modes) else " / ").join(known))
         if self.question:
             out.append(self.question)
         return out
@@ -248,7 +251,7 @@ def message(w: Wake, events: list[Happening], left_out: int = 0) -> str:
     said = []
     for h in events:
         how = "" if h.code is None and h.ok is None else f" (exit code {h.code})" if h.code is not None else " (ended well)" if h.ok else " (failed)"
-        said.append(f"{h.kind}: {h.name}{how}" + (f"\n{h.text[-TEXT:]}" if h.text else ""))
+        said.append(f"{h.kind}: {h.name}{how}".replace(":  ", ": ") + (f"\n{h.text[-TEXT:]}" if h.text else ""))
     more = f"(and {left_out} earlier ones)\n" if left_out else ""
     return (f"[Wake #{w.id}] What you were to wait for has happened. This is not a message from the user; the job below was "
             f"agreed with them earlier.\nJob: {w.task}\n" + guard.wrap("event", more + "\n\n".join(said)))

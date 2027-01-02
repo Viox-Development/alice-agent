@@ -321,6 +321,9 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 .acct-invite > .sx-qr { display: block; width: min(240px, 100%); height: auto; aspect-ratio: 1; margin: 16px auto; }
 .acct-invite > .row { justify-content: center; }
 .sx-report:empty { display: none; }
+.sx-try { display: grid; gap: 10px; justify-items: start; }
+.sx-try > *, .sx-try > div > p { margin: 0; }
+.sx-try > div:empty { display: none; }
 
 /* voice enrollment: the sentence to read is set large in the serif */
 .sx-enroll > .sx-acts { margin-top: 14px; }

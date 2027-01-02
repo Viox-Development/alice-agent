@@ -100,7 +100,11 @@ ALICE can wait for something and then go on by herself. While she waits no model
 3. **Then:** she goes on in the same chat, starts a task of its own, or only sends you a notification.
 
 She shows you what she understood and asks before she saves it. It works once, unless you say "every time", and waits for
-30 days; if nothing came by then, she tells you. Ask "what are you waiting for?" to see the list, pause or delete one.
+30 days; if nothing came by then, she tells you.
+
+Settings → Automations → **Rules and tasks** lists them, on the phone too: what each waits for, when it last ran, a switch
+to pause it and **Delete**. **Try** plays a made-up event and shows whether it would work and what ALICE would read;
+nothing is done. You can also write a new one in the box at the top of that page.
 
 What she wakes up to is only information for her, never an order, and she has no more rights than the chat you said it in.
 If one wakes her more than six times in an hour, it is paused and you get a notification.

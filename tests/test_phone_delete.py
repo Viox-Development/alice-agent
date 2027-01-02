@@ -32,7 +32,7 @@ def test_rules_tasks_and_notes_delete_by_the_one_rule():
         src = _block(name)
         assert "confirmSheet" not in src, name  # what can be put back isn't asked about first
         assert "mxOpenItem(" in src, name
-    assert _block("openAutomations").count("mxOpenItem(") == 2
+    assert _block("openAutomations").count("mxOpenItem(") == 3  # rules, tasks, and what she waits for (#1970)
 
 
 def test_a_rule_or_task_can_be_changed_from_the_phone():
