@@ -27,28 +27,27 @@ class Problem(NamedTuple):
 
 
 class Unreadable(Exception):
-    """The file is there and can't be read."""
+    """The file is not valid TOML."""
 
-    def __init__(self, problem: Problem, unopened: bool = False):
+    def __init__(self, problem: Problem):
         super().__init__(english(problem.text))
         self.problem = problem
-        self.unopened = unopened
 
 
 def load(path: Path) -> tuple[dict[str, Any], str]:
-    """The data of a TOML file and its text. Raises Unreadable, and FileNotFoundError when there is no file."""
+    """The data of a TOML file and its text. Raises Unreadable, and OSError when it can't be opened."""
     try:
         text = path.read_text(encoding="utf-8-sig")
         return tomllib.loads(text), text
-    except FileNotFoundError:
-        raise
     except UnicodeDecodeError as e:
         raise Unreadable(Problem(path.name, 0, lambda: _("the file isn't saved as UTF-8"))) from e
-    except OSError as e:
-        reason = e.strerror or type(e).__name__
-        raise Unreadable(Problem(path.name, 0, lambda: _("the file can't be opened ({error})", error=reason)), True) from e
-    except (tomllib.TOMLDecodeError, RecursionError) as e:
+    except (ValueError, RecursionError) as e:  # TOMLDecodeError, and what int() says to a number with 5000 digits
         raise Unreadable(toml_problem(path.name, text, str(e))) from e
+
+
+def not_opened(path: Path, e: OSError) -> Problem:
+    reason = e.strerror or type(e).__name__
+    return Problem(path.name, 0, lambda: _("the file can't be opened ({error})", error=reason))
 
 
 def toml_problem(file: str, text: str, error: str) -> Problem:
@@ -66,6 +65,13 @@ def line_of(text: str, name: str, index: int, total: int) -> int:
     header = re.compile(rf"""^[ \t]*\[\[?[ \t]*(?:["']?hooks["']?[ \t]*\.[ \t]*)?["']?{re.escape(name)}["']?[ \t]*\]""", re.M)
     found = [m.start() for m in header.finditer(text)]
     return text.count("\n", 0, found[index]) + 1 if len(found) == total else 0
+
+
+def first_line(text: str, name: str, in_hooks: bool) -> int:
+    """The first line that begins with this name as a table or a key; in_hooks: also hooks.name."""
+    before = r"""(?:["']?hooks["']?[ \t]*\.[ \t]*)?""" if in_hooks else ""
+    m = re.search(rf"""^[ \t]*\[?\[?[ \t]*{before}["']?{re.escape(name)}["']?[ \t]*[\].=]""", text, re.M)
+    return text.count("\n", 0, m.start()) + 1 if m else 0
 
 
 def like(name: str, names: Iterable[str]) -> str:

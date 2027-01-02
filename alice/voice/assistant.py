@@ -222,6 +222,9 @@ class VoiceUI:
     def info(self, msg: str, level: str = "") -> None:
         self._inner("info", msg, level)
 
+    def seen(self) -> bool:
+        return self.inner is not None and getattr(self.inner, "seen", lambda: True)()
+
 
 # A short reaction to a bare "Alice". The same "Efendim?" every time sounded robotic: each one differs,
 # and recently said ones are not repeated.

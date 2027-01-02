@@ -6024,7 +6024,7 @@
  "{name} is not available": "{name} bulunamadı",
  "{name} is not installed": "{name} kurulu değil",
  "{name} is not known, did you mean {near}?": "{name} bilinmiyor, {near} mi demek istedin?",
- "{name} is not used, write [[hooks.{name}]]": "{name} kullanılmıyor, [[hooks.{name}]] yaz",
+ "{name} is not used, write [[hooks.{event}]]": "{name} kullanılmıyor, [[hooks.{event}]] yaz",
  "{name} is not valid": "{name} geçerli değil",
  "{name} is off with its whole MCP server; turn the server on first": "{name}, MCP sunucusunun tamamıyla birlikte kapalı; önce sunucuyu aç",
  "{name} is preparing": "{name} hazırlıyor",

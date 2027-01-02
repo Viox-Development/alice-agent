@@ -348,9 +348,12 @@ def tell_hooks(core, cfg) -> None:
     """A mistake in the hooks, when ALICE starts: after that the chats say it (alice/hooks.py)."""
     from alice import hooks
 
-    for source in (hooks.read_file(), hooks.config_hooks(cfg)):
-        if text := source.text():
-            tell(core, _("Hooks"), text)
+    try:
+        for source in (hooks.read_file(), hooks.config_hooks(cfg)):
+            if text := source.text():
+                tell(core, _("Hooks"), text)
+    except Exception as e:  # noqa: BLE001 - ALICE starts whatever is in that file
+        print(f"WARNING: could not check the hooks: {e}", file=sys.stderr)
 
 
 def _start_quick(cfg, state=None, tell=lambda text: None):
@@ -430,7 +433,7 @@ def _start_voice(cfg, core):
         if level == "live":  # why the live model can't go on (balance, limit)
             trouble(text)
 
-    agent, speaker, _ctx = build_voice_agent(cfg, inner_ui=SimpleNamespace(info=info))
+    agent, speaker, _ctx = build_voice_agent(cfg, inner_ui=SimpleNamespace(info=info, seen=lambda: False))
 
     def no_sound(text: str) -> None:
         voice_log(text)

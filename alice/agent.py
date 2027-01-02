@@ -607,6 +607,7 @@ class Agent:
             self.hooks = Hooks([], ctx.cwd) if self.cloud else Hooks.from_config(config, ctx.cwd)
             if not is_child and type(ui) is not NullUI:  # somebody sees what this chat says
                 self.hooks.tell = lambda text: self.ui.info(text, "warn")
+                self.hooks.seen = getattr(ui, "seen", self.hooks.seen)
         except Exception:  # noqa: BLE001 - a broken hook setting must not make the agent unable to start
             from alice.hooks import Hooks
 

@@ -202,6 +202,8 @@ and `alice doctor` show it until it is corrected.
 - **The whole file can't be read:** the hooks it had before stay on until ALICE restarts. After a restart no hook in it is
   on, also none that checks what ALICE does. She keeps working, so she can help you correct the file.
 
+Hooks in `config.toml` are read when ALICE starts, so a mistake there is told then.
+
 Until then hooks can't be added or deleted in Settings or by ALICE, since saving would remove what couldn't be read.
 
 ## MCP servers

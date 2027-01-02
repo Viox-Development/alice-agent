@@ -20,8 +20,12 @@ BROKEN = GOOD + '\n[[hooks.PostToolUse]]\ncommand = ".\\lint.cmd"\n'
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr("alice.config.alice_home", lambda: tmp_path)
     monkeypatch.setattr(hk, "_told", set())
-    monkeypatch.setattr(hk, "_files", {})
+    for state in ("_files", "_closed", "_had"):
+        monkeypatch.setattr(hk, state, {})
     monkeypatch.setattr(hk, "sleep", lambda s: None)
+    clock = [1000.0]
+    monkeypatch.setattr(hk, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(hk, "wait", lambda s: clock.__setitem__(0, clock[0] + s), raising=False)
     return tmp_path
 
 
@@ -94,8 +98,20 @@ def test_a_right_file_says_nothing(write):
     assert hooks.has("Stop") and len(hk.file_hooks()) == 3 and said == [] and hk.read_file().text() == ""
     write(GOOD.replace("hooks.", ""))  # without the word hooks, as it always could be
     assert len(hk.file_hooks()) == 1 and not hk.read_file().problems
-    write(GOOD + GOOD.replace("hooks.PreToolUse", "Stop"))
-    assert problems(hk.read_file()) == ["hooks.toml, line 5: Stop is not used, write [[hooks.Stop]]"]
+
+
+@pytest.mark.parametrize("entry, what", [
+    ("[[Stop]]", "Stop is not used, write [[hooks.Stop]]"), ("[[PreToolUSe]]", "PreToolUSe is not used, write [[hooks.PreToolUse]]"),
+    ("[[hook.Stop]]", "hook is not used, write [[hooks.PreToolUse]]"), ("[[Hooks.Stop]]", "Hooks is not used, write [[hooks.PreToolUse]]"),
+])
+def test_a_wrong_name_beside_good_hooks_is_named(write, entry, what):
+    write(f'[[hooks.Stop]]\ncommand = "y"\n\n{entry}\ncommand = "x"\n')
+    assert problems(hk.read_file()) == [f"hooks.toml, line 4: {what}"] and len(hk.file_hooks()) == 1
+
+
+def test_an_event_that_is_only_a_value_is_named(write):
+    write(f'[hooks]\nPreToolUSe = "check"\n{GOOD}')
+    assert "line 2: there is no event PreToolUSe" in problems(hk.read_file())[0] and len(hk.file_hooks()) == 1
 
 
 # ------------------------------------------------------------------------------------------------ the whole file
@@ -132,11 +148,46 @@ def test_what_is_wrong_is_told_without_the_text_of_the_file(write, text, what):
 
 
 def test_a_chat_nobody_sees_does_not_use_up_the_message(write):
+    from types import SimpleNamespace
+
+    from alice.app.server import AppUI, EventBus
+    from alice.voice.assistant import VoiceUI
+
     write(BROKEN)
-    hk.Hooks.from_config(make_config({"brain": ["a:m"]})).has("Stop")
-    hooks, said = chat()
+    hk.Hooks.from_config(make_config({"brain": ["a:m"]})).has("Stop")  # a subagent: it has nowhere to say it
+    bus = EventBus()
+    for seen in (AppUI(bus).seen, VoiceUI(None, SimpleNamespace(seen=lambda: False)).seen, VoiceUI(None).seen):
+        hooks, said = chat()
+        hooks.seen = seen
+        assert not hooks.has("Stop") and said == []
+    hooks, _said = chat()
     hooks.tell = lambda text: 1 / 0  # a closed chat must not stop the turn
     assert not hooks.has("Stop")
+    hooks, said = chat()
+    bus.subscribe()
+    hooks.seen = AppUI(bus).seen
+    assert not hooks.has("Stop") and len(said) == 1
+
+
+def test_the_agent_asks_its_screen_whether_somebody_looks(write, tmp_path):
+    from alice.agent import Agent, NullUI
+    from alice.permissions import Permissions
+
+    class Screen(NullUI):
+        looking, said = False, []
+
+        def info(self, msg, level=""):
+            self.said.append((level, msg))
+
+        def seen(self):
+            return self.looking
+
+    write(BROKEN)
+    cfg = make_config({"brain": ["a:m"]})
+    agent = Agent(cfg, None, [], ToolContext(cwd=tmp_path, config=cfg), Permissions("auto"), ui=(screen := Screen()))
+    assert not agent.hooks.has("Stop") and screen.said == []
+    screen.looking = True
+    assert not agent.hooks.has("Stop") and [level for level, _msg in screen.said] == ["warn"]
 
 
 def test_a_deleted_file_has_no_hooks_and_no_problem(write, home):
@@ -153,8 +204,13 @@ def test_a_file_another_program_holds_is_read_when_it_is_free(write, monkeypatch
     write(GOOD + "# a\n")
     real = hk.Path.read_text
     monkeypatch.setattr(hk.Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
-    assert hk.read_file().broken and "can't be opened" in problems(hk.read_file())[0] and len(hk.file_hooks()) == 1
+    slept = []
+    monkeypatch.setattr(hk, "sleep", slept.append)
+    for _n in range(5):
+        assert hk.read_file().broken and "can't be opened" in problems(hk.read_file())[0] and len(hk.file_hooks()) == 1
+    assert len(slept) == 1  # not at every tool call
     monkeypatch.setattr(hk.Path, "read_text", real)
+    hk.wait(3)
     assert not hk.read_file().broken  # though the file did not change
 
 
@@ -164,7 +220,64 @@ def test_half_a_file_that_an_editor_is_writing_is_no_mistake(write, monkeypatch)
     assert not hk.read_file().problems and len(hk.file_hooks()) == 1
 
 
+@pytest.mark.parametrize("gap", ["gone", "empty"])
+def test_an_editor_that_empties_the_file_first_does_not_lose_the_hooks(write, home, gap):
+    def between():
+        write(GOOD)
+        assert hk.file_hooks()
+        (home / "hooks.toml").unlink() if gap == "gone" else write("")
+        assert hk.file_hooks() == []
+
+    between()
+    hk.wait(2)
+    write(BROKEN)
+    assert len(hk.file_hooks()) == 1
+    between()
+    hk.wait(60)  # deleted by the user: what comes later is a new file
+    write(BROKEN)
+    assert hk.file_hooks() == [] and hk.read_file().broken
+
+
+@pytest.mark.parametrize("text", ['matcher = "a{99999999999999999999}"', f'matcher = "{"(" * 3000}{")" * 3000}"', f"timeout = {'9' * 400}", "timeout = nan",
+                                  "timeout = inf", "timeout = -5", f"timeout = {'9' * 5000}", f"x = {'[' * 3000}{']' * 3000}"])
+def test_no_value_stops_a_turn_or_the_start(write, text):
+    write(f'[[hooks.PreToolUse]]\ncommand = "x"\n{text}\n')
+    hooks, said = chat()
+    hooks.has("PreToolUse")
+    assert len(said) == 1 and not any(h.matches("edit_file") for h in hooks.hooks if "{" in h.matcher or "(" in h.matcher)
+    assert all(0 < h.timeout <= 30 for h in hooks.hooks)
+
+
 # ------------------------------------------------------------------------------------------------ config.toml
+def test_a_config_that_was_read_well_keeps_its_hooks_when_the_file_breaks(write):
+    """Many places load config.toml again while ALICE runs; a subagent or a new chat gets the config from the start."""
+    from alice import config
+
+    write(GOOD, "config.toml")
+    cfg = config.load_config()
+    write(BROKEN, "config.toml")
+    assert config.load_config().problem
+    hooks, said = chat(cfg)
+    assert hooks.waits("PreToolUse") and said == []
+
+
+@pytest.mark.parametrize("text, what", [
+    ('# ş\n[[hooks.Stop]]\ncommand = "x"\nurl = "${HOOK_URL_1}"\n'.encode("cp1254"), "config.toml: the file isn't saved as UTF-8"),
+    (b'hooks.Stop = [{command = "x"}]\na =\n', "config.toml, line 2: Invalid value"), (b'[["hooks".Stop]]\ncommand = "x\n', "config.toml, line 2: "),
+])
+def test_every_way_to_write_hooks_in_a_broken_config_is_seen(write, text, what):
+    from alice import config
+    from alice.config import read_env, set_env_value
+
+    write(text, "config.toml")
+    cfg = config.load_config()
+    (said,) = problems(hk.config_hooks(cfg))
+    assert said.startswith(what)
+    set_env_value("HOOK_URL_1", "https://x.dev/a")
+    r = Automations(None, cfg).action("hook_add", {"event": "TaskEnd", "url": "https://x.dev/b", "fields": ["name"]})
+    assert r["ok"] and read_env()["HOOK_URL_1"] == "https://x.dev/a"  # the hook that can't be read may use it
+
+
 def test_mistakes_in_config_toml_are_found_too(write, home):
     from alice import config
 
@@ -215,6 +328,7 @@ def test_the_core_says_it_when_it_starts(write):
     assert sent == []
     write(BROKEN)
     tell_hooks(core, cfg)
+    tell_hooks(SimpleNamespace(notifier=None), cfg)  # whatever goes wrong here, ALICE starts
     assert [n.title for n in sent] == ["Hooks"] and "line 7" in sent[0].body and sent[0].severity == "warn"
 
 
@@ -231,6 +345,12 @@ def test_every_list_of_hooks_shows_the_problem(write, tmp_path, monkeypatch):
     assert len(view["hooks"]) == 1 and "line 7" in view["hook_problems"][0]
     row = doctor.check_rules(cfg, tmp_path)
     assert row.status == "warn" and "line 7" in row.detail and row.fix.endswith("hooks.toml")
+    from alice import config
+
+    write(GOOD)
+    write(BROKEN, "config.toml")
+    assert doctor.check_rules(config.load_config(), tmp_path).fix.endswith("config.toml")
+    write(BROKEN)
     monkeypatch.setattr(i18n, "_current", "tr")
     assert "7. satır" in api._hooks_view()["hook_problems"][0]
     listed = describe_hooks(ToolContext(cwd=tmp_path, config=cfg))  # the model reads English

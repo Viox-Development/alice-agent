@@ -257,7 +257,7 @@ class Automations:
                 add(hook_http.keep(url))
             finally:  # a hook that was refused, and the ones deleted before, leave no address behind
                 source, in_config = hk.read_file(), hk.config_hooks(self.cfg)
-                if not source.problems and not in_config.problems:  # a hook that can't be read may still use one
+                if not source.problems and not in_config.problems and not getattr(self.cfg, "problem", ""):  # a hook that can't be read may still use one
                     hook_http.forget_unused(h.url for h in source.hooks + in_config.hooks)
         return {"ok": True}
 

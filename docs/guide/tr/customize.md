@@ -204,6 +204,8 @@ ALICE bunu satırı ve nedeniyle birlikte sohbette söyler, dosya her değişti�
   içindeki hiçbir hook açık değildir, ALICE'in yaptıklarını denetleyenler de. ALICE çalışmayı sürdürür, böylece dosyayı
   düzeltmene yardım edebilir.
 
+`config.toml` içindeki hook'lar ALICE başlarken okunur, bu yüzden oradaki bir hata da o zaman söylenir.
+
 O zamana kadar Ayarlar'dan ya da ALICE ile hook eklenemez ve silinemez, çünkü kaydetmek okunamayan kısmı silerdi.
 
 ## MCP sunucuları
