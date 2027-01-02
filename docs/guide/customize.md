@@ -118,6 +118,9 @@ On Windows hooks run in `cmd.exe`, and ALICE makes sure that no value runs as a 
   instead: `bash check.sh "$ALICE_TOOL_PATH"`.
 - A batch file must not write `%ALICE_TOOL_PATH%` itself. Pass the path to it and use `"%~1"`.
 
+A `PreToolUse` hook that decides what is allowed should read the event from standard input: that is the exact value, whatever
+it holds.
+
 The event comes as JSON on standard input. What `SessionStart` and `UserPromptSubmit` print is added to the chat. With
 exit code 0, a `PreToolUse` hook may print JSON as in Claude Code (`updatedInput`, `permissionDecision`,
 `additionalContext`).

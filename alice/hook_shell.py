@@ -47,7 +47,11 @@ _NEW_LINE = re.compile(r"(?<![\w.-])(?:cmd(?:\.exe)?\"?\s*/|%comspec%|for\s+[/%]
                        r"(?<!npm )(?<!run )(?<!yarn )(?<!pnpm )start[\s/\"])|\|\s*\"?(?:[^\s\"|&]*[\\/])?cmd(?:\.exe)?\b", re.I)
 # `if` with a file name that isn't in quotes: what follows a space in the name is the command.
 _BARE_IF = re.compile(r'\bif\s+(?:/i\s+)?(?:not\s+)?(?:exist\s+)?[^"\s]*[%$^\\]', re.I)
-_ARGUMENT = re.compile(r'(?:[^\s"&|<>()]|"[^"]*"?)+')
+_LOOP_VARIABLE = re.compile(r"%~?[a-z]+\b(?!%)", re.I)  # of `for`: its value isn't read again in the same line
+# An argument as cmd.exe splits the line, and as the program does, for which \" doesn't end the quotes.
+_ARGUMENT = (re.compile(r'(?:[^\s"&|<>()]|"[^"]*"?)+'), re.compile(r'(?:\\"|[^\s"&|<>()]|"(?:\\"|[^"])*"?)+'))
+# A batch file's `call` reads the line again and puts its arguments in for %1 and %*, with their quotes.
+_BATCH = re.compile(r"\bcall\b|\.(?:cmd|bat)\b", re.I)
 _TEXT = re.compile(r"[\s;|&<>'`(){}!]")
 
 # Shells that read $NAME themselves. `bash -c 'ruff "$ALICE_TOOL_PATH"'` already works on Windows, and writing the value
@@ -76,6 +80,18 @@ def _slice(text: str, rest: str) -> str:
     return text if m[2] is None else text[:int(m[2])]
 
 
+def _replaced(text: str, rest: str) -> str:
+    """What %NAME:old=new% and %NAME:*old=new% give; _slice does the other form."""
+    m = re.fullmatch(r":(\*?)([^=]+)=(.*)", rest)
+    if not m:
+        return _slice(text, rest)
+    found = re.compile(re.escape(m[2]), re.I)
+    if m[1]:
+        first = found.search(text)
+        return m[3] + text[first.end():] if first else text
+    return found.sub(lambda _m: m[3], text)
+
+
 def for_cmd(command: str, env: dict[str, str]) -> tuple[str, dict[str, str]]:
     """The command as cmd.exe should get it, and the variables to add to env for it.
     Raises ValueError when a value can't be put in this command without the risk that it runs."""
@@ -84,9 +100,12 @@ def for_cmd(command: str, env: dict[str, str]) -> tuple[str, dict[str, str]]:
     known = outer.keys() | _BUILT_IN
     # cmd.exe drops a ^ outside quotes, and what it protected counts when the line is read again.
     rereads = _NEW_LINE.search(command) is not None or "^" in re.sub(r'"[^"]*"?', "", command)
+    runs_again = re.search(r"\||\bcmd\b|comspec|\bstart\b", command, re.I) is not None
+    bare_if = _BARE_IF.search(command if runs_again else _LOOP_VARIABLE.sub("", command)) is not None
     dollar = _READS_DOLLAR.search(_RUNS_SCRIPT.sub("", command)) is None
     out: list[str] = []
-    i = part = ours = others = 0  # part: start of the command after & | (; ours, others: length of the values in the line
+    i = part = 0  # part: start of the command after & | (
+    ours = others = 0  # length of the values in the line
     quoted = False
 
     def refuse(name: str, why: str) -> ValueError:
@@ -98,8 +117,9 @@ def for_cmd(command: str, env: dict[str, str]) -> tuple[str, dict[str, str]]:
             return True
         if "|" not in command and re.match(r"\s*@?echo\b", command[part:], re.I):
             return False
-        argument = next((m[0] for m in _ARGUMENT.finditer(command) if m.start() <= start < m.end()), command)
-        return _TEXT.search(_DOLLAR.sub("", _PERCENT.sub("", argument))) is not None
+        found = [next((m[0] for m in view.finditer(command) if m.start() <= start < m.end()), command)
+                 for view in _ARGUMENT]
+        return any(_TEXT.search(_DOLLAR.sub("", _PERCENT.sub("", argument))) for argument in found)
 
     def value(m: re.Match[str], name: str, rest: str = "", dollar_form: bool = False) -> str:
         nonlocal ours
@@ -109,6 +129,9 @@ def for_cmd(command: str, env: dict[str, str]) -> tuple[str, dict[str, str]]:
                 if other.upper() in known or other.upper().startswith("ALICE_"):
                     raise refuse(name, f"holds {mark}{other}{mark}, which cmd.exe could replace with text that runs as a "
                                        "command")
+        if _BATCH.search(command) and (re.search(r"%[*~]", text) or re.search(r"%\d", text)
+                                       and (re.search(r"[&|<>^]", text) or len(text) > 1000)):
+            raise refuse(name, "holds %1 or %*, which a batch file could replace with its arguments")
         # Between \" and \" (or ^" and ^") the quotes belong to the text: more of them would break it.
         escaped = len(re.findall(r'[\\^]"', command[:m.start()])) % 2 == 1 and not quoted
         if re.search(r"[&|<>^]", text) and (rereads or escaped):
@@ -116,7 +139,7 @@ def for_cmd(command: str, env: dict[str, str]) -> tuple[str, dict[str, str]]:
         if dollar_form and (escaped or in_text(m.start())) and not _HARMLESS.fullmatch(text):
             raise refuse(name, "holds characters that could run as code inside this text")
         plain = _PLAIN.fullmatch(_slice(text, rest)) is not None
-        if not plain and (escaped and re.search(r"[()]", text) or (escaped or rereads) and _BARE_IF.search(command)):
+        if not plain and (escaped and re.search(r"[()]", text) or (escaped or rereads) and bare_if):
             raise refuse(name, "holds a character that could start a command of its own in this command line")
         if dollar_form and text.endswith("\\") and (not quoted or command[m.end():m.end() + 1] == '"') and not escaped:
             if quoted or not plain:  # \" would be a quote inside the argument, not its end
@@ -126,7 +149,7 @@ def for_cmd(command: str, env: dict[str, str]) -> tuple[str, dict[str, str]]:
             while extra.get(name, text) != text:  # the same name twice, once with a doubled backslash at the end
                 name += "2"
             extra[name] = text
-        ours += _units(text)
+        ours += _units(text) + text.count("^")  # `call` doubles every ^
         ref = f"%{name}{rest}%"
         return ref if quoted or plain or escaped else f'"{ref}"'
 
@@ -153,7 +176,7 @@ def for_cmd(command: str, env: dict[str, str]) -> tuple[str, dict[str, str]]:
         if c == "%" and (m := _OTHER.match(command, i)) and m[1].upper() in known:
             out.append(m[0])  # its closing % doesn't open the next name
             i = m.end()
-            other = _slice(outer.get(m[1].upper(), ""), m[2] or "")
+            other = _replaced(outer.get(m[1].upper(), ""), m[2] or "")
             others += _units(other)
             quoted ^= other.count('"') % 2 == 1  # a stray quote in PATH turns the rest around
             continue
