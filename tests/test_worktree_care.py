@@ -191,6 +191,13 @@ def test_a_running_agent_keeps_it(repo):
     assert sweep(hub) and not tree.exists()
 
 
+def test_a_stamp_of_this_very_moment_does_not_keep_it_when_there_is_no_wait(repo):
+    tree, hub = finished(repo)
+    stamp = (care.admin_dir(tree) / care.MARK).stat().st_mtime
+    assert sweep(hub, now=stamp - 2.4e-07, idle=1) == [] and tree.exists()
+    assert sweep(hub, now=stamp - 2.4e-07) and not tree.exists()
+
+
 def test_a_process_working_in_it_keeps_it(repo):
     tree, hub = finished(repo)
     proc = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"], cwd=tree)
