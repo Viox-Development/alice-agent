@@ -21,6 +21,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from alice import state_file
 from alice.i18n import _
 from alice.config import alice_home
 
@@ -57,13 +58,6 @@ def write_json_atomic(path: Path, data: Any) -> None:
         os.replace(tmp, path)
 
 
-def read_json_list(path: Path) -> list[Any] | None:
-    """Read a JSON list; None if the file is corrupt (the caller keeps what it has so the core doesn't crash)."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8-sig") or "[]")
-    except (OSError, ValueError):
-        return None
-    return data if isinstance(data, list) else None
 
 PASSED_DAYS = 30  # a one-off date this recent was meant for this year, not for the next one
 _RANGES = [(0, 59), (0, 23), (1, 31), (1, 12), (0, 7)]
@@ -316,25 +310,25 @@ class TaskStore:
     def __init__(self, path: Path | None = None):
         self.path = path or alice_home() / "tasks.json"
         self.tasks: list[ScheduledTask] = []
+        self.unread = True  # the file couldn't be opened yet: tasks is empty because nobody knows what is in it
         self.load()
 
-    def load(self) -> None:
-        if not self.path.exists():
-            self.tasks = []
-            return
-        data = read_json_list(self.path)
-        if data is None:  # corrupt file: keep what we have
-            return
-        tasks = []
-        for d in data:
-            try:
-                tasks.append(ScheduledTask.from_dict(d))
-            except (TypeError, ValueError, AttributeError):
-                continue
-        self.tasks = tasks
+    def load(self) -> bool:
+        """False: the file can't be opened now, and tasks are what they were."""
+        tasks = state_file.load(self.path, ScheduledTask.from_dict, [asdict(t) for t in self.tasks])
+        if tasks is None:
+            return False
+        self.tasks, self.unread = tasks, False
+        return True
+
+    def known(self) -> None:
+        """Raises Closed when what is in the file isn't known: "there is no such task" would be a guess."""
+        if self.unread:
+            raise state_file.Closed(self.path)
 
     def save(self) -> None:
-        write_json_atomic(self.path, [asdict(t) for t in self.tasks])
+        self.known()
+        state_file.save(self.path, [asdict(t) for t in self.tasks])
 
     def add(self, task: ScheduledTask, at: int | None = None) -> ScheduledTask:
         """at: the place it goes, for a deleted task put back by Undo (#1151); otherwise at the end."""
@@ -349,6 +343,7 @@ class TaskStore:
         return task
 
     def get(self, task_id: str) -> ScheduledTask | None:
+        self.known()
         return next((t for t in self.tasks if t.id == task_id), None)
 
     def replace(self, task_id: str, task: ScheduledTask) -> ScheduledTask | None:
@@ -366,6 +361,7 @@ class TaskStore:
         return task
 
     def remove(self, task_id: str) -> bool:
+        self.known()
         before = len(self.tasks)
         self.tasks = [t for t in self.tasks if t.id != task_id]
         if len(self.tasks) != before:

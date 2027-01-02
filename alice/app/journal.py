@@ -21,7 +21,10 @@ BRIEF_ID, REPORT_ID = "brief", "weekly-report"
 def _task(task_id: str) -> dict[str, Any] | None:
     from alice.core.schedule import Cron, TaskStore
 
-    t = TaskStore().get(task_id)
+    try:
+        t = TaskStore().get(task_id)
+    except OSError:  # the notes are in another file
+        return None
     if t is None:
         return None
     parts = t.cron.split()

@@ -598,7 +598,12 @@ def dcs_cmd(argv: list[str]) -> int:
 
         path = Path(argv[1]) if len(argv) > 1 else latest_mission(dirs)
         info = read_mission(path) if path else None
-        written = kb.write(kb.render(info, kb.load_notes()), kb.kneeboard_dirs(dirs))
+        try:
+            notes = kb.load_notes()
+        except OSError as e:
+            console.print(f"[red]{escape(str(e))}[/]")
+            return 1
+        written = kb.write(kb.render(info, notes), kb.kneeboard_dirs(dirs))
         console.print("[green]" + _("{n} pages written", n=len(written)) + "[/]" + (f" ({info.name})" if info else ""))
         return 0
     for d in dirs:

@@ -35,7 +35,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from alice import guard
+from alice import guard, state_file
 from alice.config import alice_home
 from alice.core import wake_eyes as eyes
 from alice.happened import Happening
@@ -370,31 +370,38 @@ class Wakes:
         self.owner = Owner(self.path.with_suffix(".lock"))
         self._closing = False
         self.mine = True  # until start() finds that another ALICE looks after them
-        self.rows: list[Wake] = self._load()
+        self.rows: list[Wake] = []
+        self.unread = True  # the file couldn't be opened yet: rows is empty because nobody knows what is in it
+        self._load()
 
     # ---- the list
-    def _load(self) -> list[Wake]:
-        from alice.core.schedule import read_json_list
+    def _load(self) -> None:
+        def wake(d: Any) -> Wake:
+            w = Wake.from_dict(d)
+            _again(w)  # ALICE ended while it was being done
+            return w
 
-        out = []
-        for d in (read_json_list(self.path) if self.path.exists() else None) or []:
-            try:
-                w = Wake.from_dict(d)
-                _again(w)  # ALICE ended while it was being done
-                out.append(w)
-            except (TypeError, ValueError, AttributeError, KeyError):
-                log.warning("a saved wake can't be read and was left out")
-        return out
+        rows = state_file.load(self.path, wake, [asdict(w) for w in self.rows])
+        if rows is not None:
+            self.rows, self.unread = rows, False
+        elif self.unread:
+            self.rows = []  # what was read before may be old: nothing is done by it
+
+    def _reload(self) -> None:
+        self.unread = True
+        self._load()
+        if self.mine and not self.unread:
+            self._orphans()
 
     def _save(self) -> None:
-        from alice.core.schedule import write_json_atomic
-
-        if self.mine:
-            write_json_atomic(self.path, [asdict(w) for w in self.rows])
+        if self.mine and not self.unread:
+            state_file.save(self.path, [asdict(w) for w in self.rows])
 
     def _change(self) -> None:
         if not self.mine:
             raise Elsewhere
+        if self.unread:
+            raise state_file.Closed(self.path)
 
     def get(self, wid: str) -> Wake | None:
         return next((w for w in self.rows if w.id == str(wid).lstrip("#")), None)
@@ -524,9 +531,8 @@ class Wakes:
         if not self.mine:
             mine = self.owner.take()
             with self.lock:
-                self.mine, self.rows = mine, self._load()  # the other ALICE ended, or what it wrote down meanwhile
-                if mine:
-                    self._orphans()
+                self.mine = mine
+                self._reload()  # the other ALICE ended, or what it wrote down meanwhile
             if not mine:
                 return
         self._programs = None
@@ -804,9 +810,8 @@ class Wakes:
         self._stop.clear()
         self._closing = False
         with self.lock:
-            self.mine, self.rows = self.owner.take(), self._load()  # another ALICE may have written since this one was made
-            if self.mine:
-                self._orphans()
+            self.mine = self.owner.take()
+            self._reload()  # another ALICE may have written since this one was made
         self._thread = threading.Thread(target=self._run, daemon=True, name="alice-wakes")
         self._thread.start()
 
@@ -827,11 +832,14 @@ class Wakes:
     def _run(self) -> None:
         while not self._stop.is_set():
             try:
+                if self.unread:
+                    with self.lock:
+                        self._reload()
                 self.look()
             except Exception:  # noqa: BLE001 - the next round looks again
                 log.exception("the wakes could not be looked at")
             # Nothing to wait for: sleep until somebody sets one up. Else every few seconds.
-            self._news.wait(LOOK if not self.mine or any(w.enabled for w in self.rows) else None)
+            self._news.wait(LOOK if not self.mine or self.unread or any(w.enabled for w in self.rows) else None)
             self._news.clear()
             self._stop.wait(0.2)
 

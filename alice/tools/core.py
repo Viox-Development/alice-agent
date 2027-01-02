@@ -142,6 +142,7 @@ class Rules(Tool):
         from alice.core.rules import Rule, RuleSet
 
         rs = RuleSet()
+        rs.known()
         if action == "list":
             return ToolResult("\n".join(r.summary() for r in rs.rules) or "no rules")
         if action == "add":
@@ -224,6 +225,7 @@ class Schedule(Tool):
         from alice.core.schedule import ScheduledTask, TaskStore
 
         ts = TaskStore()
+        ts.known()
         if action == "list":
             return ToolResult("\n".join(t.summary() for t in ts.tasks) or "no scheduled tasks")
         if action == "add":

@@ -66,6 +66,21 @@ sayfasından yeniden başlat.
 * `alice app --standalone` uygulamayı çekirdek olmadan açar.
 * `alice app --window none` adresi yazar, aynı bilgisayardaki herhangi bir tarayıcıda açabilirsin.
 
+## ALICE bir dosyanın bozuk olduğunu söylüyor
+
+Elektrik kesilince ya da disk dolunca zamanlanmış görevlerinin, kurallarının, uyandırmalarının, izlemelerinin veya diz
+tahtası notlarının dosyası bozulabilir. O zaman ALICE:
+
+- önce dosyayı kopyalar. Kopya `~/.alice` içinde, asıl dosyanın yanında durur, örneğin `tasks.damaged-20270102-093000.json`.
+  Bu kopyayı hiç silmez;
+- hâlâ okunabilen kayıtlarla devam eder, hiç yoksa yeni bir liste başlatır;
+- hangi dosya olduğunu ve kopyanın yerini bir kez söyler. Kopya durduğu sürece Ayarlar → Otomasyonlar → **Kurallar ve
+  görevler** ile `alice doctor` da gösterir.
+
+Listeye bak, eksik olanı yeniden ekle. Kopyaya ihtiyacın kalmayınca silebilirsin.
+
+Dosya yalnızca o anda açılamıyorsa, örneğin başka bir program tutuyorsa, ALICE hiçbir şeyi değiştirmez ve yeniden dener.
+
 ## Günlükler
 
 `~/.alice` klasöründe, bilgisayarında kalırlar.

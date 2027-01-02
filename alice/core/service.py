@@ -24,6 +24,7 @@ from typing import Any, Callable
 
 import psutil
 
+from alice import state_file
 from alice.config import Config, alice_home
 from alice.core.modes import ModeManager, Policy
 from alice.core.monitors import Monitor, PCMonitor
@@ -300,6 +301,7 @@ class Core:
         # The same error is written once a day.
         steps: list[tuple[str, Callable[[], Any]]] = [
             (_("loading the rule/task files"), self._reload_if_changed),
+            (_("loading the rule/task files"), self._tell_damaged),
             (_("reading config.toml"), self._reload_config_if_changed),
             (_("rule evaluation"), lambda: self.engine.evaluate(now)),
             (_("scheduled tasks"), lambda: self._run_due(now)),
@@ -459,13 +461,18 @@ class Core:
         severity = muted[0].severity if muted[0].severity in rank else "info"
         self.notifier.send(Notification(title, "\n".join(lines), severity, "mode", kind="info"))
 
+    def _tell_damaged(self) -> None:
+        for text in state_file.untold(alice_home()):
+            self.notifier.send(Notification(_("Damaged file"), text, "warn", "pc", spoken=False))
+
     def _reload_if_changed(self) -> None:
         """Reload the rule/task files if another process (the CLI, an agent tool) changed them."""
         mt = max((p.stat().st_mtime for p in (self.rules.path, self.tasks.path) if p.exists()), default=0.0)
-        if self._last_files is None or mt > self._last_files:
-            if self._last_files is not None:  # not on the first look; a file created later is loaded too
-                self.rules.load()
-                self.tasks.load()
+        unread = self.rules.unread or self.tasks.unread
+        if self._last_files is None or mt > self._last_files or unread:
+            if self._last_files is not None or unread:  # not on the first look; a file created later is loaded too
+                if not all([self.rules.load(), self.tasks.load()]):
+                    return  # one can't be opened now: the next tick looks again
             self._last_files = mt
 
     # Sections the core reads at the moment it uses them; the Settings window saves them while the core runs (#1158).

@@ -716,7 +716,11 @@ def resume_saved(config: Any, deliver_to: Callable[[str, str], Any], gone: Calla
     """At the start of the app: go on with the watches of the last run, each from where it was. One that can't go on says so
     in its chat. gone: was this chat deleted?"""
     global _ids
-    rows = watch_store.load()
+    try:
+        rows = watch_store.load()
+    except OSError:
+        _ids = itertools.count(next(_ids) + 10_000)  # until it can be read: no new watch may take the number of a saved one
+        raise
     _ids = itertools.count(max([next(_ids), *(r["id"] + 1 for r in rows)]))
     for row in rows:
         sid = str(row.get("sid") or "")

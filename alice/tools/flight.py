@@ -165,7 +165,13 @@ class Flight(Tool):
             except (ValueError, KeyError, OSError) as e:
                 if action == "build":
                     raise ToolError(f"could not read the mission: {e}") from e
-        written = kb.write(kb.render(info, kb.load_notes()), kb.kneeboard_dirs(dirs))
+        try:
+            notes = kb.load_notes()
+        except OSError as e:
+            if action == "build":
+                raise
+            return ToolResult(f"done, but the kneeboard pages could not be made anew now: {e}")  # an error would bring the note twice
+        written = kb.write(kb.render(info, notes), kb.kneeboard_dirs(dirs))
         what = f"mission: {info.name}, {len(info.waypoints)} waypoints" if info else "no mission"
         return ToolResult(f"kneeboard updated ({len(written)} pages; {what}).")
 

@@ -68,7 +68,7 @@ def test_ruleset_corrupt_file_and_bad_rows(tmp_path):
     p = tmp_path / "rules.json"
     p.write_text("{not json", encoding="utf-8")
     rs = RuleSet(p)
-    assert rs.rules == []
+    assert [r.id for r in rs.rules] == [r.id for r in rmod.DEFAULT_RULES]  # as if there had been no file yet
     p.write_text('[{"metric": "k", "op": "~", "threshold": 1, "message": "m"}, "junk", '
                  '{"metric": "k", "op": ">", "threshold": 1, "message": "m", "id": "ok"}]', encoding="utf-8")
     rs.load()

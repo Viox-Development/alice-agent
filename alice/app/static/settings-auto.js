@@ -88,6 +88,7 @@ SX_DRAW.auto = async () => {
   const one = sxUnderstood(call);
   sxSection(page, _("Add")).appendChild(one);
   const rules = sxSection(page, _("Rules ({n})", { n: d.rules.length }));
+  for (const text of d.file_problems || []) rules.appendChild(sxNote(text, "warn"));
   // on the web the rules about the computer's own figures, or the watch's, stay in the list, off
   const pcRules = {};
   for (const r of d.rules) {
