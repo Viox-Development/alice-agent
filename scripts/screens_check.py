@@ -20,7 +20,6 @@ import os
 import queue
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -28,6 +27,8 @@ from types import SimpleNamespace
 from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tests.temp_folders import script_folder  # noqa: E402
 
 GREEN, ORANGE, BLUE = (20, 160, 60), (230, 120, 10), (30, 60, 200)
 W, H = 420, 300
@@ -161,7 +162,7 @@ def marks(there: list[dict[str, int]], window: Any, chat_of: Any, user_clicks: A
 def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "screens")
     out.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("ALICE_HOME", tempfile.mkdtemp())
+    os.environ.setdefault("ALICE_HOME", str(script_folder("alice-check-")))
     from PIL import Image
 
     from alice.config import load_config

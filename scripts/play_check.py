@@ -14,7 +14,6 @@ import os
 import statistics
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -23,6 +22,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from tests.temp_folders import script_folder  # noqa: E402
 
 # A piano of two octaves, C4 to B5: white keys 60 wide from x = 20, black ones between them. Letters as web pianos have them.
 PAGE = """<!doctype html><meta charset=utf-8><title>Piyano</title><style>*{margin:0;box-sizing:border-box;font:15px sans-serif;user-select:none}
@@ -88,7 +89,7 @@ COVER = ("import tkinter as t; r = t.Tk(); r.title('Notlarim'); r.geometry('700x
 
 def main(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("ALICE_HOME", tempfile.mkdtemp())
+    os.environ.setdefault("ALICE_HOME", str(script_folder("alice-check-")))
     from job_check import Page
     from PIL import Image
 

@@ -27,7 +27,6 @@ import os
 import signal
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -35,7 +34,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
-STATE = Path(tempfile.mkdtemp(prefix="alice-web-"))
+from tests.temp_folders import script_folder  # noqa: E402
+
+STATE = script_folder("alice-web-")
 os.environ["ALICE_HOME"] = str(STATE / "server")
 LANG = os.environ.get("SHOTS_LANG", "en")
 SHOTS = {"SHOTS_DEMO": "1", "SHOTS_KASA": os.environ.get("SHOTS_KASA", "1"), "SHOTS_LANG": LANG, "SHOTS_STREAM": "1"}

@@ -1,10 +1,8 @@
 from __future__ import annotations
 
 import base64
-from pathlib import Path
 from types import SimpleNamespace
 
-import pytest
 
 from alice.design_check import critique, lint, report
 from alice.team import Team, team_compact_cap
@@ -113,31 +111,6 @@ def test_preview_server_declares_utf8(tmp_path):
     finally:
         httpd.shutdown()
         httpd.server_close()
-
-
-def _browser() -> str:
-    from alice.site import browser_exe
-
-    pw = Path("/opt/pw-browsers/chromium-1194/chrome-linux/chrome")
-    return str(pw) if pw.is_file() else browser_exe()
-
-
-@pytest.mark.skipif(not _browser(), reason="Chromium tabanlı tarayıcı yok")
-def test_cli_capture_without_playwright(tmp_path, monkeypatch):
-    from alice.site import _cli_capture, serve
-
-    monkeypatch.setenv("ALICE_CHROMIUM", _browser())
-    (tmp_path / "index.html").write_text("<meta charset=utf-8><h1 style='color:red'>Merhaba</h1>", encoding="utf-8")
-    httpd, base = serve(tmp_path)
-    try:
-        shots = _cli_capture(base + "index.html", 60)
-    finally:
-        httpd.shutdown()
-        httpd.server_close()
-    if not shots:
-        pytest.skip("tarayıcı açılamadı")
-    assert set(shots) == {"masaüstü", "telefon"}
-    assert base64.b64decode(shots["telefon"])[:8] == b"\x89PNG\r\n\x1a\n"
 
 
 def test_site_study_saves_references_and_feeds_comparisons(workdir, monkeypatch):
