@@ -252,7 +252,8 @@ def save(path: Path, rows: list[Any]) -> None:
         except FileNotFoundError:
             pass  # the first save
         except _Damaged as e:
-            return _replace_damaged(path, e.raw, rows)
+            _replace_damaged(path, e.raw, rows)
+            return
         except OSError as e:
             raise Closed(path) from e
         _put(path, rows)

@@ -600,7 +600,8 @@ def test_the_list_of_deleted_rules(closed):
     path = alice_home() / "rules.json"
     late = next(iter(rmod.ADDED_LATER))
     rules = RuleSet(path)
-    assert rules.remove(late) and late not in [r.id for r in RuleSet(path).rules]
+    gone_now = rules.remove(late)
+    assert gone_now and late not in [r.id for r in RuleSet(path).rules]
     gone = path.with_name("rules-removed.json")
     closed(gone)
     assert late not in [r.id for r in RuleSet(path).rules]  # not known which ones were deleted: none is put back
