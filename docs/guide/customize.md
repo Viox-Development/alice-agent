@@ -99,6 +99,25 @@ command = "pytest -q -x || (echo tests are broken 1>&2 && exit 2)"
 | `PostToolUse` | after a tool ran | gives her your error text |
 | `Stop` | she is about to finish | sends her back to work, three times at most |
 
+A command can use `$ALICE_TOOL_PATH` (the tool's path, command or address), `$ALICE_TOOL`, `$ALICE_EVENT` and
+`$ALICE_CWD` (the working folder), written the same way on Windows, macOS and Linux. Put them in double quotes, since a
+path can hold spaces. On Windows `%ALICE_TOOL_PATH%` works too.
+
+Write each name as an argument of its own, as in the example. Don't put it inside code, as in
+`python -c "open('$ALICE_TOOL_PATH')"`: there a file name can become part of the code. A script can read the variable from
+the environment or the event from standard input; both hold the exact value.
+
+On Windows hooks run in `cmd.exe`, and ALICE makes sure that no value runs as a command there:
+
+- A `"` in the value arrives as `'` and a line break as a space. No Windows file name holds them, but a command can.
+- When a value can't be passed safely, the hook doesn't run. That happens when it names a variable that exists, such as
+  `%PATH%`, when it is longer than about 7000 characters, or when it holds characters like `&` and the name stands inside a
+  longer text or after `cmd /c`, `start`, `for` or `set`. A `PreToolUse` hook then stops the tool, since it could not
+  check it.
+- Inside `bash -c`, `wsl`, `ssh` and `powershell -Command` the `$` names are left to that shell. Give it a script file
+  instead: `bash check.sh "$ALICE_TOOL_PATH"`.
+- A batch file must not write `%ALICE_TOOL_PATH%` itself. Pass the path to it and use `"%~1"`.
+
 The event comes as JSON on standard input. What `SessionStart` and `UserPromptSubmit` print is added to the chat. With
 exit code 0, a `PreToolUse` hook may print JSON as in Claude Code (`updatedInput`, `permissionDecision`,
 `additionalContext`).

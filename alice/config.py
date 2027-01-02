@@ -263,7 +263,7 @@ deny = []     # e.g. ["run_command(*rm -rf*)", "write_file(*.env)"]
 # Hooks: your own command runs at certain moments (details: alice/hooks.py). Example, format after every edit:
 # [[hooks.PostToolUse]]
 # matcher = "edit_file|write_file|multi_edit"
-# command = "ruff format \"$ALICE_TOOL_PATH\""
+# command = "ruff format \"$ALICE_TOOL_PATH\""    # written like this on Windows too; keep the double quotes
 # Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop. Exit code 2 = block / give feedback to the
 # model (stderr). You can also use a separate file: ~/.alice/hooks.toml
 
