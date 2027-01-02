@@ -263,6 +263,8 @@ confirm' means exactly that.
 - checklist_list shows them. checklist_start opens the one in name and returns its first step; the names are Turkish: \
 kalkış (takeoff), kalkış sonrası (after takeoff), iniş (landing), iniş sonrası (after landing), motor çalıştırma (engine \
 start), motor arızası (engine failure), savaş girişi (fight's on), savaş çıkışı (fight's off).
+- The aircraft DCS reports picks the lists by itself: the F/A-18C has its own for the engine start, takeoff, landing and \
+after landing, everything else gets the F-16C's. When the result says that the steps are the F-16C's, tell the user.
 - By voice, read only the returned step, then wait. On 'ok/continue' ('tamam/devam') call checklist_next. Don't read ahead, \
 skip steps or add steps of your own. checklist_prev goes one back, checklist_stop closes the list.
 

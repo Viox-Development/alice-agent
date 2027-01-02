@@ -40,6 +40,8 @@ your screen. If you moved it, tell her where: `alice vision region X Y WIDTH HEI
 
 - "Landing checklist" reads it step by step and goes on when you say OK. Your own lists go in `~/.alice/checklists/` as
   `.md` files with one `-` line for each step.
+- The lists are the F-16C's. When you fly the F/A-18C in DCS, she reads the Hornet's own for engine start, takeoff,
+  landing and after landing. Your own Hornet lists go in `~/.alice/checklists/fa18c/`.
 - "Prepare the kneeboard" puts frequencies, waypoints and the briefing on it. "Take a note: tanker 251.0" adds a line in
   flight.
 
