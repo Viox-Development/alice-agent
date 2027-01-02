@@ -119,6 +119,14 @@ settings = ["ALICE → Tools"]
 docs = ["docs/guide/customize.md", "docs/guide/coding.md"]
 
 [[feature]]
+id = "watches"
+name = "Watching long jobs"
+area = "Using ALICE"
+summary = "Watches a log, a process or a command until the job ends, and reports silence, slow numbers, errors and progress."
+code = ["alice/tools/monitor.py", "alice/watch_rules.py", "alice/watch_store.py", "alice/app/watches.py"]
+docs = ["docs/guide/coding.md#long-jobs"]
+
+[[feature]]
 id = "eval"
 name = "Evals"
 area = "Using ALICE"

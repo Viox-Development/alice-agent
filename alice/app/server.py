@@ -1624,10 +1624,12 @@ class AppState:
         self.cfg = cfg
         self.bus = EventBus()
         from alice.app.reply_notify import Presence, ReplyNotifier
+        from alice.app.watches import Watches
 
         # A finished reply or task notifies you when no ALICE page is in front (#1018); pages report via /api/focus.
         self.presence = Presence()
         self.reply_notify = ReplyNotifier(cfg.data, self.bus.publish, self.presence)
+        self.watches = Watches(self)
         if hosts.place() == hosts.WEB:
             from alice.app.web_notify import WebNotify
 
@@ -2159,9 +2161,10 @@ class AppState:
         f = sess.sessions_dir() / f"{sid}.json"
         if not sid or f.parent != sess.sessions_dir() or not f.exists():
             return {"ok": True}
-        from alice.tools import workflow
+        from alice.tools import monitor, workflow
 
         workflow.stop_session(sid)
+        monitor.stop_chat(sid)
         self.deleted_sids.add(sid)
         self.resumer.cancel(sid)  # else the chat came back when its usage limit was over
         live = self.find_chat(sid)
@@ -2522,6 +2525,7 @@ class AppState:
 
     def shutdown(self) -> None:
         self.resumer.stop()
+        self.watches.stop()  # before the chats close and their background commands with them: that is no end of a job
         if self._builtin is not None:
             try:
                 self._builtin.stop()
@@ -4045,12 +4049,13 @@ class AppState:
 
     def watch_updates(self, first: Any = None) -> None:
         """Periodic background update check; notifies UI when an update is found. Also starts the planned
-        usage-limit resumes (alice/limitwait.py) and tells of tasks whose helpers ended with the last run: these run
-        only in the real app, not in tests."""
+        usage-limit resumes (alice/limitwait.py), tells of tasks whose helpers ended with the last run and goes on with the
+        saved watches: these run only in the real app, not in tests."""
         from alice import updater
 
         self.resumer.start()
         self.tell_lost_helpers()
+        self.watches.start()
         if updater.settings(self.cfg).get("mode") == "off":
             return
         self.update = first

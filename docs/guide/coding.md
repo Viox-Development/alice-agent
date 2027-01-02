@@ -69,6 +69,20 @@ undercover = "off"          # on: commits and comments don't mention ALICE; auto
 
 A workflow worth keeping goes to `.alice/workflows/` in the project; say its name to run it again.
 
+## Long jobs
+
+A build, a download or a training run can take hours. Ask ALICE to keep an eye on it, and she watches its log, its process
+or a status command while you do something else:
+
+> "Start the training and watch it. Tell me if it hangs or falls under 70 tokens per second."
+
+- **Problems** come to the chat: the output stops, a number stays past a limit, an error shows up, the job ends too early.
+  If no ALICE window is in front, you also get a notification.
+- **Progress**, such as a finished step, only comes to the chat. A healthy job says nothing else.
+- She stays until the job ends, for at most a week. Before she starts, she can try her rules on lines the log already has.
+- After a restart she reads the log on from where she was. A process that she had started herself can't be followed any
+  more then, and a command that could change things isn't run again; she tells you in the chat.
+
 ## Deep research
 
 `/deep-research which HOTAS should I buy for DCS?` sends up to 40 agents out:
