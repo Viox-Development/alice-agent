@@ -136,11 +136,11 @@ def test_a_run_leaves_nothing_and_clears_what_killed_ones_left(tmp_path, workers
     assert r.returncode == 0 and "2 passed" in r.stdout, r.stdout + r.stderr
     assert not any(f.exists() for f in left)
     assert other.is_dir()
-    # pytest's own parent folder may stay, with nothing of a test in it. Without workers, Windows lets the file that the
+    # pytest's own parent folder may stay, with a link to the last run and nothing of a test in it. Without workers, Windows lets the file that the
     # thread held open go only after the run.
     def rest():
         files = [Path(at, f) for at, _dirs, names in os.walk(temp) for f in names]
-        return [f for f in files if other not in f.parents] + [
+        return [f for f in files if other not in f.parents and f.name != "pytest-current"] + [
             p for p in temp.iterdir() if p != other and not p.name.startswith("pytest-of-")]
 
     end = time.monotonic() + 20

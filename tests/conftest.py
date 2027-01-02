@@ -9,6 +9,7 @@ import subprocess
 import tempfile
 import threading
 import weakref
+import webbrowser
 from pathlib import Path
 from typing import Any, Callable
 
@@ -247,6 +248,14 @@ def _no_browser(event: str, args: tuple[Any, ...]) -> None:
         raise AssertionError(f"a test tried to open {what} on this computer")
 
 
+class _NoBrowser(webbrowser.BaseBrowser):
+    """The first one webbrowser tries. Without it a computer that has no browser (CI) says nothing of a test that opens one."""
+
+    def open(self, url: str, new: int = 0, autoraise: bool = True) -> bool:
+        sys.audit("webbrowser.open", url)
+        return False
+
+
 def _nothing_opened() -> None:
     """The refusal alone is not enough: in a thread, or where ALICE expects errors, nobody sees it."""
     if _opened:
@@ -271,6 +280,7 @@ def pytest_runtest_teardown(item, nextitem):
 
 def pytest_configure(config):
     sys.addaudithook(_no_browser)  # not when a script takes its fakes from this file: those may open windows
+    webbrowser.register("alice-tests", None, _NoBrowser(), preferred=True)
     if not hasattr(config, "workerinput"):
         temp_folders.sweep(LEFT_BEHIND, _system_temp)
 
