@@ -140,10 +140,22 @@ def test_the_chat_does_not_go_on_with_more_rights_than_it_had(chat, state, tmp_p
     chat.path.with_name(f"{other}.json").write_bytes(chat.good[:900])
     state._mode_override = "yolo"  # what new chats start with
     assert state.chat_for(other, room=False).agent.permissions.mode == "ask"
-    sess.set_meta(SID, task={"parent": "x", "permission_mode": "yolo"})  # a task has its mode beside it
+    sess.set_meta(SID, task={"parent": "x", "permission_mode": "yolo"})  # what ALICE gave it; the user may have picked less
     chat.path.write_bytes(chat.good[:900])
     sess.load(SID)
-    assert sess.load_extra(SID) == {}
+    assert sess.load_extra(SID) == {"permission_mode": "ask"}
+    chat.path.with_name(f"{sess.LIVE_SID}.json").write_bytes(chat.good[:900])  # its bar has no mode to pick
+    assert "permission mode" not in told(sess.load(sess.LIVE_SID)[1])[0] and sess.load_extra(sess.LIVE_SID) == {}
+
+
+def test_a_helper_s_mode_is_not_taken_for_the_chat_s(chat, tmp_path):
+    extra = {"permission_mode": "ask", "subagents": [{"options": {"permission_mode": "yolo"}}], "permission": {"permission_mode": "yolo"}}
+    good = sess.save(SID, [{}, *TURNS], tmp_path, extra).read_bytes()
+    for raw in (good[:-20], good.replace(b'"permission_mode": "ask"', b'"permission\xff_mode": "ask"'), good.replace(b'"ask"', b'"a\xffsk"'),
+                good.replace(b'"ask"', b'"xyz"')[:-20]):
+        chat.path.write_bytes(raw)
+        sess.load(SID)
+        assert sess.load_extra(SID)["permission_mode"] == "ask"
 
 
 def test_the_mode_is_never_the_one_before(chat, tmp_path):
@@ -165,6 +177,21 @@ def test_a_chat_that_was_deleted_while_a_save_waited_does_not_come_back(chat, tm
     real = state_file.read
     monkeypatch.setattr(state_file, "read", lambda p: p.unlink(missing_ok=True) or real(p))
     sess.save(SID, [{}, *TURNS], tmp_path)
+    assert not chat.path.exists() and chat.copies() == []
+
+
+def test_a_chat_that_is_deleted_while_a_save_waits_for_the_file_to_rest_does_not_come_back(chat, tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(state_file, "SETTLE", 1.0)
+    sess.load(SID)
+    chat.path.write_bytes(chat.good[:300])
+    t = threading.Thread(target=sess.save, args=(SID, [{}, *TURNS], tmp_path))
+    t.start()
+    time.sleep(0.2)
+    chat.path.unlink()
+    sess.delete_copies(SID)
+    t.join(20)
     assert not chat.path.exists() and chat.copies() == []
 
 
@@ -445,12 +472,14 @@ def test_a_report_waits_until_its_chat_can_be_opened(state, chat, closed, monkey
 def test_the_terminal_goes_on_and_says_it(chat, capsys, closed):
     from alice import cli
 
-    agent, ctx = SimpleNamespace(messages=[{"role": "system", "content": ""}], checkpoints={}), SimpleNamespace(state={}, cwd=Path("."))
+    agent, ctx = SimpleNamespace(messages=[{"role": "system", "content": ""}], checkpoints={},
+                                 permissions=SimpleNamespace(mode="yolo")), SimpleNamespace(state={}, cwd=Path("."))
     closed(True)
     assert cli._resume(agent, ctx, SID) is None and "can't be opened" in capsys.readouterr().out
     closed(False)
     chat.path.write_bytes(chat.good[:chat.good.index(b"soru 2")])
     assert cli._resume(agent, ctx, SID) == SID and "was damaged" in " ".join(capsys.readouterr().out.split())
+    assert agent.permissions.mode == "ask"
     chat.path.write_bytes(b"")
     cli._save(SID, agent, ctx)
     assert "written it anew" in " ".join(capsys.readouterr().out.split())

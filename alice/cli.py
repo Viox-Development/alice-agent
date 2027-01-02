@@ -531,6 +531,8 @@ def _resume(agent: Agent, ctx: ToolContext, wanted: str | None) -> str | None:
     sid, msgs = loaded
     if msgs and msgs[-1].get("_damaged"):  # the line that says so, as the last thing in the chat
         console.print(f"[yellow]{escape(str(msgs[-1].get('content')))}[/]")
+        if msgs[-1].get("_asks") and agent.permissions.mode in ("auto", "yolo"):
+            agent.permissions.mode = "ask"
     agent.messages = agent.messages[:1] + msgs
     agent.checkpoints = sess.load_checkpoints(sid)
     ctx.state[kasa.SESSION_KEY] = sid

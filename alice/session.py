@@ -66,8 +66,7 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
 
     place = {"host": hosts.this_host(), "account": hosts.check_account(account or "") or hosts.account_id()}
     path = sessions_dir() / f"{session_id}.json"
-    if not _in_order(path):
-        state_file.settle(path)
+    damaged = not at_rest(session_id)
     # The agent thread saves the session at every step, and UI requests (stop, switch chat, summarize) save it from
     # their own threads. Writing to a shared .json.tmp at once mixed the file (a corrupted session is skipped on
     # startup, so the chat disappears) or the second replace raised FileNotFoundError/PermissionError. Saves are queued;
@@ -79,6 +78,8 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
         if extra:
             body["extra"] = extra
         # Write to a temp file first, so a write interrupted mid-save doesn't corrupt the session.
+        if damaged and not path.exists():
+            return path  # deleted while this waited: it must not come back
         if _in_order(path):
             _left[str(path)] = _atomic_write(path, json.dumps(body, ensure_ascii=False, indent=1))
         else:
@@ -165,6 +166,16 @@ def _in_order(path: Path) -> bool:
     return whole
 
 
+def at_rest(session_id: str) -> bool:
+    """False: the chat's file is damaged. Then this has waited until nobody writes it any more; a save does that before it
+    takes _save_lock, for which the other chats wait."""
+    path = sessions_dir() / f"{session_id}.json"
+    if _in_order(path):
+        return True
+    state_file.settle(path)
+    return False
+
+
 def _looks_whole(path: Path) -> bool:
     """For a save: no parsing, as a chat can be many megabytes and this process holds all of it anyway. Raises ChatClosed."""
     try:
@@ -212,7 +223,8 @@ def _salvage(raw: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
                 break
             at = gap(at + 1)
             if key == "extra":  # the chat must not go on with more rights than it had, also when the rest of this is lost
-                mode = re.compile(r'"permission_mode": "([a-z]+)"').search(text, at)
+                # Its own line, two spaces in: the helpers' modes stand in there too.
+                mode = re.compile(r'\n  "permission_mode": "(plan|ask|auto|yolo)"').search(text, at)
                 rest["extra"] = {"permission_mode": mode[1]} if mode else {}
             if key != "messages" or text[at:at + 1] != "[":
                 rest[key], at = value(at)
@@ -281,6 +293,8 @@ def _chat_file(path: Path) -> dict[str, Any]:
 
 
 def _mend(path: Path) -> dict[str, Any]:
+    from alice import hosts
+
     raw = state_file.read(path)
     if whole := _parsed(raw):
         return whole  # another process was faster
@@ -288,9 +302,10 @@ def _mend(path: Path) -> dict[str, Any]:
     close_calls(messages, LOST_RESULT)
     n = len(messages)
     data: dict[str, Any] = {}
-    # How freely it may act is lost: it asks, as a new chat may be allowed more than this one was. A task has its mode beside it.
-    asks = bool(n) and not (isinstance(rest.get("extra"), dict) and rest["extra"].get("permission_mode")) and not isinstance(
-        (load_meta().get(path.stem) or {}).get("task"), dict)
+    # How freely it may act is lost: it asks, as a new chat may be allowed more than this one was. Live and the cloud's chats
+    # don't take their mode from the file.
+    asks = bool(n) and not (isinstance(rest.get("extra"), dict) and rest["extra"].get("permission_mode")) \
+        and path.stem != LIVE_SID and not hosts.is_cloud(hosts.this_host())
     if asks:
         rest["extra"] = {**(rest["extra"] if isinstance(rest.get("extra"), dict) else {}), "permission_mode": "ask"}
 
@@ -314,7 +329,7 @@ def _damage_told(n: int, copied: str, asks: bool) -> list[dict[str, Any]]:
              "ALICE's folder: {copy}", copy=f"{state_file.CHATS}/{copied}")
     if asks:
         said += "\n\n" + _("The permission mode of this chat was lost too, so ALICE asks before she acts here until you pick one.")
-    return [{"role": "user", "content": note, "_kind": SYSTEM_NOTE, "_damaged": True}, {"role": "assistant", "content": said, "_damaged": True}]
+    return [{"role": "user", "content": note, "_kind": SYSTEM_NOTE, "_damaged": True}, {"role": "assistant", "content": said, "_damaged": True, **({"_asks": True} if asks else {})}]
 
 
 def _move_checkpoints(session_id: str, at: int) -> None:

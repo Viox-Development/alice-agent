@@ -382,6 +382,7 @@ class CloudChat:
 
     def save(self) -> None:
         self.name_files()
+        sess.at_rest(self.sid)
         with sess._save_lock:  # so a delete can't fall between the look and the write
             if self.deleted:  # its turn ended after the delete: the file must not come back
                 return
