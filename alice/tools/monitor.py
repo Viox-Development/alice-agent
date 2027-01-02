@@ -703,6 +703,8 @@ def _refused(ctx: ToolContext, target: str, had: dict[str, Any]) -> str:
     for kind, why in (("deny", "a permission rule forbids it now"), ("ask", "a permission rule wants a question before it runs")):
         if Permissions().matching_rule(TOOLS[0], args, ctx, kind):
             return why
+    if Permissions().doubt(TOOLS[0], args, ctx, EXEC):
+        return "the permission rules can't be read, and one of them may forbid it"
     now = _rights(ctx)
     if not isinstance(had.get("sandbox"), bool) or not isinstance(had.get("network"), bool) or (
             had["sandbox"] and not now["sandbox"]) or (now["network"] and not had["network"]):

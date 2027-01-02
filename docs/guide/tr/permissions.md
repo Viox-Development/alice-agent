@@ -42,6 +42,20 @@ Parantez içi komutla, yolla ya da adresle karşılaştırılır. `deny` her mod
 Tek bir projenin kuralları `.alice/permissions.toml` dosyasında. Dosya klonladığın bir depoyla geldiyse `allow`
 kuralları sen ayarlardan onaylayana kadar sayılmaz.
 
+### Kuralda hata olunca
+
+ALICE bunu satırı ve nedeniyle birlikte söyler: dosya her değiştiğinde, her sohbette bir kez. Ayarlar → ALICE → İzinler ve
+güvenlik ve `alice doctor` hatayı düzeltilene kadar gösterir. Bir hata hiçbir sınırı gevşetmez:
+
+* **Tek bir kural yanlış yazılmışsa:** diğerleri geçerli kalır. Anlamı belli olan bir `deny` ya da `ask` kuralı, örneğin son
+  parantezi eksik olan, yine sayılır; böyle bir `allow` kuralı sayılmaz.
+* **Dosyanın tamamı okunamıyorsa:** önceki kurallar ALICE yeniden başlayana kadar geçerli kalır. ALICE böyle bir dosyayla
+  başlarsa içinde seçilebilen sınırlar sayılır ve okumak dışında her şeyden önce sorar, Tam erişimde de. Arkadaki görevler
+  bu adımları o sırada yapamaz. Dosyayı yine de düzeltebilir: o adımı sen onaylarsın.
+
+Düzeltilene kadar **Bu projede hep izin ver** yalnız o seferlik sayılır ve dosyaya hiçbir şey yazılmaz. Aynısı
+`config.toml` içindeki `[permissions]` için de geçerli.
+
 Düz sözle söylediğin kural da olur. "Main'e asla push yapma", "birine mail atmadan önce hep sor" ya da "bundan sonra bunu
 sormana gerek yok" de: kuralı bir kartta gösterir, kabul edince sen geri alana kadar her sohbette geçerli olur. Böyle bir
 kural ona nasıl davranacağını söyler; onayı ya da aşağıdaki denetimi kapatmaz.

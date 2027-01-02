@@ -2698,6 +2698,9 @@ class Agent:
             summary = summary_for(self.ctx, args) if callable(summary_for) else tool.summary(args)
             if quiet:
                 return tool, args, summary
+            for file in self.permissions.files(self.ctx):
+                if file.problems:
+                    self.hooks.say_once(file)
             verdict = self.permissions.decide(tool, args, self.ctx)
             if hook_verdict == "allow" and verdict == "ask":
                 verdict = "allow"  # hook approved; deny rules and plan mode still apply
@@ -2760,12 +2763,14 @@ class Agent:
                 # No permanent permission is written for irreversible or outward actions: it counts as yes for this time only.
                 self.ui.info(_("permanent permission is not given for dangerous or outgoing actions; allowed just this once"))
             elif ans == "p":  # always in this project: written as a permanent rule, not asked again in later sessions
-                from alice.permissions import persist_allow, suggest_rule
+                from alice.permissions import NotSaved, persist_allow, suggest_rule
 
                 rule = suggest_rule(tool, args, self.ctx.cwd)
                 try:
                     where = persist_allow(self.ctx.cwd, rule)
                     self.ui.info(_("permanent permission added: {rule} ({where})", rule=rule, where=where))
+                except NotSaved as e:
+                    self.ui.info(_("{error} Allowed just this once.", error=e), "warn")
                 except OSError as e:
                     self.ui.info(_("could not write the permanent permission ({error}); allowed for this session", error=e), "warn")
                     self.permissions.always_allow.add(name)

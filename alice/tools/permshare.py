@@ -6,6 +6,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
+from alice.i18n import english
 from alice.tools.base import DANGER, READ, SEND, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -38,7 +39,8 @@ class PermissionsTool(Tool):
         if action == "list":
             r = perm.project_rules(ctx.cwd)
             text = "\n".join(f"{k}: {', '.join(r.get(k) or []) or '-'}" for k in ("allow", "ask", "deny"))
-            return ToolResult(f"Bu proje ({ctx.cwd}):\n{text}")
+            wrong = [t for file in perm.Permissions().files(ctx) if (t := english(file.text))]
+            return ToolResult("\n".join([*wrong, f"Bu proje ({ctx.cwd}):\n{text}"]))
         if action == "suggest":
             rows = perm.suggestions(None if everywhere else ctx.cwd)
             if not rows:
@@ -55,8 +57,11 @@ class PermissionsTool(Tool):
                 if not name or name == "*":
                     raise ToolError(f"rule too broad: {r}")
             where = None
-            for r in good:
-                where = perm.persist_allow(ctx.cwd, r)
+            try:
+                for r in good:
+                    where = perm.persist_allow(ctx.cwd, r)
+            except perm.NotSaved as e:
+                raise ToolError(e.english) from e
             return ToolResult(f"{len(good)} rules added ({where}): " + ", ".join(good))
         raise ToolError(f"unknown action: {action}")
 

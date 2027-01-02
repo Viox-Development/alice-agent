@@ -3312,7 +3312,7 @@ class AppState:
     def assistant(self) -> dict[str, Any]:
         from alice.connect import oauth, store
         from alice.doctor import run_all
-        from alice.permissions import project_rules, project_rules_trusted
+        from alice.permissions import Permissions, project_rules, project_rules_trusted
         from alice.skills import load_agents, load_skills
         from alice.tools import gmail
 
@@ -3327,6 +3327,7 @@ class AppState:
             "checks": [c.__dict__ for c in run_all(self.cfg, self.ctx.cwd, network=False)],
             "settings": self.assistant_values(),
             "rules": rules,
+            "rule_problems": [text for file in Permissions().files(self.ctx) if (text := file.text())],
             "project": str(self.ctx.cwd),
             "gmail": [{"account": a, "email": store.get(gmail.PREFIX + a).get("email", ""),
                        "ended": oauth.needs_sign_in(gmail.PREFIX + a)} for a in gmail.accounts()],
@@ -3420,13 +3421,19 @@ class AppState:
         from alice.tools import gmail
 
         if action == "rules_trust":
-            from alice.permissions import trust_project_rules
+            from alice.permissions import NotSaved, trust_project_rules
 
-            return {"ok": trust_project_rules(self.ctx.cwd)}
+            try:
+                return {"ok": trust_project_rules(self.ctx.cwd)}
+            except (NotSaved, OSError) as e:
+                return {"ok": False, "error": str(e)}
         if action == "rule_delete":
-            from alice.permissions import remove_project_rule
+            from alice.permissions import NotSaved, remove_project_rule
 
-            return {"ok": remove_project_rule(self.ctx.cwd, str(d.get("kind")), str(d.get("rule")))}
+            try:
+                return {"ok": remove_project_rule(self.ctx.cwd, str(d.get("kind")), str(d.get("rule")))}
+            except (NotSaved, OSError) as e:
+                return {"ok": False, "error": str(e)}
         if action == "gmail_logout":
             return {"ok": store.forget(gmail.PREFIX + str(d.get("account", "")))}
         if action == "gmail_connect":

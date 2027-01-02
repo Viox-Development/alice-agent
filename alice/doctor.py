@@ -10,6 +10,7 @@ import os
 import re
 import time
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, Callable
 
 from alice import keyshapes
@@ -277,9 +278,11 @@ def check_rules(cfg, cwd=None) -> Check:
     ctx = type("C", (), {"config": cfg, "cwd": cwd})()
     rules = Permissions("auto").rules_for(ctx)
     hooks = hk.Hooks.from_config(cfg, cwd)
-    files = ((hk.read_file(), hk.hooks_path()), (hk.config_hooks(cfg), getattr(cfg, "path", None)))
+    config = getattr(cfg, "path", None)
+    files: list[tuple[Any, Any]] = [(hk.read_file(), hk.hooks_path()), (hk.config_hooks(cfg), config)]
+    files += zip(Permissions("auto").files(ctx), (config, Path(cwd or ".") / ".alice" / "permissions.toml"))
     if wrong := [(text, str(path)) for source, path in files if (text := source.text())]:
-        return Check(name, "warn", "\n".join(text for text, _path in wrong), " · ".join(path for _text, path in wrong))
+        return Check(name, "warn", "\n".join(text for text, _path in wrong), " · ".join(dict.fromkeys(path for _text, path in wrong)))
     return Check(name, "ok", _("permission rules {rules} (allow {allow}, deny {deny}), hooks {hooks}, skills {skills}, "
                                "subagents {agents}", rules=sum(len(v) for v in rules.values()),
                                allow=len(rules["allow"]), deny=len(rules["deny"]), hooks=len(hooks.hooks),

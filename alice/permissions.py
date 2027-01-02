@@ -35,6 +35,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
+from alice import permission_file
+from alice.toml_file import NotSaved
 from alice.tools.base import DANGER, EXEC, NETWORK, READ, SEND, WRITE, Tool, ToolContext
 
 MODES = ("plan", "ask", "auto", "yolo")
@@ -61,7 +63,7 @@ def _confirm_outward(ctx: ToolContext) -> bool:
 
 
 PRIMARY_ARGS = ("command", "path", "url", "target", "app", "action", "query")
-_project_cache: dict[str, tuple[float, dict[str, list[str]]]] = {}
+_project_cache = permission_file.projects
 
 
 def primary_arg(args: dict[str, Any]) -> str:
@@ -256,32 +258,20 @@ def project_rules(cwd: Path | None, include_untrusted: bool = False) -> dict[str
     and bypass all confirmations. So allow rules are valid only while the file is in the form ALICE wrote it (the one
     the user approved with "bu projede hep izin ver" (always allow in this project)). A digest of the content is kept
     in ~/.alice/trusted-permissions.json. The allow rules of a file changed by hand or from outside are ignored
-    (listed with include_untrusted). ask and deny are always valid since they only tighten."""
-    if cwd is None:
+    (listed with include_untrusted). ask and deny are always valid since they only tighten. What holds when something in
+    the file can't be read: alice/permission_file.py."""
+    got = permission_file.project(cwd)
+    if not got.rules and not got.stamp[0]:
         return {}
-    path = Path(cwd) / ".alice" / "permissions.toml"
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        return {}
-    hit = _project_cache.get(str(path))
-    if hit and hit[0] == mtime:
-        rules, trusted = hit[1], hit[2]
-    else:
-        try:
-            import tomllib
+    allow = got.rules.allow if got.rules.trusted or include_untrusted else ()
+    return {"allow": list(allow), "ask": list(got.rules.ask), "deny": list(got.rules.deny)}
 
-            text = path.read_text(encoding="utf-8-sig")
-            data = tomllib.loads(text)
-        except Exception:  # noqa: BLE001 - a broken file must not loosen permissions: ignore it
-            text, data = "", {}
-        data = data.get("permissions", data) if isinstance(data, dict) else {}
-        rules = {k: [str(r) for r in data.get(k, []) or []] for k in ("allow", "ask", "deny")}
-        trusted = bool(text) and _trusted(path, text)
-        _project_cache[str(path)] = (mtime, rules, trusted)
-    if trusted or include_untrusted:
-        return rules
-    return {**rules, "allow": []}
+
+def _saveable(cwd: Path) -> None:
+    """Raises NotSaved when the file holds something that couldn't be read: it is written anew as a whole."""
+    got = permission_file.project(cwd)
+    if got.problems:
+        raise NotSaved(got.text)
 
 
 def project_rules_trusted(cwd: Path | None) -> bool:
@@ -294,15 +284,20 @@ def _write_project_rules(cwd: Path, rules: dict[str, list[str]]) -> Path:
     def arr(items: list[str]) -> str:
         return "[" + ", ".join(json.dumps(i, ensure_ascii=False) for i in items) + "]"
 
+    _saveable(cwd)
     path = Path(cwd) / ".alice" / "permissions.toml"
     text = ("# ALICE izin kuralları (bu proje). Biçim: alice/permissions.py\n"
             "# Elle değiştirilirse allow kuralları ALICE'te tekrar onaylanana kadar yok sayılır.\n[permissions]\n"
             f"allow = {arr(rules.get('allow', []))}\nask = {arr(rules.get('ask', []))}\n"
             f"deny = {arr(rules.get('deny', []))}\n")
     path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    _trust(path, path.read_text(encoding="utf-8-sig"))
-    _project_cache.pop(str(path), None)
+
+    def put() -> None:
+        _atomic_write(path, text)
+        _trust(path, text)
+
+    _project_cache.write(path, permission_file.Rules(
+        tuple(rules.get("allow", [])), tuple(rules.get("ask", [])), tuple(rules.get("deny", [])), True), put)
     return path
 
 
@@ -481,14 +476,31 @@ class Permissions:
     def rules_for(self, ctx: ToolContext) -> dict[str, list[str]]:
         if self.rules is not None:
             return self.rules
-        cfg = getattr(ctx, "config", None)
-        data = getattr(cfg, "data", None)
-        base = (data.get("permissions") if isinstance(data, dict) else None) or {}
+        base = permission_file.config(getattr(ctx, "config", None)).rules._asdict()
         from alice import workspace
 
         proj = {} if workspace.active() else dict(project_rules(getattr(ctx, "cwd", None)))
         proj["allow"] = [_project_scoped(r) for r in proj.get("allow", [])]
-        return {k: [str(r) for r in base.get(k, []) or []] + proj.get(k, []) for k in ("allow", "ask", "deny")}
+        return {k: [*base[k], *proj.get(k, [])] for k in ("allow", "ask", "deny")}
+
+    def files(self, ctx: ToolContext) -> list[permission_file.RuleFile]:
+        """The files the rules come from, with what is wrong in them."""
+        from alice import workspace
+
+        if self.rules is not None:
+            return []
+        project = [] if workspace.active() else [permission_file.project(getattr(ctx, "cwd", None))]
+        return [permission_file.config(getattr(ctx, "config", None)), *project]
+
+    def doubt(self, tool: Tool, args: dict[str, Any], ctx: ToolContext, risk: str) -> bool:
+        """May a rule that can't be read be about this call? Then the user is asked, in every mode."""
+        for file in self.files(ctx):
+            if file.unsure and (risk != READ or not file.readable and primary_arg(args)):
+                return True
+            names = [tool.name, *(["run_command"] if tool.name in _SHELL_ARG or tool.name == "wake" else [])]
+            if any(fnmatch.fnmatchcase(name, rule) for rule in file.tools for name in names):
+                return True
+        return False
 
     @staticmethod
     def _risky_after_untrusted(tool: Tool, args: dict[str, Any], risk: str, ctx: ToolContext) -> bool:
@@ -568,6 +580,14 @@ class Permissions:
 
     def decide(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> str:
         """Returns 'allow', 'ask' or 'deny'."""
+        verdict = self._decide(tool, args, ctx)
+        if verdict == "allow":
+            risk = tool.risk_for(args)
+            if (tool.name not in self.always_allow or risk == DANGER) and self.doubt(tool, args, ctx, risk):
+                return "ask"
+        return verdict
+
+    def _decide(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> str:
         from alice import guard
 
         if self.matching_rule(tool, args, ctx, "deny"):
