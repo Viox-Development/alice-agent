@@ -12,6 +12,7 @@ from alice import happened, hooks
 from alice.core.wakes import Wake, Wakes
 from alice.happened import Happening
 from alice.i18n import _
+from alice.providers.thinking import from_background
 from alice.tools import monitor
 from alice.watch_rules import END, PROBLEM
 
@@ -78,6 +79,8 @@ class WakeHost:
     def hook(self, ctx: Any, event: str, payload: dict[str, Any], tool: str) -> None:
         if tool == "wake":
             return  # the one that was just set up, or looked at
+        if event == "UserPromptSubmit" and from_background(str(payload.get("prompt") or "")):
+            return  # a report or another wake: the user sent nothing
         state = getattr(ctx, "state", None) or {}
         self.wakes.offer(of_hook(event, payload, tool, str(state.get("session_id") or ""), str(state.get("woken_by") or "")))
 
@@ -111,11 +114,17 @@ class WakeHost:
         from alice import session as sess
 
         chat = self.state.find_chat(w.sid) if w.sid else None
-        cwd = Path(chat.ctx.cwd if chat is not None else (sess.load_cwd(w.sid) if w.sid else "") or self.state.ctx.cwd)
+        folder = chat.ctx.cwd if chat is not None else sess.load_cwd(w.sid) if w.sid else self.state.ctx.cwd
+        if not folder or not Path(folder).is_dir():  # `git clean` must not run in whatever folder ALICE was started in
+            self.notify(_("A command failed"), f"{w.description or w.task}: " + _("the folder of its chat is gone, so it did not run"), w.sid, "warn")
+            return
+        self.wakes.running(w, 1)
         payload = {"wake": w.id, "events": [{k: v for k, v in h.row().items() if k not in ("key", "by")} for h in events]}
 
         def run() -> None:
-            for r in hooks.Hooks([hooks.Hook("Wake", w.task, timeout=COMMAND_TIME)], cwd if cwd.is_dir() else None).run("Wake", payload):
+            results = hooks.Hooks([hooks.Hook("Wake", w.task, timeout=COMMAND_TIME)], Path(folder)).run("Wake", payload)
+            self.wakes.running(w, -1)
+            for r in results:
                 if r.code:
                     self.notify(_("A command failed"), f"{w.description or w.task}: {r.stderr or r.stdout or r.code}", w.sid, "warn")
 

@@ -273,3 +273,85 @@ def test_a_command_is_set_up_only_where_hooks_run(state, monkeypatch):
         t.run(state.ctx, **args)
     with pytest.raises(ToolError, match="unknown hook event: TaskEnd"):
         t.run(state.ctx, "add", on="hook", target="TaskEnd", task="x")
+
+
+def test_odd_values_from_a_model_break_no_turn(state, monkeypatch):
+    from alice.hooks import Hooks
+    from alice.tools.wake import built
+
+    for empty in ("", [], None):
+        assert built({"on": "command", "task": "x", "after": empty, "number": empty, "modes": empty}).after == {}
+    assert built({"on": "command", "task": "x", "modes": "!flight"}).modes == ["!flight"]
+    for args in ({"after": "x"}, {"number": [1]}):
+        with pytest.raises(ValueError):
+            built({"on": "command", "task": "x", **args})
+    monkeypatch.setattr(state.wakes.wakes, "rows", [SimpleNamespace(enabled=True)])  # whatever else may be wrong with one
+    assert Hooks([]).has("Stop") is False and Hooks([]).run("Stop", {}) == []
+
+
+def test_a_hook_event_without_a_result_cannot_be_asked_for_one():
+    with pytest.raises(ValueError, match="Stop has no result"):
+        Wake("hook", "x", target="Stop", result="ok")
+    with pytest.raises(ValueError, match="Stop has no result"):
+        Wake("command", "x", after={"on": "hook", "target": "Stop", "result": "ok"})
+    assert Wake("hook", "x", target="SubagentStop", result="ok").only_if()
+
+
+def test_a_report_is_no_message_of_the_user_and_belongs_to_the_wakes_work(app):  # noqa: F811
+    state, _srv, _client, prov = app
+    prov.script = lambda *a, **k: "done"
+    w = state.wakes.wakes.add(Wake("hook", "x", target="UserPromptSubmit", every=True, sid=state.sid))
+    offered = []
+    off = happened.listen(offered.append)
+    from alice import hooks
+
+    unhook = hooks.listen(state.wakes.wants, state.wakes.hook)
+    try:
+        state.agent.run_turn("[Wake #ab12cd] What you were to wait for has happened.\nJob: x")
+        state.agent.run_turn("[Command pid=5 finished: exit code 0, 3 s]\nmake")
+        assert state.ctx.state["woken_by"] == "ab12cd" and not w.state.get("waiting")
+        state.agent.run_turn("hello")
+        assert state.ctx.state["woken_by"] == "" and len(w.state["waiting"]) == 1
+    finally:
+        unhook()
+        off()
+
+
+def test_a_command_whose_folder_is_gone_does_not_run_elsewhere(state, monkeypatch):
+    told, ran = [], []
+    state.wakes.notify = lambda *a: told.append(a[1])
+    monkeypatch.setattr("alice.hooks.Hooks.run", lambda self, *a, **k: ran.append(self.cwd) or [])
+    monkeypatch.setattr(sess, "load_cwd", lambda sid: str(state.ctx.cwd / "gone"))
+    for sid in ("20270101-000000-away",):
+        assert state.wakes.act(Wake("command", "git clean -fdx", then="command", sid=sid), [], "x") == ""
+    time.sleep(0.1)
+    assert ran == [] and "did not run" in told[0]
+
+
+def test_a_command_cut_off_by_the_end_of_alice_is_told_and_not_repeated(tmp_path):
+    told = []
+    first = wk.Wakes(lambda *a: "", lambda *a: told.append(a), path=tmp_path / "w.json")
+    cut, fine = (first.add(Wake("command", "make", then="command", sid="s")) for _i in range(2))
+    for w in (cut, fine):
+        first.running(w, 1)
+    first.running(fine, -1)
+    again = wk.Wakes(lambda *a: told.append("ran") or "", lambda *a: told.append(a), path=tmp_path / "w.json")
+    again.sync = True
+    again.start()
+    again.stop()
+    assert [t[0] for t in told] == ["A command was cut off"] and "running" not in again.get(cut.id).state
+
+
+def test_a_command_on_a_hook_event_runs_as_often_as_a_hook(tmp_path):
+    now, ran, told = [1_800_000_000.0], [], []
+    e = wk.Wakes(lambda w, *a: ran.append(w.on) or "", lambda *a: told.append(a), path=tmp_path / "w.json", clock=lambda: now[0])
+    e.sync = True
+    e.add(Wake("hook", "ruff check .", target="PostToolUse", then="command", every=True, pause=1, created=now[0]))
+    f = e.add(Wake("message", "make", then="command", every=True, pause=1, created=now[0]))
+    for _i in range(40):
+        e.offer(Happening("hook", "edit_file", key="PostToolUse"))
+        e.offer(Happening("message", "x", key="feed"))
+        now[0] += 70
+        e.look()
+    assert ran.count("hook") == 40 and ran.count("message") == 6 and f.status() == "circle"
+    assert told[0][0] == "Paused: a command ran too often"

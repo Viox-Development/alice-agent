@@ -1287,7 +1287,8 @@ class Agent:
                 content_text += "\n\n" + vault_context
         if not self.is_child:  # whose work this turn is: a wake does not wake itself (alice/app/wake_host.py)
             woke = re.match(r"\[Wake #(\w+)\]", user_text)
-            self.ctx.state["woken_by"] = woke[1] if woke else ""
+            if woke or not thinking.from_background(user_text):  # a report that comes back belongs to the turn that asked for it
+                self.ctx.state["woken_by"] = woke[1] if woke else ""
         if not self.is_child and (self.hooks.hooks or self.hooks.has("SessionStart") or self.hooks.has("UserPromptSubmit")):
             from alice.hooks import context, feedback
 

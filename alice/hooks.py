@@ -273,6 +273,14 @@ def listen(wants: Callable[[str], bool], fn: Callable[[Any, str, dict[str, Any],
     return lambda: _ears.remove(ear) if ear in _ears else None
 
 
+def _wanted(wants: Callable[[str], bool], event: str) -> bool:
+    try:
+        return bool(wants(event))
+    except Exception:  # noqa: BLE001 - asked in every turn of every chat: a listener that breaks must not stop them
+        log.warning("a listener failed at %s", event, exc_info=True)
+        return False
+
+
 class Hooks:
     ctx: Any = None  # of the chat these belong to
 
@@ -302,7 +310,7 @@ class Hooks:
 
     def has(self, event: str) -> bool:
         self._reload()  # A hook added from the UI or chat takes effect right away in the open chat too
-        return any(h.event == event and (not h.url or self.http_on) for h in self.hooks) or any(wants(event) for wants, _fn in _ears)
+        return any(h.event == event and (not h.url or self.http_on) for h in self.hooks) or any(_wanted(wants, event) for wants, _fn in _ears)
 
     def waits(self, event: str) -> bool:
         """Is there a hook for it that ALICE waits for?"""
@@ -326,7 +334,7 @@ class Hooks:
                 break  # Blocked: no need to run the next hooks
         for wants, fn in list(_ears):
             try:
-                if wants(event):
+                if _wanted(wants, event):
                     fn(self.ctx, event, payload, tool)
             except Exception:  # noqa: BLE001 - whoever only listens must not stop the turn
                 log.warning("a listener failed at %s", event, exc_info=True)

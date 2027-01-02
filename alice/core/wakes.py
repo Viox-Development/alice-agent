@@ -45,6 +45,7 @@ from alice.owner import Owner
 CHAT = ("command", "task", "watch")  # of the wake's own chat
 TOLD = (*CHAT, "message", "hook")  # somebody tells these (alice/happened.py); the others are looked for (alice/core/wake_eyes.py)
 HOOKS = ("PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit", "SessionStart", "SubagentStop", "PermissionRequest", "SessionEnd")
+HOOKS_END = ("PostToolUse", "SubagentStop")  # of these it can be said whether they went well
 ON = (*TOLD, "file", "time", "program_starts", "program_ends", "measure", "pr")
 ENDS = (*CHAT, "pr", "hook")  # of these it can be said whether they ended well
 THEN = ("chat", "new_chat", "notify", "command")
@@ -97,6 +98,11 @@ class Wake:
     state: dict[str, Any] = field(default_factory=dict)
 
     def __post_init__(self) -> None:
+        # A model writes these: "" or [] for "none", one word for a list.
+        self.number, self.after = self.number or {}, self.after or {}
+        self.modes = [self.modes] if isinstance(self.modes, str) and self.modes else list(self.modes or [])
+        if not isinstance(self.number, dict) or not isinstance(self.after, dict):
+            raise ValueError(_("number and after are objects with fields"))
         if self.on not in ON:
             raise ValueError(_("unknown event: {kind}", kind=self.on))
         if self.then not in THEN:
@@ -123,6 +129,8 @@ class Wake:
             raise ValueError(_("say which program, like blender"))
         if self.on == "hook" and self.target not in HOOKS:
             raise ValueError(_("unknown hook event: {event}. There are: {events}", event=self.target, events=", ".join(HOOKS)))
+        if self.on == "hook" and self.result and self.target not in HOOKS_END:
+            raise ValueError(_("{event} has no result; only these have: {events}", event=self.target, events=", ".join(HOOKS_END)))
         if self.on == "pr" and not eyes.PR_RX.fullmatch(self.target):
             raise ValueError(_("a pull request looks like owner/repo#12"))
         if self.on == "measure" and (not self.target.strip() or (self.number.get("below") is None and self.number.get("above") is None)):
@@ -439,7 +447,7 @@ class Wakes:
         with self.lock:
             if on and not w.enabled:
                 now = self.clock()
-                w.state = {k: v for k, v in w.state.items() if k in ("number", "last_run", "last_event", "going", "going_left", "started")} | {"looked": now}
+                w.state = {k: v for k, v in w.state.items() if k in ("number", "last_run", "last_event", "going", "going_left", "started", "running")} | {"looked": now}
                 if w.until <= now:
                     w.until = now + DAYS * 86400
                 if w.on == "file":
@@ -660,11 +668,14 @@ class Wakes:
                 return
             runs = [t for t in w.state.get("runs") or [] if now - t < 86400]
             hour = [t for t in runs if now - t < 3600]
-            if len(hour) >= w.per_hour or (w.then != "notify" and len(runs) >= w.per_hour * PER_DAY):
+            # A command on a hook event runs as often as a hook would: it uses no model and starts nothing that could wake it.
+            if (w.on, w.then) != ("hook", "command") and (len(hour) >= w.per_hour or (w.then != "notify" and len(runs) >= w.per_hour * PER_DAY)):
                 self._end(w, "circle", now)
-                self._tell(_("Paused: it woke ALICE too often"), w,
-                           _("{n} times in an hour. What she does may be what wakes her. You can turn it on again.", n=len(hour)) if len(hour) >= w.per_hour
-                           else _("{n} times in a day. What she does may be what wakes her. You can turn it on again.", n=len(runs)))
+                often = _("{n} times in an hour.", n=len(hour)) if len(hour) >= w.per_hour else _("{n} times in a day.", n=len(runs))
+                if w.then == "command":
+                    self._tell(_("Paused: a command ran too often"), w, f"{often} " + _("What it does may be what starts it again. You can turn it on again."))
+                else:
+                    self._tell(_("Paused: it woke ALICE too often"), w, f"{often} " + _("What she does may be what wakes her. You can turn it on again."))
                 return
             self.working.add(w.id)
             w.state["going"], w.state["going_left"] = w.state.pop("waiting"), w.state.pop("left_out", 0)
@@ -734,9 +745,18 @@ class Wakes:
             w.state["started"] = [*(w.state.get("started") or []), sid][-50:]
             self._save()
 
+    def running(self, w: Wake, by: int) -> None:
+        """Its command began (1) or ended (-1): one that ALICE's end cut off is told at the next start."""
+        with self.lock:
+            w.state["running"] = max(0, int(w.state.get("running") or 0) + by)
+            self._save()
+
     def _orphans(self) -> None:
-        """A background command ends with ALICE, so one that is waited for by its number never ends any more."""
+        """What ended with the last ALICE: a command of a wake that was still running, and a background command that is waited
+        for by its number, which never ends any more."""
         for w in self.rows:
+            if w.state.pop("running", 0):
+                self._tell(_("A command was cut off"), w, _("ALICE closed while it ran. It is not run again."))
             if w.enabled and w.on == "command" and w.target and not w.state.get("waiting"):
                 self._end(w, "over", self.clock())
                 self._tell(_("It did not happen"), w, _("The command it waited for ended when ALICE closed."))

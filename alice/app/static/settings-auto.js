@@ -196,7 +196,9 @@ function sxWakes(page, rows, call, after) {
   for (const w of rows) {
     const meta = el("div"), out = el("div", "sx-report");
     meta.append(sxText("div", "sx-item-m", [w.when, w.only_if && _("only if: {checks}", { checks: w.only_if }), w.then, w.every ? _("every time") : _("once")].filter(Boolean).join(" · ")),
-      sxText("div", "sx-item-m", sxWakeState(w)), out);
+      sxText("div", "sx-item-m", sxWakeState(w)));
+    if (w.command) meta.appendChild(sxCode(w.task));  // the title is only what it was called: this is what runs
+    meta.appendChild(out);
     box.appendChild(sxItem(w.text, meta, [
       sxBtn(_("Try"), () => (out.childElementCount ? out.replaceChildren() : sxWakeTry(out, w, call)), "q"),
       sxSwitch(w.enabled, (on) => call("wake_enable", { id: w.id, on }).then(after()), _("{name} on or off", { name: w.text })),
