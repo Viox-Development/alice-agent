@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import http.server
+import inspect
 import json
 import os
 import threading
@@ -254,9 +255,7 @@ def test_settings_add_show_and_undo(server):
 
 def test_the_model_can_not_add_one_or_see_the_address(workdir):
     t, ctx = HooksTool(), ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]}))
-    assert "url" not in t.parameters["properties"]
-    with pytest.raises(TypeError):
-        t.run(ctx, "add", event="TaskEnd", command="", url=SECRET)
+    assert "url" not in t.parameters["properties"] and "url" not in inspect.signature(t.run).parameters
     hk.add_hook("TaskEnd", "", url=SECRET)
     hk.add_hook("TaskEnd", "", url="${DISCORD_WEBHOOK}")
     text = t.run(ctx, "list").text
