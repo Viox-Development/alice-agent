@@ -265,8 +265,8 @@ deny = []     # e.g. ["run_command(*rm -rf*)", "write_file(*.env)"]
 # matcher = "edit_file|write_file|multi_edit"
 # command = "ruff format \"$ALICE_TOOL_PATH\""    # written like this on Windows too; keep the double quotes
 # Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop. Exit code 2 = block / give feedback to the
-# model (stderr). TaskEnd, SubagentStop, PermissionRequest and SessionEnd only tell the hook something: ALICE doesn't
-# wait for it. background = true does the same for PostToolUse and SessionStart. You can also use a separate file:
+# model (stderr). TaskEnd, SubagentStop, Watch, PermissionRequest and SessionEnd only tell the hook something: ALICE
+# doesn't wait for it. background = true does the same for PostToolUse and SessionStart. You can also use a separate file:
 # ~/.alice/hooks.toml
 
 # Long-term memory: the beyin vault in ~/.alice/kasa (Markdown notes, fully local; the Memory page shows it). ALICE

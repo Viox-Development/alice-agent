@@ -5,7 +5,7 @@
 Every feature of ALICE in one list: what it does, where it lives in the code, which settings and commands belong to it, and which page describes it. The source is [features.toml](features.toml); [CONTRIBUTING.md](../CONTRIBUTING.md#documentation) says how to keep it current.
 
 - [Core](#core): [Agent and tools](#agent-and-tools), [Models, router and providers](#models-router-and-providers), [Subscription proxy](#subscription-proxy), [Reflex (System One)](#reflex-system-one), [Computer control](#computer-control), [Browser automation](#browser-automation), [Model call traces](#model-call-traces)
-- [Using ALICE](#using-alice): [Desktop app](#desktop-app), [First run and optional features](#first-run-and-optional-features), [Terminal](#terminal), [Plan mode, hooks, skills, subagents, MCP](#plan-mode-hooks-skills-subagents-mcp), [Evals](#evals), [GitHub](#github), [Projects (agent teams)](#projects-agent-teams), [Review council](#review-council), [Permissions and safety](#permissions-and-safety), [Quick bar](#quick-bar), [ALICE Live](#alice-live), [Automatic updates](#automatic-updates), [Configuration](#configuration)
+- [Using ALICE](#using-alice): [Desktop app](#desktop-app), [First run and optional features](#first-run-and-optional-features), [Terminal](#terminal), [Plan mode, hooks, skills, subagents, MCP](#plan-mode-hooks-skills-subagents-mcp), [Watching long jobs](#watching-long-jobs), [Evals](#evals), [GitHub](#github), [Projects (agent teams)](#projects-agent-teams), [Review council](#review-council), [Permissions and safety](#permissions-and-safety), [Quick bar](#quick-bar), [ALICE Live](#alice-live), [Automatic updates](#automatic-updates), [Configuration](#configuration)
 - [Always on](#always-on): [Background core](#background-core), [KAIROS](#kairos), [Night review](#night-review), [Health and resources](#health-and-resources), [Memory vault](#memory-vault), [Welcome back](#welcome-back), [Gmail and Google](#gmail-and-google), [Doctor](#doctor), [Voice](#voice)
 - [Connecting things](#connecting-things): [Connections](#connections), [Feeds](#feeds), [App recipes](#app-recipes), [Plugins](#plugins), [Phone app and remote access](#phone-app-and-remote-access), [Smartwatch](#smartwatch), [Home: computer, Wi-Fi, TV and phone](#home-computer-wi-fi-tv-and-phone)
 - [Extras](#extras): [DCS and War Thunder](#dcs-and-war-thunder), [Notes, morning brief, weekly report, music](#notes-morning-brief-weekly-report-music), [Anticipation](#anticipation), [On-screen HUD](#on-screen-hud), [Timeline memory](#timeline-memory), [Making pictures](#making-pictures), [BUDDY](#buddy)
@@ -133,6 +133,15 @@ Plan mode, hooks, permission rules, commands, skills, subagents and MCP servers,
 | Docs | [guide/customize.md](guide/customize.md), [guide/coding.md](guide/coding.md) |
 | Code | [`alice/hooks.py`](../alice/hooks.py), [`alice/hook_shell.py`](../alice/hook_shell.py), [`alice/hook_runs.py`](../alice/hook_runs.py), [`alice/skills.py`](../alice/skills.py), [`alice/subagents.py`](../alice/subagents.py), [`alice/mcp.py`](../alice/mcp.py), [`alice/mcp_http.py`](../alice/mcp_http.py), [`alice/mcp_login.py`](../alice/mcp_login.py), [`alice/workflow/`](../alice/workflow/) |
 | Settings | ALICE → Tools |
+
+### Watching long jobs
+
+Watches a log, a process or a command until the job ends, and reports silence, slow numbers, errors and progress.
+
+| | |
+|---|---|
+| Docs | [guide/coding.md#long-jobs](guide/coding.md#long-jobs) |
+| Code | [`alice/tools/monitor.py`](../alice/tools/monitor.py), [`alice/watch_rules.py`](../alice/watch_rules.py), [`alice/watch_store.py`](../alice/watch_store.py), [`alice/app/watches.py`](../alice/app/watches.py), [`alice/app/static/watches.js`](../alice/app/static/watches.js) |
 
 ### Evals
 

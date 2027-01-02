@@ -1152,7 +1152,7 @@ function sxHooks(page, d) {
   const hooks = sxSection(page, _("Hooks ({n})", { n: (d.hooks || []).length }), _("PostToolUse: after a tool (exit 2 = the error goes to ALICE) · ")
     + _("PreToolUse: before (2 = block) · Stop: when the answer ends (2 = keep going) · UserPromptSubmit / SessionStart: the output ")
     + _("is added to the context. File: ") + (d.hooks_path || ""));
-  hooks.appendChild(sxNote(_("TaskEnd: a background job has ended · SubagentStop: a subagent has ended · PermissionRequest: ALICE asks for permission · SessionEnd: a chat is closed. ALICE doesn't wait for these.")));
+  hooks.appendChild(sxNote(_("TaskEnd: a background job has ended · SubagentStop: a subagent has ended · Watch: a watch reports something · PermissionRequest: ALICE asks for permission · SessionEnd: a chat is closed. ALICE doesn't wait for these.")));
   const bg = sxSelect([["", _("ALICE waits for it")], ["1", _("In the background")]], "", () => {}, _("Does ALICE wait for the hook?"));
   const bgFor = (e) => { bg.hidden = !(d.hook_background || []).includes(e); if (bg.hidden) bg.value = ""; };
   const ev = sxSelect((d.hook_events || []).map((e) => [e, e]), "PostToolUse", (e) => bgFor(e), _("Event type"));

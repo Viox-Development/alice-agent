@@ -646,7 +646,7 @@ def _changes(tool: Any, args: dict[str, Any]) -> bool:
 
 
 # What decides what ALICE may do: her settings and keys, her hooks, a project's rules.
-_SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json"})
+_SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json", "watches.json"})
 _SETS_SETTING = re.compile(r"(?i)\bconfig\s+(?:set|unset|reset)\s+[\"']?([\w.-]+)")
 
 
@@ -737,7 +737,7 @@ def _reads_secret(args: dict[str, Any], ctx: ToolContext) -> bool:
     """Does a read touch a key file (ALICE's .env and logins, ~/.ssh, ~/.aws, other tools' sign-ins)?"""
     from alice import sandbox
 
-    paths = [args.get(k) for k in ("path", "file") if isinstance(args.get(k), str)]
+    paths = [args.get(k) for k in ("path", "file", *(["target"] if args.get("kind") == "file" else [])) if isinstance(args.get(k), str)]
     paths += [p for p in (args.get("paths") or []) if isinstance(p, str)] if isinstance(args.get("paths"), list) else []
     if not paths:
         return False

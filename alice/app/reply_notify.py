@@ -178,11 +178,24 @@ class ReplyNotifier:
             title = _("ALICE stopped before answering")
         n = Notification(title[:120], body, "info", "task" if task else "chat", kind="task" if task else "reply",
                          spoken=False)
+        return self._show(n, sid, where, task)
+
+    def problem(self, *, sid: str, title: str, text: str) -> bool:
+        """A watch found a problem in a job that runs in the background (alice/app/watches.py)."""
+        from alice.core.notify import Notification
+
+        where = self.presence.where()
+        if not wanted(Settings.from_config(self.data), task=True, seconds=0, looking="desktop" in where):
+            return False
+        text = " ".join(text.split())[:PREVIEW]  # a line of a log: its marks are no markdown
+        return self._show(Notification(title[:120], text, "warn", "task", kind="task", spoken=False), sid, where, True)
+
+    def _show(self, n: Any, sid: str, where: set[str], task: bool) -> bool:
         if where:  # a phone has the page open, or closed it a moment ago: the app knows which
             if not self.may(n):
                 return False
         elif not self.send(n):
             return False  # muted by the mode: the core logged it for the summary after the game
-        self.publish({"type": "reply_done", "sid": sid, "title": n.title, "text": body, "task": task,
-                      "phone": phone_wanted(s, self.presence.last_client, self.idle())})
+        self.publish({"type": "reply_done", "sid": sid, "title": n.title, "text": n.body, "task": task,
+                      "phone": phone_wanted(Settings.from_config(self.data), self.presence.last_client, self.idle())})
         return True

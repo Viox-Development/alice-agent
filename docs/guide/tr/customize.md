@@ -100,10 +100,11 @@ command = "pytest -q -x || (echo testler bozuk 1>&2 && exit 2)"
 | `Stop` | bitirmek üzereyken | işe geri yollar, en çok üç kez |
 | `TaskEnd` | arka plandaki bir komut, sürekli görev ya da kendi sohbetindeki görev bitince | |
 | `SubagentStop` | bir alt ajan bitince | |
+| `Watch` | [uzun bir işin izlemesi](coding.md#uzun-işler) haber verince | |
 | `PermissionRequest` | sana bir izin sorusu gelince | |
 | `SessionEnd` | bir sohbet kapanınca, ALICE kapanırken de | |
 
-ALICE son dört olayın hook'larını beklemez ve yazdıklarını kullanmaz. Yalnızca kayıt tutan ya da haber veren bir
+ALICE son beş olayın hook'larını beklemez ve yazdıklarını kullanmaz. Yalnızca kayıt tutan ya da haber veren bir
 `PostToolUse` veya `SessionStart` hook'u için de `background = true` yazabilirsin: o zaman hiç zaman almaz. Diğer üçü
 durdurabildiği için ALICE onları her zaman bekler. Bir hook'un arka plandaki çalışmaları sırasını korur.
 
@@ -115,7 +116,30 @@ command = "python C:/Users/you/notify.py"
 ```
 
 `TaskEnd` şunları verir: `kind` (`command`, `standing` ya da `task`), `name`, `ok` ve `result`. `SubagentStop` ise `name`,
-`status` ve `result` verir.
+`status` ve `result`, `Watch` ise `name`, `level` (`problem`, `progress`, `seen` ya da `end`), `ended` ve `result` verir.
+
+Komutta `$ALICE_TOOL_PATH` (aracın yolu, komutu ya da adresi), `$ALICE_TOOL`, `$ALICE_EVENT` ve `$ALICE_CWD` (çalışma
+klasörü) kullanabilirsin; Windows, macOS ve Linux'ta aynı yazılır. Yolda boşluk olabileceği için çift tırnak içine al.
+Windows'ta `%ALICE_TOOL_PATH%` da çalışır.
+
+Her adı örnekteki gibi tek başına bir argüman olarak yaz. `python -c "open('$ALICE_TOOL_PATH')"` gibi kodun içine koyma:
+orada dosya adı kodun parçası olabilir. Bir betik değişkeni ortamdan ya da olayı standart girdiden okuyabilir; ikisinde de
+değer olduğu gibidir.
+
+Windows'ta hook'lar `cmd.exe` ile çalışır ve ALICE orada hiçbir değerin komut olarak çalışmamasını sağlar:
+
+- Değerdeki `"` işareti `'` olarak, satır sonu boşluk olarak gelir. Windows'ta dosya adında bunlar olamaz, ama bir
+  komutta olabilir.
+- Değer güvenle verilemiyorsa hook çalışmaz. Bu, değerde `%PATH%` gibi var olan bir değişkenin adı geçtiğinde, değer
+  yaklaşık 7000 karakterden uzun olduğunda ya da değerde `&` gibi işaretler varken ad daha uzun bir metnin içinde veya
+  `cmd /c`, `start`, `for`, `set` sonrasında durduğunda olur. `PreToolUse` hook'u bu durumda aracı durdurur, çünkü onu
+  denetleyememiştir.
+- `bash -c`, `wsl`, `ssh` ve `powershell -Command` içinde `$` ile yazılan adlar o kabuğa bırakılır. Onun yerine betik
+  dosyası ver: `bash check.sh "$ALICE_TOOL_PATH"`.
+- Batch dosyası `%ALICE_TOOL_PATH%` yazmamalı. Yolu ona argüman olarak ver, içinde `"%~1"` kullan.
+
+Neye izin verileceğine karar veren bir `PreToolUse` hook'u olayı standart girdiden okumalı: içinde ne olursa olsun, değer
+orada olduğu gibidir.
 
 Komutta `$ALICE_TOOL_PATH` (aracın yolu, komutu ya da adresi), `$ALICE_TOOL`, `$ALICE_EVENT` ve `$ALICE_CWD` (çalışma
 klasörü) kullanabilirsin; Windows, macOS ve Linux'ta aynı yazılır. Yolda boşluk olabileceği için çift tırnak içine al.
