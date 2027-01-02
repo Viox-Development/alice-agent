@@ -15,7 +15,6 @@ import os
 import statistics
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -23,6 +22,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+
+from tests.temp_folders import script_folder  # noqa: E402
 
 PAGE = """<!doctype html><meta charset=utf-8><title>Deneme</title><style>*{margin:0;box-sizing:border-box;font:15px sans-serif}
 body{width:880px;height:560px;position:relative;overflow:hidden;background:#fafafa}#s>*{position:absolute}
@@ -93,7 +94,7 @@ print(__import__('json').dumps([x, y, seen]), flush=True)
 
 def main(out: Path) -> int:
     out.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("ALICE_HOME", tempfile.mkdtemp())
+    os.environ.setdefault("ALICE_HOME", str(script_folder("alice-check-")))
     from job_check import Page
     from PIL import Image
 

@@ -19,7 +19,6 @@ import os
 import re
 import signal
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -27,7 +26,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-HOME = {"ALICE_HOME": os.environ.get("SHOTS_HOME") or tempfile.mkdtemp(prefix="alice-shots-"),
+from tests.temp_folders import script_folder  # noqa: E402
+
+HOME = {"ALICE_HOME": os.environ.get("SHOTS_HOME") or str(script_folder("alice-shots-")),
         "ALICE_KASA": os.environ.get("SHOTS_KASA") or ("1" if os.environ.get("SHOTS_HOME") else "0")}
 os.environ.update(HOME)
 LANG = os.environ.get("ALICE_LANG") or os.environ.get("SHOTS_LANG", "en")  # of the model's words, too
@@ -402,7 +403,8 @@ class ShotsAccount:
 
 
 def main() -> None:
-    work = Path(tempfile.mkdtemp(prefix="alice-shots-work-"))
+    signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))  # so its folders go as well
+    work = script_folder("alice-shots-work-")
     cfg = make_config({"brain": ["a:m"], "fast": ["a:m"], "vision": ["a:m"]})
     if os.environ.get("SHOTS_DEMO") == "1":
         # SHOTS_WORK: a short folder of your own, so the pictures don't show this machine's temp path
@@ -428,7 +430,6 @@ def main() -> None:
 
         state.token, state.account_name = os.environ.pop(web_host.TOKEN), os.environ.get("SHOTS_NAME", "Ada")
         srv = web_host.listen_at(state, Path(os.environ["SHOTS_SOCKET"])).start()
-        signal.signal(signal.SIGTERM, lambda *_a: sys.exit(0))
         try:
             threading.Event().wait()
         finally:
