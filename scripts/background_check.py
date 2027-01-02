@@ -33,7 +33,9 @@ from types import SimpleNamespace
 from typing import Any, Callable
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-HOME = Path(tempfile.mkdtemp(prefix="alice-background-"))
+from tests.temp_folders import clear, script_folder  # noqa: E402
+
+HOME = script_folder("alice-background-")
 os.environ.update(ALICE_HOME=str(HOME / "alice"), ALICE_KASA="0", ALICE_LANG="tr")
 
 NAME, MAIL, NOTE = "Işıl Öğünç Çağrı", "isil.ogunc+42@ornek.test", "Salı günü 14:30'da geliyorum.\nYanımda iki kişi var, teşekkürler!"
@@ -356,6 +358,7 @@ def main() -> None:
         c.say(traceback.format_exc())
     (out / "report.txt").write_text("\n".join(c.lines), encoding="utf-8")
     sys.stdout.flush()
+    clear()
     os._exit(1 if c.failed else 0)
 
 

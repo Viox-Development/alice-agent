@@ -61,7 +61,8 @@ def test_windows_lock_sleep_and_screen_calls_are_fakes():
 
 
 def test_the_startup_folder_is_a_temporary_one():
-    temp = Path(tempfile.gettempdir()).resolve()
+    temp = Path(tempfile.gettempdir()).resolve().parent  # of this process (conftest.py)
+    assert temp.name.startswith("alice-tests-")
     for name in ("APPDATA", "XDG_CONFIG_HOME"):
         assert Path(os.environ[name]).resolve().is_relative_to(temp)
     if sys.platform != "darwin":

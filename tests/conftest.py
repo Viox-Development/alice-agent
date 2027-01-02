@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+import atexit
 import contextlib
 import json
 import os
+import re
 import subprocess
 import tempfile
 import threading
@@ -12,14 +14,43 @@ from typing import Any, Callable
 
 import pytest
 
+from tests import temp_folders
+
+# What a run writes to the temp folder is in one folder per process, which is gone when the run is over (#1967): three
+# folders of every process stayed there for good, beside the logs of its commands. The workers of pytest-xdist get these
+# two variables from the controller: the names of their folders then begin like its own, and it removes those of a worker
+# that was ended by force. pytest's own folders (tmp_path) stay where they always are.
+_system_temp = os.environ.setdefault("ALICE_TESTS_TEMP", tempfile.gettempdir())
+_run = int(os.environ.setdefault("ALICE_TESTS_RUN", str(os.getpid())))
+_own_folder = temp_folders.make("alice-tests-", _run, _system_temp)
+_tmp_paths: list[Path] = []  # pytest's folder for the tmp_path of every test
+
+
+def _end_of_run() -> None:
+    if os.getpid() == _run:
+        mine = re.compile(rf"alice-tests-{_run}-[a-z0-9_]{{8}}")
+        temp_folders.finish([folder for folder, _ in temp_folders.found(mine, _system_temp)] + _tmp_paths)
+
+
+atexit.register(_end_of_run)
+
+
+def _own(name: str) -> str:
+    (_own_folder / name).mkdir()
+    return str(_own_folder / name)
+
+
+os.environ.setdefault("PYTEST_DEBUG_TEMPROOT", _system_temp)
+os.environ["TMPDIR"] = os.environ["TEMP"] = os.environ["TMP"] = tempfile.tempdir = _own("t")  # short: a socket's path is
+
 # The fixture below gives every test its own home, but a thread that outlives its test finds the environment restored:
 # chats, workflow runs and a model measurement of tests ended up in the real ~/.alice. Now they find this one.
-os.environ["ALICE_HOME"] = tempfile.mkdtemp(prefix="alice-tests-")
+os.environ["ALICE_HOME"] = _own("home")
 os.environ["ALICE_KASA"] = "0"  # no memory vault install per test (tests/test_kasa.py turns it on)
 
 # Nor is the Startup folder (or ~/.config/autostart) of this computer a test's: service.autostart_path() leads here.
-os.environ["APPDATA"] = tempfile.mkdtemp(prefix="alice-tests-appdata-")
-os.environ["XDG_CONFIG_HOME"] = tempfile.mkdtemp(prefix="alice-tests-config-")
+os.environ["APPDATA"] = _own("appdata")
+os.environ["XDG_CONFIG_HOME"] = _own("config")
 
 # socketserver's serve_forever checks for shutdown() every 0.5 s, so every test that stopped a server (the app server,
 # the site preview, login callbacks) waited up to half a second in its teardown: about 250 tests, two minutes of the
@@ -179,6 +210,79 @@ def _hang_report(nodeid: str, ident: int) -> str:
     others = sorted(t.name for t in threading.enumerate() if t.ident != ident)
     return (f"\n\n=== HUNG TEST: {nodeid} still running after {HANG_LIMIT:.0f} s ===\n{stack}"
             f"--- {len(others)} other threads: {', '.join(others[:60])}\n")
+
+
+# Folders of a run that was killed, or ended by the watchdog above without a controller; also those from before #1967,
+# which had no process id in their names.
+LEFT_BEHIND = re.compile(r"alice-tests-(?:(?P<pid>\d{1,9})-|appdata-|config-)?[a-z0-9_]{8}")
+
+# What a test started with the programs that are really on this computer. An audit hook hears only the real functions,
+# not a test's fakes, and nothing in a test can take it away.
+_opened: list[str] = []
+_OPENERS = re.compile(r"(xdg-open|gtk-launch|explorer|chrome|google-chrome|chromium|chromium-browser|msedge|microsoft-edge|firefox|"
+                      r"opera|brave|brave-browser|vivaldi|iexplore" + ("|open" if sys.platform == "darwin" else "") + r")(\.exe)?", re.I)
+
+
+def _starts_a_browser(event: str, args: tuple[Any, ...]) -> str:
+    """What is about to be opened with a browser, or with whatever program the computer has for it. Else ""."""
+    if event in ("webbrowser.open", "os.startfile"):
+        return str(args[0])
+    if event == "ctypes.dlsym":  # with two monitors desktop._start opens things this way, past a faked os.startfile
+        return str(args[1]) if str(args[1]).startswith("ShellExecute") else ""
+    if event != "subprocess.Popen":
+        return ""
+    command = args[1] if isinstance(args[1], str) else subprocess.list2cmdline(os.fsdecode(a) for a in args[1])
+    if re.match(r'"?([^"]*[\\/])?cmd(\.exe)?"? /c "?start ', command, re.I):
+        return command[:200]
+    program = re.match(r'\s*(?:"([^"]*)"|(\S*))', command)
+    name = re.split(r"[\\/]", (program[1] or program[2]) if program else "")[-1]
+    if command.endswith(" run-driver") and name.lower() in ("node", "node.exe"):
+        return "Playwright"  # which then starts a browser itself
+    return command[:200] if _OPENERS.fullmatch(name) else ""
+
+
+def _no_browser(event: str, args: tuple[Any, ...]) -> None:
+    if what := _starts_a_browser(event, args):
+        _opened.append(f"{what} (by the thread {threading.current_thread().name} of {_own_home().parent.name})")
+        raise AssertionError(f"a test tried to open {what} on this computer")
+
+
+def _nothing_opened() -> None:
+    """The refusal alone is not enough: in a thread, or where ALICE expects errors, nobody sees it."""
+    if _opened:
+        what = "; ".join(_opened)
+        _opened.clear()
+        pytest.fail(f"tests open nothing on this computer, neither a browser nor another program: {what}", pytrace=False)
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_call(item):
+    result = yield
+    _nothing_opened()
+    return result
+
+
+@pytest.hookimpl(wrapper=True)
+def pytest_runtest_teardown(item, nextitem):
+    result = yield
+    _nothing_opened()
+    return result
+
+
+def pytest_configure(config):
+    sys.addaudithook(_no_browser)  # not when a script takes its fakes from this file: those may open windows
+    if not hasattr(config, "workerinput"):
+        temp_folders.sweep(LEFT_BEHIND, _system_temp)
+
+
+@pytest.hookimpl(trylast=True)
+def pytest_sessionfinish(session, exitstatus):
+    """pytest keeps the tmp_path folders of its last three runs, a few hundred MB each: only after a failure is there
+    something to look at. Not its own setting for that, which deletes each one while the test's fakes still hold."""
+    config = session.config
+    made = getattr(getattr(config, "_tmp_path_factory", None), "_basetemp", None)
+    if exitstatus == 0 and made and not config.option.basetemp and not hasattr(config, "workerinput"):
+        _tmp_paths.append(made)
 
 
 @pytest.hookimpl(hookwrapper=True)

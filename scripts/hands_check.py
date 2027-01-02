@@ -22,6 +22,8 @@ from typing import Any
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
+from tests.temp_folders import script_folder  # noqa: E402
+
 W, H = 900, 600
 TEXT = "Şu an klavyeyle yazıyorum: ığüşöç İĞÜŞÖÇ, 1234*5678=; \"tırnak\" @ve# işaretler.\nİkinci satır da geldi mi? Çok hızlı."
 
@@ -226,7 +228,6 @@ onload = () => {
 def page(check: Any, do: Any, screen: Any, out: Path) -> None:
     """The same hands in a real browser."""
     import os
-    import tempfile
     from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
     from alice.tools.computer import _pyautogui
@@ -262,7 +263,7 @@ def page(check: Any, do: Any, screen: Any, out: Path) -> None:
         return
     site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
     threading.Thread(target=site.serve_forever, daemon=True).start()
-    p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{site.server_port}/", f"--user-data-dir={tempfile.mkdtemp()}", "--no-first-run",
+    p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{site.server_port}/", f"--user-data-dir={script_folder('alice-check-')}", "--no-first-run",
                           "--no-default-browser-check", "--window-position=40,30", "--window-size=930,620"])
     try:
         if not got("up", wait=40):

@@ -30,7 +30,6 @@ import os
 import random
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -41,7 +40,9 @@ from typing import Any
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-HOME = Path(tempfile.mkdtemp(prefix="alice-live-bar-"))
+from tests.temp_folders import clear, script_folder  # noqa: E402
+
+HOME = script_folder("alice-live-bar-")
 os.environ.update(ALICE_HOME=str(HOME), ALICE_KASA="0", ALICE_LANG=os.environ.get("SHOTS_LANG", "en"), GEMINI_API_KEY="test-0000")
 
 from alice import feature_flags  # noqa: E402
@@ -623,6 +624,7 @@ def main() -> int:
         c.say("voice.log:\n" + (log.read_text(encoding="utf-8")[-6000:] if log.exists() else "(none)"))
         (out / "report.txt").write_text("\n".join(c.lines), encoding="utf-8")
     sys.stdout.flush()
+    clear()
     os._exit(1 if c.failed else 0)
 
 

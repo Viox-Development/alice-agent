@@ -19,6 +19,8 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any, Callable
 
+from tests.temp_folders import script_folder
+
 HERE = Path(__file__).resolve().parent
 SCRIPTS = [HERE / "pages" / f for f in ("kit.js", "scenes.js", "time.js", "apart.js")]
 ROOT = HERE.parents[1]
@@ -198,7 +200,7 @@ class Page:
         exe = browser()
         if exe is None:
             raise SystemExit("no Chrome or Edge on this computer")
-        Page.profile = Page.profile or tempfile.mkdtemp(prefix="alice-screen-browser-")
+        Page.profile = Page.profile or str(script_folder("alice-screen-browser-"))
         self.p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{self.site.server_port}/", f"--user-data-dir={Page.profile}", "--no-first-run",
                                    "--no-default-browser-check", "--disable-extensions", "--disable-sync", "--disable-features=Translate",
                                    "--window-position=40,20", "--window-size=960,660"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)

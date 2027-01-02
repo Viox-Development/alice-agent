@@ -30,9 +30,10 @@ Coverage of one module: `python -m pytest tests/test_x.py --cov=alice.x --cov-re
 
 ## Rules the tests and CI enforce
 
-- **Tests never touch the real machine.** `tests/conftest.py` points `ALICE_HOME` to a temp folder, blocks real
-  browsers and project scans. Use `tmp_path` and `monkeypatch`; fake network calls, subprocesses, models
-  (`FakeProvider`, `make_config` in `conftest.py`) and OS APIs. A test must pass offline on all three platforms.
+- **Tests never touch the real machine.** `tests/conftest.py` points `ALICE_HOME` and the temp folder to one that is
+  removed after the run, fails a test that opens a browser or another program, and blocks project scans. Use `tmp_path`
+  and `monkeypatch`; fake network calls, subprocesses, models (`FakeProvider`, `make_config` in `conftest.py`) and OS
+  APIs. A test must pass offline on all three platforms.
 - **User-facing text is translated.** Write it in English wrapped in `_()` (`from alice.i18n import _`), and add the
   Turkish translation to `alice/locales/tr.json` with the same `{placeholders}`. Keep the file's key order sorted and
   its format (`json.dumps(..., ensure_ascii=False, indent=1)`), or the diff touches every line.
