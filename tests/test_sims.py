@@ -264,6 +264,62 @@ def test_checklists(isolated_home):
     assert checklists.find("iniş").steps == ["Bir", "İki"]
 
 
+HORNET_LISTS = {"motor-calistirma", "kalkis", "inis", "inis-sonrasi"}
+
+
+def _fly(monkeypatch, aircraft):
+    """A running hub whose DCS companion last heard this aircraft name."""
+    from alice.sims import hub as hubmod
+
+    h = hubmod.SimHub({}, None, None)
+    h.companion("dcs").update(FlightState(t=1.0, source="dcs", aircraft=aircraft))
+    monkeypatch.setattr(hubmod, "ACTIVE", h)
+    return h
+
+
+@pytest.mark.parametrize("lang", ["en", "tr"])
+def test_hornet_gets_its_own_checklists(isolated_home, monkeypatch, lang):
+    monkeypatch.setenv("ALICE_SPEECH_LANG", lang)
+    f16 = checklists.load_all()  # no flight data: as before
+    hub = _fly(monkeypatch, "FA-18C_hornet")
+    hornet = checklists.load_all()
+    assert set(hornet) == set(f16) and {k for k in f16 if hornet[k].steps != f16[k].steps} == HORNET_LISTS
+    assert {k for k, cl in hornet.items() if cl.borrowed} == set(f16) - HORNET_LISTS
+    assert all(hornet[k].title == f16[k].title for k in f16)  # found by the same words
+    assert any("FULL" in s for s in checklists.find("iniş" if lang == "tr" else "landing").steps)
+    hub.companion("dcs").session_end()  # the mission is over: the Hornet isn't remembered
+    assert checklists.load_all() == f16
+
+
+@pytest.mark.parametrize("aircraft", ["F-16C_50", "A-10C_2", "FA-18C", ""])
+def test_other_aircraft_keep_the_f16_checklists(isolated_home, monkeypatch, aircraft):
+    before = checklists.load_all()
+    _fly(monkeypatch, aircraft)
+    assert checklists.load_all() == before and not any(cl.borrowed for cl in before.values())
+
+
+def test_own_checklists_come_first_in_the_hornet_too(isolated_home, monkeypatch):
+    own = isolated_home / "checklists"
+    (own / "fa18c").mkdir(parents=True)
+    (own / "inis.md").write_text("# Benim inişim\n- Her uçakta\n", encoding="utf-8")
+    assert checklists.load_all("FA-18C_hornet")["inis"].steps == ["Her uçakta"]
+    (own / "fa18c" / "inis.md").write_text("# Hornet inişim\n- Yalnız Hornet\n", encoding="utf-8")
+    assert checklists.load_all("FA-18C_hornet")["inis"].steps == ["Yalnız Hornet"]
+    assert checklists.load_all("F-16C_50")["inis"].steps == ["Her uçakta"]
+
+
+def test_hornet_hears_when_a_list_is_the_f16s(isolated_home, tmp_path, monkeypatch):
+    from alice.config import Config, default_config_dict
+    from alice.tools import ToolContext
+    from alice.tools.flight import Flight
+
+    ctx = ToolContext(cwd=tmp_path, config=Config(default_config_dict()))
+    assert "F-16C" not in Flight().run(ctx, action="checklist_start", name="motor arızası").text
+    _fly(monkeypatch, "FA-18C_hornet")
+    assert "F-16C" in Flight().run(ctx, action="checklist_start", name="motor arızası").text
+    assert "F-16C" not in Flight().run(ctx, action="checklist_start", name="iniş").text
+
+
 def test_checklist_tool(tmp_path):
     from alice.config import Config, default_config_dict
     from alice.tools import ToolContext
