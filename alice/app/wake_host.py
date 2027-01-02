@@ -8,7 +8,8 @@ import threading
 from pathlib import Path
 from typing import Any
 
-from alice import happened, hooks
+from alice import happened, hooks, state_file
+from alice.config import alice_home
 from alice.core.wakes import Wake, Wakes
 from alice.happened import Happening
 from alice.i18n import _
@@ -64,6 +65,12 @@ class WakeHost:
             self._off = [happened.listen(self.wakes.offer), monitor.observe(lambda r: self.wakes.offer(of_report(r))),
                          hooks.listen(self.wants, self.hook)]
             self.wakes.start()
+            self.tell_damaged()
+
+    def tell_damaged(self) -> None:
+        """The core tells of a damaged file too, but the app can run without it."""
+        for text in state_file.untold(alice_home()):
+            self.notify(_("Damaged file"), text, "", "warn")
 
     def stop(self) -> None:
         for off in self._off:

@@ -289,6 +289,19 @@ def check_rules(cfg, cwd=None) -> Check:
                                skills=len(load_skills(cwd)), agents=len(load_agents(cwd))))
 
 
+def check_state_files() -> Check:
+    """Tasks, rules, wake-ups and watches: is one damaged, or was one (alice/state_file.py)? Only looks, changes nothing."""
+    from alice import state_file
+    from alice.config import alice_home
+
+    name, home = _("Saved lists"), alice_home()
+    now = [text for file in state_file.FILES if (text := state_file.problem(home / file))]
+    if kept := state_file.notes(home):
+        return Check(name, "warn", "\n".join(now + [state_file.text(n, home) for n in kept]),
+                     _("Delete the copy when you don't need it any more."))
+    return Check(name, "warn", "\n".join(now), str(home)) if now else Check(name, "ok", _("scheduled tasks, rules, wake-ups and watches can be read"))
+
+
 def check_update_health(cfg) -> Check:
     name = _("Update health")
     from alice import updater
@@ -355,6 +368,7 @@ def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
         (True, _("Command sandbox"), lambda: check_sandbox(cfg)),
         (pc, _("Welcome back"), lambda: check_greeting(cfg)),
         (True, _("Rules, hooks, skills"), lambda: check_rules(cfg, cwd)),
+        (True, _("Saved lists"), check_state_files),
         (pc, _("Screen reading (OCR)"), lambda: check_ocr(cfg)),
         (pc, _("Computer use"), lambda: check_computer_use(cfg)),
         (pc, _("Update health"), lambda: check_update_health(cfg)),

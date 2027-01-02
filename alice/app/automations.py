@@ -18,7 +18,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from alice import hosts
+from alice import hosts, state_file
+from alice.config import alice_home
 from alice.core.rules import Rule, RuleSet, fmt_duration, parse_rule
 from alice.core.schedule import Cron, ScheduledTask, TaskStore, parse_task
 from alice.i18n import _
@@ -145,8 +146,12 @@ class Automations:
         from alice.core.service import read_state
 
         feeds, errors = load_feeds()
-        return {"rules": [rule_view(r) for r in RuleSet(self.rules_path).rules],
-                "tasks": [task_view(t) for t in TaskStore(self.tasks_path).tasks],
+        rules, tasks = RuleSet(self.rules_path), TaskStore(self.tasks_path)
+        closed = [s.path for s in (rules, tasks, self.wakes) if s is not None and s.unread]
+        return {"rules": [rule_view(r) for r in rules.rules],
+                "tasks": [task_view(t) for t in tasks.tasks],
+                "file_problems": [str(state_file.Closed(p)) for p in closed] + [
+                    state_file.text(n, alice_home()) for n in state_file.notes(alice_home())],
                 "feeds": [{"name": f.name, "describe": f.describe(), "enabled": f.enabled, "agent": f.agent}
                           for f in feeds],
                 "feed_errors": errors, "feeds_path": str(feeds_path()), "feeds_file": feeds_path().exists(),
@@ -370,6 +375,7 @@ class Automations:
 
     def _rule_rm(self, d: dict[str, Any]) -> dict[str, Any]:
         rules, rid = RuleSet(self.rules_path), str(d.get("id", ""))
+        rules.known()
         i = next((i for i, r in enumerate(rules.rules) if r.id == rid), None)
         if i is not None:
             gone = asdict(rules.rules[i])
@@ -408,6 +414,7 @@ class Automations:
 
     def _task_rm(self, d: dict[str, Any]) -> dict[str, Any]:
         tasks, tid = TaskStore(self.tasks_path), str(d.get("id", ""))
+        tasks.known()
         i = next((i for i, t in enumerate(tasks.tasks) if t.id == tid), None)
         if i is not None:
             gone = asdict(tasks.tasks[i])

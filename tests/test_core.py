@@ -426,7 +426,7 @@ def test_corrupt_task_file_keeps_memory(tmp_path):
     (tmp_path / "tasks.json").write_text('[{"cron": "0 9', encoding="utf-8")
     ts.load()
     assert len(ts.tasks) == 1
-    assert TaskStore(tmp_path / "tasks.json").tasks == []
+    assert [t.prompt for t in TaskStore(tmp_path / "tasks.json").tasks] == ["sabah"]  # and it is in the file again
 
 
 def test_core_prime_writes_mode_before_first_tick_and_hooks_get_policy(tmp_path):

@@ -23,6 +23,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import state_file
 from alice.config import alice_home
 from alice.i18n import _, language_name
 from alice.core.notify import Notification, Notifier
@@ -153,29 +154,29 @@ class RuleSet:
     def __init__(self, path: Path | None = None):
         self.path = path or alice_home() / "rules.json"
         self.rules: list[Rule] = []
+        self.unread = True  # the file couldn't be opened yet: rules is empty because nobody knows what is in it
         self.load()
 
-    def load(self) -> None:
-        if not self.path.exists():
-            self.rules = [Rule.from_dict(asdict(r)) for r in DEFAULT_RULES]
-            return
-        from alice.core.schedule import read_json_list
+    @staticmethod
+    def _rule(d: Any) -> Rule:
+        return Rule.from_dict({**d, **{k: OLD_DEFAULT_TEXT[v] for k, v in d.items() if k in ("message", "description")
+                                       and isinstance(v, str) and v in OLD_DEFAULT_TEXT}})
 
-        data = read_json_list(self.path)
-        if data is None:  # corrupt file: keep what we have so the core doesn't crash
-            return
-        rules = []
-        for d in data:
-            try:
-                if isinstance(d, dict):
-                    d = {**d, **{k: OLD_DEFAULT_TEXT[v] for k, v in d.items() if k in ("message", "description")
-                                 and isinstance(v, str) and v in OLD_DEFAULT_TEXT}}
-                rules.append(Rule.from_dict(d))
-            except (TypeError, ValueError, AttributeError):
-                continue
+    def load(self) -> bool:
+        """False: the file can't be opened now, and rules are what they were."""
+        rules = state_file.load(self.path, self._rule, [asdict(r) for r in self.rules])
+        if rules is None:
+            return False
+        self.unread = False
+        if not rules and not self.path.exists():
+            self.rules = [Rule.from_dict(asdict(r)) for r in DEFAULT_RULES]
+            return True
         # A default rule added later should also reach an old rules.json; if the user deleted it, it must not come back.
         have = {r.id for r in rules}
-        removed = self._removed()
+        try:
+            removed = self._removed()
+        except OSError:  # not known now which ones the user deleted
+            removed = set(ADDED_LATER)
         # If none of the defaults are present, the user deleted them all: don't impose the new one either.
         had_defaults = bool(have & {r.id for r in DEFAULT_RULES if r.id not in ADDED_LATER})
         added = [Rule.from_dict(asdict(r)) for r in DEFAULT_RULES
@@ -183,19 +184,26 @@ class RuleSet:
         self.rules = rules + added
         if added:
             self.save()
+        return True
 
     def _removed_path(self) -> Path:
         return self.path.with_name(self.path.stem + "-removed.json")
 
     def _removed(self) -> set[str]:
-        from alice.core.schedule import read_json_list
+        """Raises Closed."""
+        ids = state_file.load(self._removed_path(), str)
+        if ids is None:
+            raise state_file.Closed(self._removed_path())
+        return set(ids)
 
-        return {str(x) for x in (read_json_list(self._removed_path()) or [])}
+    def known(self) -> None:
+        """Raises Closed when what is in the file isn't known: "there is no such rule" would be a guess."""
+        if self.unread:
+            raise state_file.Closed(self.path)
 
     def save(self) -> None:
-        from alice.core.schedule import write_json_atomic
-
-        write_json_atomic(self.path, [asdict(r) for r in self.rules])
+        self.known()
+        state_file.save(self.path, [asdict(r) for r in self.rules])
 
     def add(self, rule: Rule, at: int | None = None) -> Rule:
         """at: the place it goes, for a deleted rule put back by Undo (#1151); otherwise at the end."""
@@ -209,12 +217,11 @@ class RuleSet:
         self.save()
         if rule.id in ADDED_LATER and rule.id in self._removed():
             # put back after a delete: it's wanted again, so a later delete marks it anew instead of it staying marked
-            from alice.core.schedule import write_json_atomic
-
-            write_json_atomic(self._removed_path(), sorted(self._removed() - {rule.id}))
+            state_file.save(self._removed_path(), sorted(self._removed() - {rule.id}))
         return rule
 
     def get(self, rule_id: str) -> Rule | None:
+        self.known()
         return next((r for r in self.rules if r.id == rule_id), None)
 
     def replace(self, rule_id: str, rule: Rule) -> Rule | None:
@@ -229,14 +236,13 @@ class RuleSet:
         return rule
 
     def remove(self, rule_id: str) -> bool:
+        self.known()
         before = len(self.rules)
         self.rules = [r for r in self.rules if r.id != rule_id]
         if len(self.rules) != before:
             self.save()
             if rule_id in ADDED_LATER:
-                from alice.core.schedule import write_json_atomic
-
-                write_json_atomic(self._removed_path(), sorted(self._removed() | {rule_id}))
+                state_file.save(self._removed_path(), sorted(self._removed() | {rule_id}))
             return True
         return False
 

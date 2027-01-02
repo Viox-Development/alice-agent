@@ -65,6 +65,21 @@ Restart it in Settings → System → Core.
 - `alice app --standalone` opens the app without the core.
 - `alice app --window none` prints the address, which you can open in any browser on the same computer.
 
+## ALICE says a file is damaged
+
+After a power cut or a full disk the file with your scheduled tasks, rules, wake-ups, watches or kneeboard notes can be
+damaged. ALICE then:
+
+- copies it first, next to the original in `~/.alice`, for example `tasks.damaged-20270102-093000.json`. She never deletes
+  that copy;
+- goes on with the entries that could still be read, or begins a new list when there are none;
+- tells you once which file it was and where the copy is. Settings → Automations → **Rules and tasks** and `alice doctor`
+  show it as long as the copy is there.
+
+Look at the list, and add what is missing. Delete the copy when you don't need it any more.
+
+If a file only can't be opened at the moment, because another program holds it, ALICE changes nothing and tries again.
+
 ## Logs
 
 They are in `~/.alice` and stay on your computer.

@@ -255,7 +255,7 @@ Runs in the tray: modes, alert rules, scheduled tasks, notifications and the par
 | | |
 |---|---|
 | Docs | [guide/core.md](guide/core.md), [dev/architecture.md](dev/architecture.md) |
-| Code | [`alice/core/`](../alice/core/) |
+| Code | [`alice/core/`](../alice/core/), [`alice/state_file.py`](../alice/state_file.py) |
 | Config | [`[core]`](reference/config.md#core), [`[notify]`](reference/config.md#notify) |
 | Commands | `alice core`, `alice rules`, `alice tasks` |
 | Settings | System → Core, Automations → Rules and tasks, Automations → Notifications |

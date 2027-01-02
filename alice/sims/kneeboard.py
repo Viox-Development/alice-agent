@@ -7,10 +7,11 @@ by voice, into pages. Notes are kept in ~/.alice/kneeboard-notes.json; the pages
 
 from __future__ import annotations
 
-import json
 import time
 from pathlib import Path
+from typing import Any
 
+from alice import state_file
 from alice.config import alice_home
 from alice.i18n import spoken
 from alice.sims.dcs import MissionInfo
@@ -41,23 +42,23 @@ def notes_path() -> Path:
     return alice_home() / "kneeboard-notes.json"
 
 
+def _note(n: Any) -> dict:
+    if not isinstance(n["text"], str):
+        raise ValueError("not a note")
+    return {"time": str(n.get("time") or ""), "text": n["text"]}
+
+
 def load_notes() -> list[dict]:
     """The saved notes, each as {"time", "text"}. A file that is not a list of notes (edited by hand, half written)
-    gives no notes instead of breaking add_note and the kneeboard pages; entries without text are skipped."""
-    try:
-        data = json.loads(notes_path().read_text(encoding="utf-8"))
-    except (OSError, ValueError):
-        return []
-    if not isinstance(data, list):
-        return []
-    return [{"time": str(n.get("time") or ""), "text": n["text"]}
-            for n in data if isinstance(n, dict) and isinstance(n.get("text"), str)]
+    gives those that can be read, and is set aside (alice/state_file.py), instead of breaking the kneeboard pages."""
+    return state_file.load(notes_path(), _note) or []
 
 
 def add_note(text: str) -> list[dict]:
-    notes = load_notes() + [{"time": time.strftime("%H:%M"), "text": text.strip()}]
-    notes_path().parent.mkdir(parents=True, exist_ok=True)
-    notes_path().write_text(json.dumps(notes, ensure_ascii=False), encoding="utf-8")
+    """Raises state_file.Closed when the file can't be opened now."""
+    new = {"time": time.strftime("%H:%M"), "text": text.strip()}
+    notes: list[dict] = []
+    state_file.change(notes_path(), _note, lambda rows: notes.extend([*rows, new]) or notes)
     return notes
 
 

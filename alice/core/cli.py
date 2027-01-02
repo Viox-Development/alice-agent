@@ -13,6 +13,7 @@
 from __future__ import annotations
 
 import sys
+from typing import Any
 
 from rich.console import Console
 from rich.markup import escape
@@ -663,9 +664,33 @@ def feeds_cmd(argv: list[str]) -> int:
 
 
 def rules_cmd(argv: list[str]) -> int:
+    return _with_file(_rules_cmd, argv)
+
+
+def tasks_cmd(argv: list[str]) -> int:
+    return _with_file(_tasks_cmd, argv)
+
+
+def _with_file(run: Any, argv: list[str]) -> int:
+    """Say that the file was damaged, or why it can't be opened, instead of "no rules"."""
+    from alice import state_file
+    from alice.config import alice_home
+
+    try:
+        return run(argv)
+    except state_file.Closed as e:
+        console.print(f"[red]{escape(str(e))}[/]")
+        return 1
+    finally:
+        for text in state_file.untold(alice_home()):
+            console.print(f"[yellow]{escape(text)}[/]")
+
+
+def _rules_cmd(argv: list[str]) -> int:
     from alice.core.rules import RuleSet, parse_rule
 
     rs = RuleSet()
+    rs.known()
     sub = argv[0] if argv else "list"
     if sub == "list":
         for r in rs.rules:
@@ -702,10 +727,11 @@ def rules_cmd(argv: list[str]) -> int:
     return 2
 
 
-def tasks_cmd(argv: list[str]) -> int:
+def _tasks_cmd(argv: list[str]) -> int:
     from alice.core.schedule import Cron, TaskStore, parse_task
 
     ts = TaskStore()
+    ts.known()
     sub = argv[0] if argv else "list"
     if sub == "list":
         for t in ts.tasks:

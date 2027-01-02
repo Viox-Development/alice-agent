@@ -4,16 +4,18 @@ the user as a notification when no ALICE page is in front. Progress only goes to
 from __future__ import annotations
 
 import logging
+import threading
 from pathlib import PurePath
 from types import SimpleNamespace
 from typing import Any
 
-from alice import hooks
+from alice import hooks, state_file
 from alice.i18n import _
 from alice.tools import monitor
 from alice.watch_rules import PROBLEM, Event
 
 log = logging.getLogger(__name__)
+AGAIN = 30.0  # s until the next try when the file of the saved watches can't be opened
 
 
 def name(kind: str, target: str) -> str:
@@ -56,8 +58,18 @@ class Watches:
         """When the real app starts, not in tests: nothing may go on there that an earlier test left behind."""
         if self._off is None:
             self._off = [monitor.observe(fn) for fn in (self.reported, self.tell_hooks)]
+        self._resume()
+
+    def _resume(self) -> None:
+        if self._off is None:
+            return  # ALICE closed in the meantime
         try:
             monitor.resume_saved(self.state.cfg, self.state.deliver, self.state._gone)
+        except state_file.Closed:
+            log.warning("the saved watches can't be read now; trying again")
+            again = threading.Timer(AGAIN, self._resume)
+            again.daemon = True
+            again.start()
         except Exception:  # noqa: BLE001 - a broken watches.json must not keep ALICE from starting
             log.exception("the saved watches could not go on")
 

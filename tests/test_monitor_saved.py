@@ -7,6 +7,7 @@ import json
 import os
 import threading
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -260,10 +261,14 @@ def test_a_store_that_cannot_be_read_is_not_written_over(workdir, monkeypatch):
     def locked(_path):
         raise OSError("locked")
 
-    monkeypatch.setattr(watch_store, "_read_text", locked)
-    with pytest.raises(OSError):
-        watch_store.put({"id": 2})
-    assert watch_store.load() == []
+    watch_store.put({"id": 1})
+    with monkeypatch.context() as m:
+        m.setattr(Path, "read_bytes", locked)
+        with pytest.raises(OSError):
+            watch_store.put({"id": 2})
+        with pytest.raises(OSError):
+            watch_store.load()
+    assert watch_store.load() == [{"id": 1}]
 
 
 # ------------------------------------------------------------------------------------------------ rights of a saved command
