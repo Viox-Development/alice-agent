@@ -2538,8 +2538,15 @@ class AppState:
         shown = {c.sid for c in chats}
         for sid in {s for s, _text in list(self._on_the_way)} - shown:
             self._keep_for_closed(sid)
-        for c in chats:
-            c.close(wait=10 if c is self.chat else 2)
+        from alice import tools
+        from alice.hook_runs import later
+
+        later.until = time.monotonic() + tools.HOOKS_WAIT  # for all chats together, not for each
+        try:
+            for c in chats:
+                c.close(wait=10 if c is self.chat else 2)
+        finally:
+            later.until = None
         from alice.mcp import close_all
 
         close_all(self._mcp_servers)

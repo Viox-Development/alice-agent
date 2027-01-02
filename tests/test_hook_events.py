@@ -89,6 +89,7 @@ def test_a_finished_subagent_is_told(workdir, ear):
 def test_a_permission_question_is_told_before_it_is_asked(workdir, ear, monkeypatch):
     from alice.app.server import AppUI, EventBus
     from alice.cli import RichUI
+    from alice.voice.assistant import VoiceUI
 
     agent, _, _ = make_agent(workdir, mode="ask")
     agent.ctx.state["agent"] = agent
@@ -103,10 +104,14 @@ def test_a_permission_question_is_told_before_it_is_asked(workdir, ear, monkeypa
     term = RichUI()
     term.agent = agent
     assert term.ask_permission("save", "x", "write") == "n" and len(ear("PermissionRequest", 2)) == 2
+    asked = []
+    voice = VoiceUI(NS(speaking=False), ask=lambda q: asked.append(q))
+    voice.agent = agent
+    assert voice.ask_permission("save", "x", "write") == "n" and asked and len(ear("PermissionRequest", 3)) == 3
     # A question nobody gets to see is not one: the task answers it itself.
     agent.ui = NullUI(approve="n")
     agent._prepare(call("save", {"path": "x.txt"}))
-    assert idle() and len(ear("PermissionRequest", 2)) == 2
+    assert idle() and len(ear("PermissionRequest", 3)) == 3
 
 
 def test_the_end_of_a_chat_is_told_and_given_a_moment(workdir, ear):
@@ -137,6 +142,17 @@ def test_closing_does_not_wait_long_for_a_slow_hook(workdir, monkeypatch):
     assert time.monotonic() - t0 < 10
     go.set()
     assert idle() and not hook_runs.later._slow
+
+
+def test_quitting_waits_once_for_all_chats(monkeypatch):
+    later = hook_runs.Later()
+    monkeypatch.setattr(later, "until", time.monotonic() + 0.3)
+    t0 = time.monotonic()
+    for n in range(20):  # every chat's own hook takes longer than is left
+        go = threading.Event()
+        later.add(str(n), lambda g=go: g.wait(3))
+        later.wait({str(n)}, 1.5)
+    assert time.monotonic() - t0 < 5
 
 
 def test_a_standing_task_and_a_task_in_its_own_chat_are_told(workdir, monkeypatch):

@@ -488,8 +488,8 @@ def asking(ui: Any, name: str, summary: str, risk: str) -> None:
 def tell(ctx: Any, event: str, payload: Callable[[], dict[str, Any]], tool: str = "") -> None:
     """Start the hooks of an event that is only told, for the chat of this context; payload is made only if there are any.
     Never raises: the event itself (a command that ended, a question) must go on."""
-    hooks = getattr(ctx.state.get("agent"), "hooks", None)
     try:
+        hooks = getattr(ctx.state.get("agent"), "hooks", None)
         if isinstance(hooks, Hooks) and hooks.has(event):
             hooks.run(event, payload(), tool)
     except Exception:  # noqa: BLE001
