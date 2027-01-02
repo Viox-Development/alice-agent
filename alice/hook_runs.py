@@ -100,6 +100,7 @@ class Later:
     def __init__(self) -> None:
         self._changed = threading.Condition()
         self._jobs: dict[str, deque[Callable[[], None]]] = {}  # a hook is in here while a run of it waits or works
+        self.until: float | None = None  # while ALICE quits: everybody waits until the same moment at most (time.monotonic)
         self._slow: set[str] = set()  # hooks someone waited for in vain; the next one doesn't, until they are done
 
     def add(self, k: str, job: Callable[[], None]) -> bool:
@@ -140,6 +141,8 @@ class Later:
         is done: with many open chats, closing ALICE would take this long for each."""
         with self._changed:
             keys = keys - self._slow
+            if self.until is not None:
+                timeout = max(0.0, min(timeout, self.until - time.monotonic()))
             done = self._changed.wait_for(lambda: not keys & self._jobs.keys(), timeout)
             self._slow |= keys & self._jobs.keys()
             return done
