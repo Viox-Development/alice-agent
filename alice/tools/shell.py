@@ -833,7 +833,10 @@ def _record_sent(proc: BgProc) -> None:
 
 def pending(ctx: ToolContext) -> bool:
     """Is there a background command whose end this chat still has to hear about?"""
-    return any(p.notify and p.popen.poll() is None for p in list(ctx.state.get("bg_procs", {}).values()))
+    from alice.tools import monitor
+
+    # one that a watch follows doesn't notify by itself: the watch tells how it ends
+    return monitor.holds(ctx) or any(p.notify and p.popen.poll() is None for p in list(ctx.state.get("bg_procs", {}).values()))
 
 
 def procs_view(ctx: ToolContext) -> list[dict[str, Any]]:

@@ -259,3 +259,14 @@ def test_app_stop_pressed_sends_nothing(app):  # noqa: F811
     state._notify_done(chat)  # no turn running: nothing to report
     time.sleep(0.2)
     assert sent == []
+
+
+# ------------------------------------------------------------------------------------------------ a watch's problem (#1968)
+def test_a_watchs_problem_is_shown_when_nobody_looks():
+    n, sent, events = _notifier(idle=600)
+    assert n.problem(sid="s", title="Problem: train.log", text="No new output for a while")
+    assert (sent[0].severity, sent[0].spoken) == ("warn", False)
+    assert events == [{"type": "reply_done", "sid": "s", "title": "Problem: train.log", "text": "No new output for a while",
+                       "task": True, "phone": True}]
+    for other in (_notifier(looking=True), _notifier({"notify": {"tasks": False}}), _notifier(muted=True)):
+        assert not other[0].problem(sid="s", title="t", text="x") and other[2] == []

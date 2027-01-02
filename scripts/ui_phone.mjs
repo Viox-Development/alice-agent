@@ -2,7 +2,7 @@
 // a task, Prism, the computer, Memory, More, the sheets, a small phone. scripts/ui_shots.mjs runs it (SHOTS_ONLY=phone runs
 // only this). It shares its content with scripts/ui_desktop.mjs, so that both show the same day.
 import { join } from "node:path";
-import { feed, wider } from "./ui_desktop.mjs";
+import { feed, watched, wider } from "./ui_desktop.mjs";
 
 export async function phoneShots(browser, url, out, errors, setTheme) {
   const u = new URL(url);
@@ -17,6 +17,7 @@ export async function phoneShots(browser, url, out, errors, setTheme) {
   const SCREENS = [
     ["chat", async () => { await tab("chat");  }],
     ["busy", async () => { await page.evaluate(() => { dmDoing(_("Running a command")); }); }, () => page.evaluate(() => { showTyping(false); luFace("idle", ""); })],
+    ["watches", async () => { await watched(page, true); }, () => watched(page, false)],
     ["typing", async () => { await page.fill("#q", "Can you also look at the menu? It stands over the text on my old phone, and the last link can't be reached."); }, () => page.fill("#q", "")],
     ["attach", async () => { await tap("#plusBtn"); }, sheetOff],
     ["account", async () => { await tap("#acctBtn"); }, sheetOff],
