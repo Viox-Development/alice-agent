@@ -59,8 +59,8 @@ def test_describe_hooks_lists_config_hooks_as_not_removable(home, workdir):
     cfg.data["hooks"] = {"Stop": [{"command": "make lint"}]}
     hk.add_hook("Stop", "echo file")
     text = describe_hooks(ToolContext(cwd=workdir, config=cfg))
-    assert text.splitlines()[0] == "0. Stop [every tool] echo file (timeout 30 s)"
-    assert "-. Stop [every tool] make lint (in config.toml; it can't be removed from here)" in text
+    assert text.splitlines()[0] == "0. Stop [every tool] echo file (timeout 30 s) · never ran"
+    assert "-. Stop [every tool] make lint (in config.toml; it can't be removed from here) · never ran" in text
 
 
 @pytest.mark.parametrize("state", [{}, {"agent": object()}])
