@@ -104,6 +104,10 @@ def _no_outputs():
 mixed_in.OUTPUTS._opener = _no_outputs
 
 from alice.config import Config, default_config_dict  # noqa: E402
+from alice import state_file  # noqa: E402
+
+state_file.SETTLE = 0.0  # the files that tests damage are at rest at once
+
 from alice.providers.openai_compat import ChatResult, ProviderError, normalize_message  # noqa: E402
 
 # A test that replaces a function of the standard library (time.sleep, os.replace, subprocess.run) replaces it for the whole

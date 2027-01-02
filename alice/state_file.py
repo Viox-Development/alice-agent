@@ -34,24 +34,31 @@ from alice.i18n import _
 log = logging.getLogger(__name__)
 T = TypeVar("T")
 NOTES = "damaged-files.json"
-FILES = ("tasks.json", "rules.json", "rules-removed.json", "wakes.json", "watches.json", "kneeboard-notes.json")
 PATIENCE = 1.0  # s: Windows refuses to open or replace a file for the moment in which another process writes or reads it
+SETTLE = 2.0  # s: a file that was written less long ago may only look damaged, because it isn't written to its end yet
 _threads = threading.RLock()
+_listeners: list[Callable[[], Any]] = []
+_said: set[Path] = set()  # in the log
 
 
 class Closed(OSError):
     """The file is there and can't be opened now. What is in it isn't known, so nothing may be written over it."""
 
     def __init__(self, path: Path):
-        super().__init__(_("{file} can't be opened right now, so nothing was changed. Close what is using it, or try again in a moment.",
+        super().__init__(_("{file} can't be opened or changed right now, so nothing was changed. Close what is using it, or try again in a moment.",
                            file=path.name))
 
 
 class _Damaged(ValueError):
-    def __init__(self, good: list[Any], lost: set[Any] | None):
+    def __init__(self, raw: bytes, good: list[Any], lost: set[Any] | None):
         super().__init__("damaged")
+        self.raw = raw
         self.good = good  # the entries that can be used, as they stand in the file
         self.lost = lost  # the ids of the others; None: the text is broken, so nobody knows which ones were in it
+
+
+class _Writing(Exception):
+    """Another program is writing the file."""
 
 
 def _patiently(do: Callable[[], T]) -> T:
@@ -113,44 +120,98 @@ def _read(path: Path, make: Callable[[Any], T] | None) -> tuple[list[T], list[An
             log.warning("an entry of %s can't be used", path.name)
     if not whole or not listed or len(good) != len(entries):
         bad = [e for e in entries if isinstance(e, dict) and e not in good]
-        raise _Damaged(good, {str(e.get("id")) for e in bad} if whole and listed else None)
+        raise _Damaged(raw, good, {str(e.get("id")) for e in bad} if whole and listed else None)
     return made, good
 
 
-def _put(path: Path, rows: list[Any]) -> None:
+def _put(path: Path, rows: list[Any], over: bytes | None = None) -> None:
+    """over: what the file holds now. Raises _Writing when it doesn't any more."""
+    text = json.dumps(rows, ensure_ascii=False, indent=2)
+    try:
+        raw = text.encode()
+    except UnicodeEncodeError:  # half of an emoji, written as \\ud83d
+        raw = json.dumps(rows, indent=2).encode()
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
-        tmp.write_text(json.dumps(rows, ensure_ascii=False, indent=2), encoding="utf-8")
-        _patiently(lambda: os.replace(tmp, path))
+        tmp.write_bytes(raw)
+        _instead(path, over, lambda: os.replace(tmp, path))
     finally:
         tmp.unlink(missing_ok=True)
 
 
-def _set_aside(path: Path, kept: int) -> None:
-    """Copy the file, and note it for the user. Raises OSError when that isn't possible: then it must stay as it is."""
-    raw, stamp, n = _patiently(path.read_bytes), time.strftime("%Y%m%d-%H%M%S"), 1
-    for old in path.parent.glob(f"{path.stem}.damaged-*{path.suffix}"):
-        if time.time() - old.stat().st_mtime < 3600 and old.read_bytes() == raw:
-            return  # copied a moment ago, and then the file itself couldn't be written
+def _instead(path: Path, over: bytes | None, do: Callable[[], Any]) -> None:
+    def once() -> None:
+        # Looked at before every try: while this waited, the program that held the file may have finished writing it.
+        if over is not None and (not path.exists() or path.read_bytes() != over):
+            raise _Writing
+        do()
+
+    _patiently(once)
+
+
+def _when_calm(path: Path, do: Callable[[], T]) -> T:
+    """do() alone. A file that somebody is writing at this moment looks damaged too: then again a little later, and Closed
+    when that doesn't end."""
+    until = time.monotonic() + 2 * SETTLE + 1
+    while True:
+        try:
+            with _alone(path):
+                return do()
+        except _Writing:
+            if time.monotonic() >= until:
+                raise Closed(path) from None
+        time.sleep(0.05)
+
+
+def _replace_damaged(path: Path, raw: bytes, rows: list[Any], empty: bool = False) -> None:
+    """Keep a copy of the damaged file and note it for the user, then write rows in its place (empty: take it away). Raises
+    OSError when that isn't possible: then the file stays as it is."""
+    if abs(time.time() - path.stat().st_mtime) < SETTLE:
+        raise _Writing
+    home = path.parent
+    noted = {n["copy"]: n for n in _notes(home, to_change=True)}
+    copy = ""
+    for old in home.glob(f"{path.stem}.damaged-*{path.suffix}"):
+        # Copied before, but ALICE ended or the file couldn't be replaced: that copy will do.
+        if not noted.get(old.name, {}).get("done") and old.read_bytes() == raw:
+            copy = old.name
+    if not copy:
+        copy = _copy(path, raw)
+        log.warning("%s was damaged; it is kept as %s", path, copy)
+    if copy not in noted:
+        _put(home / NOTES, [*noted.values(), {"file": path.name, "copy": copy, "at": time.time(), "kept": len(rows)}])
+    try:
+        if empty:
+            _instead(path, raw, path.unlink)
+        else:
+            _put(path, rows, over=raw)
+    except _Writing:  # it wasn't damaged, only half written
+        _put(home / NOTES, [n for n in _notes(home, to_change=True) if n["copy"] != copy])
+        raise
+    _put(home / NOTES, [{**n, "done": True} if n["copy"] == copy else n for n in _notes(home, to_change=True)])
+    for tell in list(_listeners):  # in a thread of its own: whoever holds the list may hold what tell needs
+        threading.Thread(target=tell, daemon=True, name="alice-damaged-file").start()
+
+
+def _copy(path: Path, raw: bytes) -> str:
+    stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
     while (copy := path.with_name(f"{path.stem}.damaged-{stamp}{f'-{n}' if n > 1 else ''}{path.suffix}")).exists():
         n += 1
     f = copy.open("xb")
     try:
         with f:
             f.write(raw)
+            f.flush()
+            os.fsync(f.fileno())  # the original goes next, and the power may go too
     except OSError:
         copy.unlink(missing_ok=True)  # the disk is full: half a copy is none
         raise
-    log.warning("%s was damaged; it is kept as %s", path, copy.name)
-    try:
-        _put(path.with_name(NOTES), [*_notes(path.parent), {"file": path.name, "copy": copy.name, "at": time.time(), "kept": kept}])
-    except OSError:
-        log.warning("could not note that %s was damaged", path, exc_info=True)
+    return copy.name
 
 
 def load(path: Path, make: Callable[[Any], T], known: list[dict[str, Any]] | None = None) -> list[T] | None:
     """What make() makes of each entry; None when the file can't be opened now. known: entries the caller still has from
-    before, for a damaged file."""
+    before, for a damaged file. When another process finds the damage first, only what is in the file can be kept."""
     try:
         return _read(path, make)[0]
     except FileNotFoundError:
@@ -160,66 +221,76 @@ def load(path: Path, make: Callable[[Any], T], known: list[dict[str, Any]] | Non
     except _Damaged:
         pass  # once more, alone
     try:
-        with _alone(path):
-            return _mended(path, make, known or [])
-    except FileNotFoundError:
-        return []
-    except OSError:
-        log.warning("%s is damaged and could not be set aside", path, exc_info=True)
+        return _when_calm(path, lambda: _mended(path, make, known or []))
+    except OSError as e:
+        if not isinstance(e, Closed) and path not in _said:
+            _said.add(path)
+            log.warning("%s is damaged and could not be set aside", path, exc_info=True)
         return None
 
 
 def _mended(path: Path, make: Callable[[Any], T], known: list[dict[str, Any]]) -> list[T]:
     try:
         return _read(path, make)[0]  # another process was faster
+    except FileNotFoundError:
+        return []
     except _Damaged as e:
         have = {r.get("id") for r in e.good if isinstance(r, dict)}
         # One that is missing from a text that is in order was taken out on purpose.
         rows = e.good + [r for r in known if r.get("id") not in have and (e.lost is None or str(r.get("id")) in e.lost)]
-        _set_aside(path, len(rows))
-        if rows:
-            _put(path, rows)
-        else:  # as if it had never been there: the rules begin with the ones that come with ALICE
-            _patiently(path.unlink)
+        # Without any it goes as if it had never been there: the rules begin with the ones that come with ALICE.
+        _replace_damaged(path, e.raw, rows, empty=not rows)
         return [make(r) for r in rows]
 
 
 def save(path: Path, rows: list[Any]) -> None:
     """Write the list. A file that was damaged since it was read is set aside first. Raises Closed."""
-    with _alone(path):
+    def write() -> None:
         try:
             _read(path, None)
         except FileNotFoundError:
             pass  # the first save
-        except _Damaged:
-            _set_aside(path, len(rows))
+        except _Damaged as e:
+            return _replace_damaged(path, e.raw, rows)
         except OSError as e:
             raise Closed(path) from e
         _put(path, rows)
+
+    _when_calm(path, write)
 
 
 def change(path: Path, make: Callable[[Any], T], to: Callable[[list[T]], list[T] | None]) -> None:
     """Read, change and write in one go, so that two processes don't drop each other's entries. to() may give None:
     leave it. Raises Closed."""
-    with _alone(path):
+    def write() -> None:
         try:
             rows = _mended(path, make, [])
-        except FileNotFoundError:
-            rows = []
         except OSError as e:
             raise Closed(path) from e
         new = to(rows)
         if new is not None:
             _put(path, new)
 
+    _when_calm(path, write)
+
 
 # ------------------------------------------------------------------------------------------------ telling the user
-def _notes(home: Path) -> list[dict[str, Any]]:
+def listen(tell: Callable[[], Any]) -> Callable[[], None]:
+    """tell() is called, in a thread of its own, when this process has set a file aside. Gives what ends it."""
+    _listeners.append(tell)
+    return lambda: _listeners.remove(tell)
+
+
+def _notes(home: Path, to_change: bool = False) -> list[dict[str, Any]]:
     try:
         return [r for r in _read(home / NOTES, None)[1] if isinstance(r, dict) and r.get("copy")]
     except _Damaged as e:
         return [r for r in e.good if isinstance(r, dict) and r.get("copy")]
+    except FileNotFoundError:
+        return []
     except OSError:
+        if to_change:
+            raise
         return []
 
 
@@ -228,20 +299,21 @@ def _what(file: str) -> str:
             "wakes.json": _("wake-ups"), "watches.json": _("watches"), "kneeboard-notes.json": _("kneeboard notes")}.get(file, _("settings"))
 
 
-def text(note: dict[str, Any], home: Path) -> str:
-    file, kept = str(note.get("file")), int(note.get("kept") or 0)
-    words = {"what": _what(file), "file": file, "copy": home / Path(str(note["copy"])).name}
+def text(note: dict[str, Any], home: Path | None = None) -> str:
+    """home: say the whole path of the copy. A notification has no room for it."""
+    file, kept, copy = str(note.get("file")), int(note.get("kept") or 0), Path(str(note["copy"])).name
+    words = {"what": _what(file), "file": file, "copy": home / copy if home else copy}
     if kept:
-        return _("The file with your {what} ({file}) was damaged. ALICE goes on with the entries that could still be read ({n}); "
-                 "some may be missing. The damaged file is kept as {copy}.", n=kept, **words)
+        return _("The file with your {what} ({file}) was damaged. ALICE goes on with what could still be read ({n}); some may be "
+                 "missing. The damaged file is kept beside it: {copy}", n=kept, **words)
     return _("The file with your {what} ({file}) was damaged and nothing in it could be read, so ALICE begins a new one. The "
-             "damaged file is kept as {copy}.", **words)
+             "damaged file is kept beside it: {copy}", **words)
 
 
-def problem(path: Path) -> str:
+def problem(path: Path, make: Callable[[Any], Any] | None = None) -> str:
     """What is wrong with the file as it is now, for a look that changes nothing. "": nothing."""
     try:
-        _read(path, None)
+        _read(path, make)
     except FileNotFoundError:
         return ""
     except _Damaged:
@@ -253,18 +325,24 @@ def problem(path: Path) -> str:
 
 def notes(home: Path) -> list[dict[str, Any]]:
     """The damaged files that are still kept."""
-    return [n for n in _notes(home) if (home / Path(str(n["copy"])).name).exists()]
+    return [n for n in _notes(home) if _over(n, home) and (home / Path(str(n["copy"])).name).exists()]
+
+
+def _over(note: dict[str, Any], home: Path) -> bool:
+    """Is the file in order again? Until then ALICE doesn't go on with anything, so it would be wrong to say so."""
+    return bool(note.get("done")) or not problem(home / Path(str(note.get("file"))).name)
 
 
 def untold(home: Path) -> list[str]:
     """What the user hasn't heard of yet. Asking counts as telling: of the app and the core only one gets it."""
-    if not (home / NOTES).exists() or all(n.get("told") for n in _notes(home)):
+    new = lambda rows: [n for n in rows if not n.get("told") and _over(n, home)]  # noqa: E731
+    if not (home / NOTES).exists() or not new(_notes(home)):
         return []
     try:
         with _alone(home / NOTES):
-            rows = _notes(home)
-            new = [n for n in rows if not n.get("told")]
-            _put(home / NOTES, [{**n, "told": True} for n in rows])
-        return [text(n, home) for n in new]
+            rows = _notes(home, to_change=True)
+            say = new(rows)
+            _put(home / NOTES, [{**n, "told": True} if n in say else n for n in rows])
+        return [text(n) for n in say]
     except OSError:
         return []  # the next look tries again

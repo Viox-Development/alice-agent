@@ -42,7 +42,7 @@ def notes_path() -> Path:
     return alice_home() / "kneeboard-notes.json"
 
 
-def _note(n: Any) -> dict:
+def entry(n: Any) -> dict:
     if not isinstance(n["text"], str):
         raise ValueError("not a note")
     return {"time": str(n.get("time") or ""), "text": n["text"]}
@@ -50,15 +50,19 @@ def _note(n: Any) -> dict:
 
 def load_notes() -> list[dict]:
     """The saved notes, each as {"time", "text"}. A file that is not a list of notes (edited by hand, half written)
-    gives those that can be read, and is set aside (alice/state_file.py), instead of breaking the kneeboard pages."""
-    return state_file.load(notes_path(), _note) or []
+    gives those that can be read, and is set aside (alice/state_file.py), instead of breaking the kneeboard pages. Raises
+    state_file.Closed when the file can't be opened now: a page without the notes would take the place of one with them."""
+    notes = state_file.load(notes_path(), entry)
+    if notes is None:
+        raise state_file.Closed(notes_path())
+    return notes
 
 
 def add_note(text: str) -> list[dict]:
     """Raises state_file.Closed when the file can't be opened now."""
     new = {"time": time.strftime("%H:%M"), "text": text.strip()}
     notes: list[dict] = []
-    state_file.change(notes_path(), _note, lambda rows: notes.extend([*rows, new]) or notes)
+    state_file.change(notes_path(), entry, lambda rows: notes.extend([*rows, new]) or notes)
     return notes
 
 

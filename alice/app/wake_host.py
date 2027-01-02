@@ -63,9 +63,9 @@ class WakeHost:
         """Only in the real app, like the saved watches."""
         if not self._off:
             self._off = [happened.listen(self.wakes.offer), monitor.observe(lambda r: self.wakes.offer(of_report(r))),
-                         hooks.listen(self.wants, self.hook)]
+                         hooks.listen(self.wants, self.hook), state_file.listen(self.tell_damaged)]
             self.wakes.start()
-            self.tell_damaged()
+            self.tell_damaged()  # of one that was found before this
 
     def tell_damaged(self) -> None:
         """The core tells of a damaged file too, but the app can run without it."""

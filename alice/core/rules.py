@@ -158,13 +158,13 @@ class RuleSet:
         self.load()
 
     @staticmethod
-    def _rule(d: Any) -> Rule:
+    def entry(d: Any) -> Rule:
         return Rule.from_dict({**d, **{k: OLD_DEFAULT_TEXT[v] for k, v in d.items() if k in ("message", "description")
                                        and isinstance(v, str) and v in OLD_DEFAULT_TEXT}})
 
     def load(self) -> bool:
         """False: the file can't be opened now, and rules are what they were."""
-        rules = state_file.load(self.path, self._rule, [asdict(r) for r in self.rules])
+        rules = state_file.load(self.path, self.entry, [asdict(r) for r in self.rules])
         if rules is None:
             return False
         self.unread = False

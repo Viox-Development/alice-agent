@@ -291,11 +291,17 @@ def check_rules(cfg, cwd=None) -> Check:
 
 def check_state_files() -> Check:
     """Tasks, rules, wake-ups and watches: is one damaged, or was one (alice/state_file.py)? Only looks, changes nothing."""
-    from alice import state_file
+    from alice import state_file, watch_store
     from alice.config import alice_home
+    from alice.core.rules import RuleSet
+    from alice.core.schedule import ScheduledTask
+    from alice.core.wakes import Wake
+    from alice.sims import kneeboard
 
     name, home = _("Saved lists"), alice_home()
-    now = [text for file in state_file.FILES if (text := state_file.problem(home / file))]
+    files = {"tasks.json": ScheduledTask.from_dict, "rules.json": RuleSet.entry, "rules-removed.json": str, "wakes.json": Wake.from_dict,
+             "watches.json": watch_store.entry, "kneeboard-notes.json": kneeboard.entry}
+    now = [text for file, make in files.items() if (text := state_file.problem(home / file, make))]
     if kept := state_file.notes(home):
         return Check(name, "warn", "\n".join(now + [state_file.text(n, home) for n in kept]),
                      _("Delete the copy when you don't need it any more."))

@@ -84,7 +84,7 @@ def test_a_file_that_gives_nothing_is_set_aside_and_a_new_list_begins(kept, raw)
     kept.add()
     assert kept.ids() == [*kept.nothing, kept.new] and kept.copies() == [copy] and copy.read_bytes() == raw
     (told,) = state_file.untold(alice_home())
-    assert kept.name in told and str(copy) in told and "nothing in it could be read" in told
+    assert kept.name in told and copy.name in told and "nothing in it could be read" in told
     assert state_file.untold(alice_home()) == []  # once
 
 
@@ -164,15 +164,94 @@ def test_a_list_that_can_not_be_written_makes_one_copy_not_one_a_tick(monkeypatc
     path.write_text(cut(json.dumps(TASKS)), encoding="utf-8")
     real = state_file._put
 
-    def put(p, rows):
+    def put(p, rows, over=None):
         if p == path:
             raise OSError("read-only")
-        real(p, rows)
+        real(p, rows, over)
 
     monkeypatch.setattr(state_file, "_put", put)
     for _n in range(4):
         assert TaskStore(path).unread
+    assert len(list(alice_home().glob("tasks.damaged-*"))) == 1
+    assert state_file.untold(alice_home()) == []  # ALICE doesn't go on with anything yet
+    monkeypatch.setattr(state_file, "_put", real)
+    assert len(TaskStore(path).tasks) == 2
     assert len(list(alice_home().glob("tasks.damaged-*"))) == 1 == len(state_file.untold(alice_home()))
+
+
+@pytest.mark.parametrize("at", ["note", "list", "done"])
+def test_alice_ends_in_the_middle_of_it_and_the_user_still_hears_of_it(monkeypatch, at):
+    path = damaged()
+    real, calls = state_file._put, []
+
+    def put(p, rows, over=None):
+        calls.append(p.name)
+        if calls[-1] == (path.name if at == "list" else state_file.NOTES) and len(calls) == {"note": 1, "list": 2, "done": 3}[at]:
+            raise KeyboardInterrupt
+        real(p, rows, over)
+
+    with monkeypatch.context() as m:
+        m.setattr(state_file, "_put", put)
+        with pytest.raises(KeyboardInterrupt):
+            TaskStore(path)
+    assert len(TaskStore(path).tasks) == 2
+    assert len(list(alice_home().glob("tasks.damaged-*"))) == 1 == len(state_file.untold(alice_home()))
+
+
+# ------------------------------------------------------------------------------------------------ being written right now
+@pytest.mark.parametrize("first", [b"", None], ids=["emptied", "half"])
+@pytest.mark.parametrize("act", ["load", "save"])
+def test_a_file_that_is_being_written_is_not_damaged(monkeypatch, first, act):
+    monkeypatch.setattr(state_file, "SETTLE", 0.6)
+    path = damaged()
+    path.write_text(json.dumps(TASKS), encoding="utf-8")
+    core = TaskStore(path)
+    whole = json.dumps([*TASKS, TASKS[0] | {"id": "t3"}]).encode()
+    half = whole[:len(whole) // 2] if first is None else first
+    path.write_bytes(half)
+    threading.Timer(0.3, path.write_bytes, [whole]).start()
+    if act == "load":
+        assert [t.id for t in TaskStore(path).tasks] == ["t0", "t1", "t2", "t3"]
+        assert core.load() and len(core.tasks) == 4 and path.read_bytes() == whole
+    else:
+        core.save()
+        assert [t.id for t in TaskStore(path).tasks] == ["t0", "t1", "t2"]
+    assert not list(alice_home().glob("tasks.damaged-*")) and state_file.untold(alice_home()) == []
+
+
+def test_a_file_that_never_comes_to_rest_is_left_alone(monkeypatch):
+    monkeypatch.setattr(state_file, "SETTLE", 0.2)
+    path = damaged()
+    raw = path.read_bytes()
+    monkeypatch.setattr(state_file, "abs", lambda x: 0, raising=False)  # always written just now
+    assert TaskStore(path).unread and path.read_bytes() == raw and not list(alice_home().glob("tasks.damaged-*"))
+
+
+def test_one_that_was_finished_while_alice_waited_to_replace_it_stays(monkeypatch):
+    path, whole = damaged(), json.dumps(TASKS).encode()
+    real = state_file._instead
+
+    def instead(p, over, do):
+        if p == path and over != whole:
+            path.write_bytes(whole)
+        real(p, over, do)
+
+    monkeypatch.setattr(state_file, "_instead", instead)
+    assert len(TaskStore(path).tasks) == 3 and path.read_bytes() == whole and state_file.untold(alice_home()) == []
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere an open file can be replaced")
+def test_a_file_that_somebody_reads_is_replaced_a_moment_later(kept):
+    f = kept.path.open("rb")
+    threading.Timer(0.3, f.close).start()
+    kept.add()
+    assert kept.ids() == [*kept.all, kept.new]
+
+
+def test_half_an_emoji_does_not_keep_alice_from_starting():
+    path = damaged()
+    path.write_text(json.dumps([TASKS[0] | {"prompt": "\ud83d"}, 5]), encoding="utf-8")
+    assert TaskStore(path).tasks[0].prompt == "\ud83d" == TaskStore(path).tasks[0].prompt
 
 
 # ------------------------------------------------------------------------------------------------ only closed
@@ -198,7 +277,7 @@ def test_a_file_that_can_not_be_opened_is_not_moved_and_not_written_over(kept, c
         kept.path.write_bytes(raw)
     before = kept.path.read_bytes()
     closed(kept.path)
-    with pytest.raises(state_file.Closed, match="can't be opened right now"):
+    with pytest.raises(state_file.Closed, match="can't be opened or changed right now"):
         kept.add()
     closed(None)
     assert kept.path.read_bytes() == before and kept.copies() == [] and state_file.untold(alice_home()) == []
@@ -335,6 +414,7 @@ print(len(store.tasks), len(state_file.untold(home)))
 
 def test_two_processes_that_find_the_damage_together_make_one_copy_and_tell_once(tmp_path):
     (tmp_path / "tasks.json").write_text(cut(json.dumps(TASKS)), encoding="utf-8")
+    os.utime(tmp_path / "tasks.json", (1_760_000_000, 1_760_000_000))
     env = {**os.environ, "ALICE_HOME": str(tmp_path), "PYTHONPATH": str(Path(state_file.__file__).parents[1])}
     both = [subprocess.Popen([sys.executable, "-c", LOOK, str(tmp_path), str(i)], stdout=subprocess.PIPE, text=True, env=env) for i in range(3)]
     until = time.monotonic() + 30
@@ -379,14 +459,71 @@ def test_the_core_tells_once():
     assert n.severity == "warn" and "scheduled tasks (tasks.json)" in n.body and "tasks.damaged-" in n.body
 
 
-def test_the_app_tells_when_it_runs_without_the_core():
-    from alice.app.wake_host import WakeHost
+def test_the_tick_of_the_core_tells(tmp_path):
+    from tests.test_core import make_core
 
+    core, _sent = make_core(tmp_path)
+    told = []
+    core.notifier.send = told.append
     damaged()
     TaskStore()
+    core.tick(1000)
+    core.tick(1015)
+    assert [n.title for n in told].count("Damaged file") == 1
+
+
+def test_the_app_tells_when_it_runs_without_the_core():
+    """Also of what is found only after the start, such as the watches."""
+    from alice.app.wake_host import WakeHost
+
     told = []
-    WakeHost.tell_damaged(SimpleNamespace(notify=lambda *a: told.append(a)))
-    assert len(told) == 1 and state_file.untold(alice_home()) == []
+    damaged()
+    TaskStore()
+    host = WakeHost(SimpleNamespace(reply_notify=SimpleNamespace(news=lambda **kw: told.append(kw["text"])), cfg=None))
+    host.start()
+    try:
+        assert len(told) == 1 and "tasks.json" in told[0]
+        watch_store.path().write_bytes(b"\0" * 9)
+        watch_store.load()
+        until = time.monotonic() + 10
+        while len(told) < 2 and time.monotonic() < until:
+            time.sleep(0.01)
+        assert len(told) == 2 and "watches.json" in told[1]
+    finally:
+        host.stop()
+    assert state_file._listeners == []
+
+
+@pytest.mark.parametrize("lang", ["en", "tr"])
+def test_a_notification_has_room_for_all_of_it(lang, monkeypatch):
+    from alice import i18n
+    from alice.app.reply_notify import PREVIEW
+
+    before = i18n.language()
+    i18n.set_language(lang)
+    try:
+        for file in (*LISTS, "rules-removed.json"):
+            for n in (0, 250):
+                text = state_file.text({"file": file, "copy": f"{Path(file).stem}.damaged-20270102-093000.json", "kept": n})
+                assert len(text) <= PREVIEW, text
+    finally:
+        i18n.set_language(before)
+
+
+def test_the_notes_page_comes_up_without_the_tasks(closed):
+    from alice.app import journal
+
+    closed(damaged())
+    assert journal._task("brief") is None
+
+
+def test_the_kneeboard_does_not_say_no_notes_while_it_can_not_be_read(closed):
+    from alice.tools.flight import Flight
+
+    kneeboard.add_note("Bingo 2.4")
+    closed(kneeboard.notes_path())
+    with pytest.raises(OSError, match="can't be opened"):
+        Flight().run(None, action="kneeboard_show")
 
 
 def test_the_terminal_tells(capsys):
@@ -411,9 +548,14 @@ def test_the_page_and_the_doctor_show_it_as_long_as_the_copy_is_there():
     state_file.untold(alice_home())
     page = Automations(SimpleNamespace())
     (text,) = page.view()["file_problems"]
-    assert doctor.check_state_files().detail == text and "tasks.damaged-" in text
+    assert doctor.check_state_files().detail == text and str(alice_home()) in text and "tasks.damaged-" in text
     next(alice_home().glob("tasks.damaged-*")).unlink()
     assert doctor.check_state_files().status == "ok" and page.view()["file_problems"] == []
+
+
+def test_the_doctor_sees_an_entry_that_nobody_can_use(kept):
+    kept.path.write_text(json.dumps([*kept.rows, {"no": "such"}]), encoding="utf-8")
+    assert kept.name in doctor.check_state_files().detail and kept.copies() == []
 
 
 def test_the_doctor_names_a_closed_file(closed):

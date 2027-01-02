@@ -21,7 +21,7 @@ def path() -> Path:
     return alice_home() / "watches.json"
 
 
-def _row(r: Any) -> dict[str, Any]:
+def entry(r: Any) -> dict[str, Any]:
     if not isinstance(r, dict) or not isinstance(r.get("id"), int):
         raise ValueError("not a watch")
     return r
@@ -29,7 +29,7 @@ def _row(r: Any) -> dict[str, Any]:
 
 def load() -> list[dict[str, Any]]:
     """Raises state_file.Closed when the file can't be opened now. Taken for an empty one, the watches in it would be lost."""
-    rows = state_file.load(path(), _row)
+    rows = state_file.load(path(), entry)
     if rows is None:
         raise state_file.Closed(path())
     return rows
@@ -40,7 +40,7 @@ def _change(wid: int, row: dict[str, Any] | None) -> None:
         rest = [r for r in rows if r["id"] != wid]
         return [*rest, row] if row is not None else rest if len(rest) != len(rows) else None
 
-    state_file.change(path(), _row, to)
+    state_file.change(path(), entry, to)
 
 
 def put(row: dict[str, Any]) -> None:
