@@ -53,6 +53,16 @@ def test_the_card_gets_what_is_watched_its_last_output_and_its_state(chat):
     assert client.get("/api/watches?sid=20260101-000000-none").json() == {"watches": []}
 
 
+def test_a_silent_watch_that_goes_on_after_a_restart_still_says_since_when(chat):
+    _state, client, put = chat
+    began = time.time() - 900
+    g = put(1, guard=Guard(began, quiet_minutes=5)).guard
+    assert client.get("/api/watches").json()["watches"][0]["last_at"] == 0  # no output yet
+    g.restore({"last": ["step 7"], "last_new": began, "silent": True}, time.time())
+    row, = client.get("/api/watches").json()["watches"]
+    assert (row["state"], row["last"]) == ("silent", "step 7") and abs(row["last_at"] - began) < 1
+
+
 def test_the_stop_button_ends_one_watch(chat):
     state, client, put = chat
     w, other = put(1), put(2, kind="process", target="77")

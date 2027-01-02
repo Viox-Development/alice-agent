@@ -35,6 +35,16 @@ def _state(w: monitor.Watcher) -> str:
     return "problem" if w.trouble else "ok"
 
 
+def _row(w: monitor.Watcher) -> dict[str, Any]:
+    line, at, g = w.last_line, w.last_at, w.guard
+    if not at and g is not None and (g.last or g.silent):  # it goes on from before a restart
+        line, at = g.last[-1] if g.last else "", g.last_new
+    if w.trouble is not None and w.trouble.line:
+        line = w.trouble.line
+    return {"id": w.id, "name": name(w.kind, w.target), "target": w.target[:300], "state": _state(w), "last": line[:200],
+            "said": said(w.trouble) if w.trouble else "", "last_at": at, "ends": w.deadline}
+
+
 class Watches:
     def __init__(self, state: Any):
         self.state = state
@@ -53,9 +63,7 @@ class Watches:
 
     def view(self, sid: str) -> dict[str, Any]:
         """What the card in the chat shows."""
-        return {"watches": [{"id": w.id, "kind": w.kind, "name": name(w.kind, w.target), "target": w.target[:300], "state": _state(w),
-                             "said": said(w.trouble) if w.trouble else "", "last": (w.trouble.line if w.trouble and w.trouble.line else w.last_line)[:200], "last_at": w.last_at,
-                             "ends": w.deadline} for w in monitor.running(sid or self.state.sid)]}
+        return {"watches": [_row(w) for w in monitor.running(sid or self.state.sid)]}
 
     def end(self, sid: str, wid: Any) -> dict[str, Any]:
         """The card's stop button. The job itself goes on."""
