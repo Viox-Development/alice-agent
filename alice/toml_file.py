@@ -20,6 +20,7 @@ from typing import Any, Generic, NamedTuple, TypeVar
 from alice.i18n import _, english
 
 T = TypeVar("T")
+MAX_BYTES = 300_000
 GONE = 10.0  # s: an editor may delete or empty the file for a moment before it writes the new one
 
 
@@ -54,8 +55,12 @@ class NotSaved(ValueError):
 def load(path: Path, shown: str = "") -> tuple[dict[str, Any], str]:
     """The data of a TOML file and its text. Raises Unreadable, and OSError when it can't be opened."""
     shown = shown or path.name
-    raw = path.read_bytes()
-    text = re.sub("\r\n?", "\n", raw.decode("utf-8-sig", "replace"))
+    raw = path.read_bytes()[:MAX_BYTES + 1]
+    wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")  # "Unicode" in Notepad, and what `>` writes in PowerShell 5
+    text = raw.decode("utf-16" if wide else "utf-8-sig", "replace").replace("\0", "")
+    text = re.sub("\r\n?", "\n", text)
+    if len(raw) > MAX_BYTES:  # a cloned project's file must not keep ALICE busy
+        raise Unreadable(Problem(shown, 0, lambda: _("the file is larger than {n} KB", n=MAX_BYTES // 1000)), text[:MAX_BYTES // 10])
     try:
         raw.decode("utf-8")
         return tomllib.loads(text), text
@@ -131,12 +136,22 @@ class Reader(Generic[T]):
             self._files[name] = Read(value, tuple(problems), False, stamp)
             return self._files[name]
 
-    def write(self, path: Path, value: T, put: Callable[[], Any]) -> None:
-        """put() writes the file with this value: what ALICE herself took out of it must not come back."""
+    def write(self, path: Path, value: T, put: Callable[[], Any], stamp: tuple[int, int] | None = None) -> bool:
+        """put() writes the file with this value: what ALICE herself took out of it must not come back. stamp: of the file
+        that the value was made from. When it is another one by now, nothing is written and the answer is False."""
         with self._lock:
+            if stamp is not None:
+                try:
+                    st = path.stat()
+                    now = st.st_mtime_ns, st.st_size
+                except FileNotFoundError:
+                    now = 0, 0
+                if now != stamp:
+                    return False
             put()
             self._files.pop(str(path), None)
             self._had[str(path)] = float("inf") if value else 0.0, value
+        return True
 
     def _gone(self, name: str, now: float) -> None:
         until, value = self._had.get(name, (0.0, self.empty))

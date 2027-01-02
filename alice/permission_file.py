@@ -3,17 +3,22 @@
 deny and ask are limits that the user set, so a mistake may never loosen them:
 
 - One rule that is written wrong is named and the others count. What a limit was meant to be still holds where that is
-  clear (`dney`, a missing bracket); an allow rule like that doesn't count.
+  clear (`dney`, a missing bracket); where only its tool or its pattern is clear, ALICE asks (Rules.unclear). An allow
+  rule like that doesn't count.
 - While the file can't be read, the rules it held before stay, for as long as ALICE runs.
 - After a start there is no "before". The limits that can still be made out in the text count then (written_limits), and
-  since others may be hidden in it, RuleFile.unsure makes ALICE ask before everything except reading (Permissions.decide),
-  in every mode. Asking, not refusing: the user can have the file repaired.
+  since others may be hidden in it, RuleFile.unsure makes ALICE ask before everything except reading.
+
+Such a question (Permissions.doubt) is for the user alone, in every mode: no parent agent, hook or unattended task answers
+it with yes (only_user). Asking, not refusing: the user can have the file repaired.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from functools import lru_cache
 from pathlib import Path
@@ -25,24 +30,42 @@ from alice.toml_file import Problem
 
 KINDS = ("allow", "ask", "deny")
 PROJECT = ".alice/permissions.toml"
+MAX_PROBLEMS = 30  # named of one file
 _NAME = re.compile(r"[\w*?.!\[\]-]+")
+
+_only_user: ContextVar[bool] = ContextVar("only_user", default=False)
+
+
+@contextmanager
+def only_user(on: bool = True) -> Iterator[None]:
+    """The permission question asked in here is for the user alone."""
+    token = _only_user.set(on or _only_user.get())
+    try:
+        yield
+    finally:
+        _only_user.reset(token)
+
+
+def for_the_user() -> bool:
+    return _only_user.get()
 
 
 class Rules(NamedTuple):
     allow: tuple[str, ...] = ()
     ask: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
+    unclear: tuple[str, ...] = ()  # limits of which only this much can be read: asked about in every mode
     trusted: bool = False  # the allow rules of a project count only as ALICE wrote them
 
     def __bool__(self) -> bool:
-        return bool(self.allow or self.ask or self.deny)
+        return bool(self.allow or self.ask or self.deny or self.unclear)
 
 
 class Limits(NamedTuple):
     """What can be made out in the text of a file that can't be read."""
     ask: tuple[str, ...] = ()
     deny: tuple[str, ...] = ()
-    tools: tuple[str, ...] = ()  # tools with a rule of which only the name can be read
+    unclear: tuple[str, ...] = ()
     any: bool = False  # is anything there that may be a limit?
 
 
@@ -52,7 +75,6 @@ class RuleFile:
     problems: tuple[Problem, ...] = ()
     broken: bool = False  # can't be read: rules are the ones from before, with the limits that can be made out
     unsure: bool = False  # broken, and nothing is known from before
-    tools: tuple[str, ...] = ()  # Limits.tools
     readable: bool = True  # its text, at least
     stamp: tuple[int, int] = (0, 0)
 
@@ -76,43 +98,59 @@ def _line(text: str, part: str) -> int:
 
 
 def _key_line(text: str, name: str) -> int:
-    m = re.search(rf"""^[ \t]*(?:\[[ \t]*)?["']?{re.escape(name)}["']?[ \t]*[=\]]""", text, re.M)
+    m = re.search(rf"""^[ \t]*(?:\[\[?[ \t]*)?(?:permissions\.)?["']?{re.escape(name)}["']?[ \t]*[=\].]""", text, re.M)
     return text.count("\n", 0, m.start()) + 1 if m else 0
 
 
+def _texts(value: Any) -> Iterator[str]:
+    """Every text in a value that should have been a list of them: {"rule" = true}, [["rule"]], {rules = ["rule"]}."""
+    if isinstance(value, str):
+        yield value
+    for part in value if isinstance(value, (list, dict)) else ():
+        yield from _texts(part)
+        if isinstance(value, dict):
+            yield from _texts(value[part])
+
+
 def _rules(tables: list[tuple[dict[str, Any], bool]], text: str, file: str, problems: list[Problem]) -> Rules:
-    """tables: each with whether only its limits count (a table of a wrong name)."""
-    out: dict[str, list[str]] = {k: [] for k in KINDS}
+    """tables: each with whether it is surely the one for rules. In another one only the limits count."""
+    out: dict[str, list[str]] = {k: [] for k in (*KINDS, "unclear")}
 
-    def wrong(line: int, what: Callable[[], str]) -> None:
-        problems.append(Problem(file, line, what))
+    def wrong(line: Callable[[], int], what: Callable[[], str]) -> None:
+        if len(problems) < MAX_PROBLEMS:
+            problems.append(Problem(file, line(), what))
 
-    for table, only_limits in tables:
+    for table, sure in tables:
         for key, value in table.items():
             kind = key if key in KINDS else toml_file.like(key, KINDS)
-            if not kind or value is None or isinstance(value, dict):
+            if value is None or not kind and not (sure and isinstance(value, (str, list, dict)) and value):
                 continue
-            limit = kind != "allow"
-            if key != kind:
-                wrong(_key_line(text, key), lambda key=key, kind=kind, limit=limit: (
-                    _("{name} is taken as {near}", name=key, near=kind) if limit
+            here = lambda key=key: _key_line(text, key)  # noqa: E731
+            if not kind:
+                wrong(here, lambda key=key: _("{name} is not known here, only allow, ask and deny are", name=key))
+            elif key != kind:
+                wrong(here, lambda key=key, kind=kind: (
+                    _("{name} is taken as {near}", name=key, near=kind) if kind != "allow"
                     else _("{name} is not known, did you mean {near}?", name=key, near=kind)))
-            if not limit and (key != kind or only_limits):
+            limit = kind != "allow"
+            if not limit and (key != kind or not sure):
                 continue
             rows = [value] if isinstance(value, str) else value
-            if not isinstance(rows, list):
-                wrong(_key_line(text, key), lambda key=key: _("{name} must be a list of rules in quotes", name=key))
-                continue
+            if not isinstance(rows, list) or not all(isinstance(row, str) and row.strip() for row in rows):
+                wrong(here, lambda key=key, rows=rows: (
+                    _("a rule in {name} is not text in quotes", name=key) if isinstance(rows, list)
+                    else _("{name} must be a list of rules in quotes", name=key)))
+                rows = list(_texts(rows)) if limit else [row for row in rows if isinstance(row, str)] if isinstance(rows, list) else []
             for row in rows:
-                if not isinstance(row, str) or not row.strip():
-                    wrong(_key_line(text, key), lambda key=key: _("a rule in {name} is not text in quotes", name=key))
+                rule = row.strip()
+                if not rule:
                     continue
-                rule, at = row.strip(), _line(text, row) or _key_line(text, key)
+                at = lambda row=row, here=here: _line(text, row) or here()  # noqa: E731
                 name, bracket, _spec = rule.partition("(")
                 if not _NAME.fullmatch(name.strip()):
                     wrong(at, lambda key=key: _("a rule in {name} is not written as tool or tool(pattern)", name=key))
-                    if limit and (m := re.match(r"[\w*]+", name.strip())):
-                        out["ask"].append(m[0])
+                    if limit:
+                        out["unclear"] += re.findall(r"[\w*-]*\w[\w*-]*", rule)[:20]
                     continue
                 if bracket and not rule.endswith(")"):
                     wrong(at, lambda key=key, limit=limit: (
@@ -121,64 +159,115 @@ def _rules(tables: list[tuple[dict[str, Any], bool]], text: str, file: str, prob
                     if not limit:
                         continue
                     rule = rule[:rule.rindex(")") + 1] if ")" in rule else rule + ")"
-                out[kind].append(rule)
-    return Rules(tuple(out["allow"]), tuple(out["ask"]), tuple(out["deny"]))
+                out[kind or "unclear"].append(rule)
+    return Rules(tuple(out["allow"]), tuple(out["ask"]), tuple(out["deny"]), tuple(out["unclear"]))
+
+
+def _uncommented(line: str) -> str:
+    quote = ""
+    for i, c in enumerate(line):
+        if c in "\"'" and quote in ("", c):
+            quote = "" if quote else c
+        elif c == "#" and not quote:
+            return line[:i].strip()
+    return line.strip()
+
+
+# Each name is looked at once from its start: a long one in a cloned project's file must not take minutes.
+_FULL_RULE = re.compile(r"""(?<![\w*?.-])([\w*?.-]*[\w*])\(([^()"']*)\)""")
+_QUOTED_NAME = re.compile(r"""["']([\w*?.-]+)["']""")
+_KEY = re.compile(r"""([\w"'.-]+)\s*(?:=|:|(?=\[))""")
 
 
 @lru_cache(maxsize=32)
-def written_limits(text: str) -> Limits:
-    """The deny and ask rules that can be made out in a text that isn't valid TOML. What stands under no known name counts
-    as ask."""
+def written_limits(text: str, config: bool = False) -> Limits:
+    """The deny and ask rules that can be made out in a text that isn't valid TOML. What stands under no known name is
+    unclear. config: of config.toml, where only what belongs to [permissions] counts."""
     ask: list[str] = []
     deny: list[str] = []
-    tools: list[str] = []
-    kind, seen = "", False
+    unclear: list[str] = []
+    seen = False
+    table, kind = "", ""  # where the line stands; kind: of the list it belongs to
+    mine, of_table = not config, ""  # is the table one for rules; [permissions.deny]: "deny"
     for line in text.splitlines():
-        s = line.strip()
-        for m in re.finditer("#", s):  # a comment, unless the # is in quotes
-            if s.count('"', 0, m.start()) % 2 == 0 and s.count("'", 0, m.start()) % 2 == 0:
-                s = s[:m.start()].rstrip()
-                break
-        if re.fullmatch(r"""\[+[^"'(,]*\w[^"'(,]*""", s):
-            kind = ""  # a table of its own
+        s = _uncommented(line)
+        bare = re.fullmatch(r"\[{1,2}([^\[\]()=,]*)\]{0,2}", s)
+        if bare and re.search(r"\w", bare[1]) and not (mine and re.search("[\"']", s) and "." not in s):
+            parts = [x.strip(" \t\"'") for x in bare[1].split(".")]
+            table = parts[0]
+            of_table = next((k for x in parts if (k := x if x in KINDS else toml_file.like(x, KINDS) if not config else "")), "")
+            kind = of_table
+            mine = not config or bool(toml_file.like(table, ("permissions",))) or table in KINDS
             continue
-        if m := re.match(r"""["']?(\w+)["']?\s*(?:=|:|(?=\[))""", s):
-            kind, s = toml_file.like(m[1], KINDS), s[m.end():]
-        if kind == "allow" and not re.search(r"\b(?:deny|ask)\b", s) or not re.sub(r"[\s\[\],]", "", s):
+        m = _KEY.match(s)
+        if m and not m[1].count('"') % 2 and not m[1].count("'") % 2 and not of_table:
+            parts = [x.strip("\"'") for x in m[1].split(".")]
+            inside = mine or not table and bool(toml_file.like(parts[0], ("permissions",)))
+            near = toml_file.like(parts[-1], KINDS)
+            kind = near if inside else parts[0] if not table and parts[0] in KINDS else "-"
+            s = s[m.end():]
+        elif config and not mine and not kind:
+            continue
+        if kind == "-" or kind == "allow" and not re.search(r"\b(?:deny|ask)\b", s) or not re.sub(r"[\s\[\],{}]", "", s):
             continue
         seen = True
-        to = deny if kind == "deny" else ask
-        rest = s
-        for m in re.finditer(r"""([\w*?.-]*[\w*])\(([^()"']*)\)""", s):
-            to.append(f"{m[1]}({m[2]})".replace("\\\\", "\\"))
-            rest = rest.replace(m[0], " ", 1)
-        tools += re.findall(r"([\w*?.-]*[\w*])\s*\(", rest)
-        to += re.findall(r"""["']([\w*?.-]+)["']""", rest)
-    return Limits(tuple(ask), tuple(deny), tuple(tools), seen)
+        to = {"deny": deny, "ask": ask}.get(kind, unclear)
+
+        def take(m: re.Match[str], to: list[str] = to) -> str:
+            rule = f"{m[1]}({m[2]})"
+            to.append(rule)
+            if "\\\\" in rule:  # written twice in double quotes, and as it is in single ones
+                to.append(rule.replace("\\\\", "\\"))
+            return " "
+
+        for variant in {s, re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), s)}:
+            rest = _FULL_RULE.sub(take, variant)
+            rest = _QUOTED_NAME.sub(lambda m, to=to: to.append(m[1]) or " ", rest)
+            unclear += [w for w in re.findall(r"[\w*?.-]+", rest) if re.search(r"[^\W\d]", w) and w not in ("true", "false")]
+    return Limits(*(tuple(dict.fromkeys(x)) for x in (ask, deny, unclear)), seen)
 
 
-def _file(got: toml_file.Read[Rules]) -> RuleFile:
+def _file(got: toml_file.Read[Rules], config: bool = False) -> RuleFile:
     if not got.broken:
         return RuleFile(got.value, got.problems, stamp=got.stamp)
-    more, had = written_limits(got.text), got.value
+    more, had = written_limits(got.text, config), got.value
     rules = had._replace(ask=tuple(dict.fromkeys(had.ask + more.ask)), deny=tuple(dict.fromkeys(had.deny + more.deny)))
-    return RuleFile(rules, got.problems, True, not had, more.tools, bool(got.text), got.stamp)
+    return RuleFile(rules._replace(unclear=tuple(dict.fromkeys(had.unclear + more.unclear))), got.problems, True, not had,
+                    bool(got.text), got.stamp)
 
 
 # ------------------------------------------------------------------------------------------------ a project
+def _other_tables(data: dict[str, Any], depth: int = 0) -> Iterator[tuple[str, dict[str, Any]]]:
+    """Tables with limits in them that aren't [permissions]: [permission], [project.permissions], [[permissions]]."""
+    for name, value in data.items():
+        for table in value if isinstance(value, list) else [value]:
+            if not isinstance(table, dict) or name in KINDS or name == "permissions" and table is value and not depth:
+                continue
+            if any(toml_file.like(k, KINDS) for k in table):
+                yield name, table
+            elif depth < 3:
+                yield from _other_tables(table, depth + 1)
+
+
+def _others(data: dict[str, Any], text: str, file: str, problems: list[Problem]) -> list[tuple[dict[str, Any], bool]]:
+    return _misplaced(list(_other_tables(data)), text, file, problems)
+
+
+def _misplaced(found: list[tuple[str, dict[str, Any]]], text: str, file: str, problems: list[Problem]) -> list[tuple[dict[str, Any], bool]]:
+    for name in dict.fromkeys(name for name, _table in found):
+        problems.append(Problem(file, _key_line(text, name), lambda name=name: _(
+            "the rules in {name} must be under [permissions]; only deny and ask count there", name=name)))
+    return [(table, False) for _name, table in found]
+
+
 def _parse_project(data: dict[str, Any], text: str, path: Path, problems: list[Problem]) -> Rules:
     from alice.permissions import _trusted
 
-    tables = [(data, False)]  # with or without a [permissions] header
-    for name, table in data.items():
-        if name == "permissions" and not isinstance(table, dict):
-            problems.append(Problem(PROJECT, _key_line(text, name), lambda: _("the rules are written under [permissions]")))
-        elif name == "permissions":
-            tables.append((table, False))
-        elif isinstance(table, dict) and any(toml_file.like(k, KINDS) for k in table):
-            problems.append(Problem(PROJECT, _key_line(text, name), lambda name=name: _(
-                "[{name}] must be [permissions]; only its deny and ask rules count", name=name)))
-            tables.append((table, True))
+    table = data.get("permissions")
+    top = {k: v for k, v in data.items() if k in KINDS or toml_file.like(k, KINDS)}  # with or without a header
+    tables = [(top, True), *([(table, True)] if isinstance(table, dict) else []), *_others(data, text, PROJECT, problems)]
+    if table is not None and not isinstance(table, (dict, list)):
+        problems.append(Problem(PROJECT, _key_line(text, "permissions"), lambda: _("the rules are written under [permissions]")))
     return _rules(tables, text, PROJECT, problems)._replace(trusted=_trusted(path, text))
 
 
@@ -190,25 +279,31 @@ def project(cwd: Path | None) -> RuleFile:
 
 
 # ------------------------------------------------------------------------------------------------ config.toml
-def _parse_config(data: dict[str, Any], text: str, path: Path, problems: list[Problem]) -> Rules:
+def _config_tables(data: dict[str, Any], dropped: Any, text: str, problems: list[Problem]) -> list[tuple[dict[str, Any], bool]]:
     table = data.get("permissions")
-    return _rules([(table, False)], _section(text), "config.toml", problems) if isinstance(table, dict) else Rules()
+    near = {k: v for k, v in data.items() if k != "permissions" and toml_file.like(k, ("permissions",))}
+    if dropped is not None:
+        near["permissions"] = dropped if isinstance(dropped, list) else [dropped]
+    top = {k: data[k] for k in ("ask", "deny") if data.get(k)}
+    others = [*_others(near, text, "config.toml", problems),
+              *_misplaced([(k, {k: v}) for k, v in top.items()], text, "config.toml", problems)]
+    return [*([(table, True)] if isinstance(table, dict) else []), *others]
+
+
+def _parse_config(data: dict[str, Any], text: str, path: Path, problems: list[Problem]) -> Rules:
+    wrong = None if isinstance(data.get("permissions"), dict) else data.get("permissions")
+    return _rules(_config_tables(data, wrong, text, problems), text, "config.toml", problems)
 
 
 configs: toml_file.Reader[Rules] = toml_file.Reader(Rules(), _parse_config)
 
 
-def _section(text: str) -> str:
-    """The text with only the lines of [permissions] left, each in its place."""
-    lines, inside = text.split("\n"), False
-    for i, line in enumerate(lines):
-        if re.match(r"""\s*\[*\s*["']?permissions\b""", line):
-            inside = True
-        elif inside and re.match(r"""\s*\[+\s*["'\w][\w.\- "']*\]""", line) and "(" not in line:
-            inside = False
-        if not inside:
-            lines[i] = ""
-    return "\n".join(lines)
+@lru_cache(maxsize=4)
+def _text(path: Path, stamp: tuple[int, int]) -> str:
+    try:
+        return toml_file.load(path)[1]
+    except (OSError, toml_file.Unreadable):
+        return ""  # the lines are only a help
 
 
 def config(cfg: Any) -> RuleFile:
@@ -217,22 +312,20 @@ def config(cfg: Any) -> RuleFile:
     path, data = getattr(cfg, "path", None), getattr(cfg, "data", None)
     if getattr(cfg, "problem", "") and path:
         got = configs.read(Path(path))
-        if got.broken:
-            part = _section(got.text)
-            if got.text and not written_limits(part).any:
-                return RuleFile(got.value)  # no limit in it: what the core says of the whole file is enough
-            got = toml_file.Read(got.value, got.problems, True, got.stamp, part)
-        return _file(got)
-    table = data.get("permissions") if isinstance(data, dict) else None
-    if not isinstance(table, dict):
+        if got.broken and got.text and not written_limits(got.text, True).any:
+            return RuleFile(got.value)  # no limit in it: what the core says of the whole file is enough
+        return _file(got, True)
+    if not isinstance(data, dict):
         return RuleFile()
+    dropped = (getattr(cfg, "dropped", None) or {}).get("permissions")
     problems: list[Problem] = []
-    rules = _rules([(table, False)], "", "config.toml", problems)
+    rules = _rules(_config_tables(data, dropped, "", problems), "", "config.toml", problems)
     if problems and path:  # once more with the text, for the lines
         try:
-            text = _section(toml_file.load(Path(path))[1])
-        except (OSError, toml_file.Unreadable):
-            text = ""
+            st = Path(path).stat()
+        except OSError:
+            return RuleFile(rules, tuple(problems))
+        text = _text(Path(path), (st.st_mtime_ns, st.st_size))
         problems.clear()
-        _rules([(table, False)], text, "config.toml", problems)
+        _rules(_config_tables(data, dropped, text, problems), text, "config.toml", problems)
     return RuleFile(rules, tuple(problems))

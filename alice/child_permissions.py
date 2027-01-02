@@ -13,6 +13,8 @@ Now the parent's current permission mode decides where the question goes:
   the child. If no model can answer, the user is asked as before.
 * ask and plan: the user chose to approve steps themselves, so the question goes to the user.
 
+A question that comes from a permission rule which can't be read goes to the user in every mode (alice/permission_file.py).
+
 A child the parent started in ask mode on purpose (``task permission_mode=ask``) gets its steps judged by the parent's
 model even when the parent runs in yolo.
 
@@ -26,6 +28,7 @@ import logging
 import re
 from typing import Any, Callable
 
+from alice import permission_file
 from alice.i18n import _
 from alice.tools.base import DANGER, SEND
 
@@ -115,6 +118,8 @@ def answer(parent: Any, ui: Any, who: str, task: str, tool: str, summary: str, r
     reason is left on `ui.parent_note` so the child's denial says who denied it and why (the agent reads and clears
     it)."""
     ui.parent_note = ""
+    if permission_file.for_the_user():  # a rule of theirs can't be read: a parent in yolo doesn't know it either
+        return ask_user()
     where = route(parent, child_mode)
     if where == ALLOW:
         ui.parent_note = "the parent agent runs in yolo"

@@ -18,6 +18,7 @@ from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Callable, Protocol
 
+from alice import permission_file
 from alice.config import Config, alice_home
 from alice.decider import Decider
 from alice.i18n import _
@@ -97,7 +98,7 @@ class NullUI:
 
     def ask_permission(self, name, summary, risk):
         self.events.append(("ask", name))
-        return self.approve
+        return "n" if permission_file.for_the_user() and self.approve == "y" else self.approve
 
     def info(self, msg, level=""):
         self.events.append(("info", msg))
@@ -2702,7 +2703,8 @@ class Agent:
                 if file.problems:
                     self.hooks.say_once(file)
             verdict = self.permissions.decide(tool, args, self.ctx)
-            if hook_verdict == "allow" and verdict == "ask":
+            doubt = verdict == "ask" and self.permissions.doubt(tool, args, self.ctx)
+            if hook_verdict == "allow" and verdict == "ask" and not doubt:
                 verdict = "allow"  # hook approved; deny rules and plan mode still apply
             elif hook_verdict == "ask" and verdict == "allow":
                 verdict = "ask"
@@ -2733,7 +2735,7 @@ class Agent:
                      if guard.tainted(self.ctx) else summary)
             from alice.modes import drive
 
-            with drive.question() as q:  # reaching for the answer is not taking the mouse back (#1581)
+            with permission_file.only_user(doubt), drive.question() as q:  # reaching for the answer is not taking the mouse back (#1581)
                 # A child's question says when the step can't be undone: that one is the user's (alice/child_permissions.py).
                 child = self.is_child or callable(getattr(self.ui, "task_parent", None))
                 ans = self.ui.ask_permission(name, shown, SEND if child and risk != DANGER
@@ -2755,7 +2757,11 @@ class Agent:
                 return ToolResult(f"The parent agent that started you denied this call: {parent_note}. Don't try the "
                                   "same thing in another form; find another way or say in your result what you "
                                   "needed and why.", is_error=True)
-            if ans == "a":
+            if doubt and ans == "a":
+                self.permissions.allow_in_doubt(name, self.ctx)
+            elif doubt and ans == "p":
+                self.ui.info(_("a permission rule can't be read, so nothing is saved for good; allowed just this once"), "warn")
+            elif ans == "a":
                 self.permissions.always_allow.add(name)
             elif ans == "p" and self.cloud and risk not in (DANGER, SEND):
                 self.ui.info(_("a cloud chat keeps no permanent permission; allowed just this once"))
@@ -2777,6 +2783,10 @@ class Agent:
             elif ans not in ("y", "p"):
                 self._log_outward(tool, args, summary, "rejected")
                 self._note_denial()
+                if doubt and isinstance(self.ui, NullUI):
+                    return ToolResult("A file with the user's permission rules can't be read, and nobody is here to approve this "
+                                      "call. Don't try the same thing in another form; say in your result that the file has to "
+                                      "be corrected first.", is_error=True)
                 return ToolResult("The user denied this call. Don't try the same thing again; find another way or ask the user.",
                                   is_error=True)
         if hasattr(self, "_denials"):

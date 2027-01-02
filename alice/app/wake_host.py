@@ -14,7 +14,7 @@ from alice.happened import Happening
 from alice.i18n import _
 from alice.providers.thinking import from_background
 from alice.tools import monitor
-from alice.tools.base import EXEC, ToolContext
+from alice.tools.base import ToolContext
 from alice.watch_rules import END, PROBLEM
 
 COMMAND_TIME = 600.0  # s a command may take
@@ -142,7 +142,7 @@ class WakeHost:
 
         rules, args = Permissions(), {"action": "add", "then": "command", "task": command}
         # Nobody is there to be asked, so a rule that can't be read forbids it too.
-        return bool(rules.matching_rule(TOOLS[0], args, ctx, "deny")) or rules.doubt(TOOLS[0], args, ctx, EXEC)
+        return bool(rules.matching_rule(TOOLS[0], args, ctx, "deny")) or rules.doubt(TOOLS[0], args, ctx)
 
     def _gone(self, sid: str) -> bool:
         return sid in self.state.deleted_sids or self.state._gone(sid)

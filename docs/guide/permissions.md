@@ -48,10 +48,12 @@ ALICE says so, with the line and what is wrong, once in each chat after each cha
 Permissions and safety and `alice doctor` show it until it is corrected. A mistake never loosens a limit:
 
 - **One rule is written wrong:** the others count. A `deny` or `ask` rule whose meaning is clear still holds, such as one
-  without its last bracket; an `allow` rule like that doesn't count.
+  without its last bracket; where only its tool can be read, ALICE asks before using that tool. An `allow` rule like that
+  doesn't count.
 - **The whole file can't be read:** the rules from before stay on until ALICE restarts. When she starts with such a file,
-  the limits that can still be made out count, and she asks before everything except reading, in Full access too. Tasks in
-  the background then can't do those steps. She can still repair the file: you approve that step.
+  the limits that can still be made out count, and she asks before everything except reading, in Full access too. Only you
+  can say yes then: tasks in the background can't do those steps, and no hook or parent agent answers for you. **Always
+  allow in this session** opens one tool until the file changes. She can still repair the file: you approve that step.
 
 Until it is corrected, **Always allow in this project** counts only that once, and nothing is written to the file. The same
 holds for `[permissions]` in `config.toml`.

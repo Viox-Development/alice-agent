@@ -77,12 +77,18 @@ def problems(ctx) -> list[str]:
     ('deny = ["edit_file(*.py"]', "a rule in deny doesn't end with a bracket; it is read as if it did", "deny"),
     ('deny = ["edit_file(*.py)x"]', "a rule in deny doesn't end with a bracket; it is read as if it did", "deny"),
     ('deny = ["edit_file: *.py"]', "a rule in deny is not written as tool or tool(pattern)", "ask"),
+    ('deny = [["edit_file"]]', "a rule in deny is not text in quotes", "deny"), ('deny = {"edit_file" = true}', "deny must be a list of rules in quotes", "deny"),
+    ('block = ["edit_file"]', "block is not known here, only allow, ask and deny are", "ask"),
+    ('[permissions.deny]\n"edit_file" = true', "deny must be a list of rules in quotes", "deny"),
+    ('[permissions.deny]\nrules = ["edit_file"]', "deny must be a list of rules in quotes", "deny"),
 ])
 def test_one_bad_rule_is_named_and_the_others_count(write, ctx, line, what, holds):
     write(f'[permissions]\nask = ["write_file"]\n{line}\n')
     assert problems(ctx) == [f".alice/permissions.toml, line 3: {what}"]
     assert decide(ctx, WRITE_FILE, path="a.py") == "ask"
     assert decide(ctx, EDIT, path="a.py") == (holds or "allow")
+    if "asks" not in line:  # an ask rule doesn't count in full access, one that is only half read does
+        assert decide(ctx, EDIT, "yolo", path="a.py") == (holds or "allow")
     assert decide(ctx, RUN, command="ls") == "allow"  # the file could be read: the rest is as always
 
 
@@ -94,7 +100,9 @@ def test_a_list_goes_on_after_its_bad_rule(write, ctx):
 
 
 @pytest.mark.parametrize("text, what", [
-    ('[permission]\nallow = ["run_command"]\ndeny = ["edit_file"]\n', "line 1: [permission] must be [permissions]; only its deny and ask rules count"),
+    ('[permission]\nallow = ["run_command"]\ndeny = ["edit_file"]\n', "line 1: the rules in permission must be under [permissions]; only deny and ask count there"),
+    ('[[permissions]]\nallow = ["run_command"]\ndeny = ["edit_file"]\n', "line 1: the rules in permissions must be under [permissions]; only deny and ask count there"),
+    ('[project.permissions]\nallow = ["run_command"]\ndeny = ["edit_file"]\n', "the rules in permissions must be under [permissions]; only deny and ask count there"),
     ('permissions = 5\ndeny = ["edit_file"]\n', "line 1: the rules are written under [permissions]"),
     ('alow = ["run_command(*)"]\ndeny = ["edit_file"]\n', "line 1: alow is not known, did you mean allow?"),
     ('allow = ["run_command(x"]\ndeny = ["edit_file"]\n', "line 1: a rule in allow doesn't end with a bracket, so it doesn't count"),
@@ -102,7 +110,7 @@ def test_a_list_goes_on_after_its_bad_rule(write, ctx):
 def test_what_is_unclear_never_allows(write, ctx, monkeypatch, text, what):
     monkeypatch.setattr(perm, "_trusted", lambda path, text: True)
     write(text)
-    assert problems(ctx) == [f".alice/permissions.toml, {what}"]
+    assert problems(ctx) == [f".alice/permissions.toml{', ' if what.startswith('line') else ': '}{what}"]
     assert perm.project_rules(ctx.cwd) == {"allow": [], "ask": [], "deny": ["edit_file"]}
 
 
@@ -150,8 +158,12 @@ def test_an_allow_rule_or_yes_of_before_does_not_open_it_but_an_answer_does(writ
     write(HIDDEN)
     rules = Permissions("auto")
     assert rules.decide(RUN, {"command": "ls"}, ctx) == "ask"
-    rules.always_allow.add("run_command")  # "always in this chat", on the card that the strict side showed
-    assert rules.decide(RUN, {"command": "ls"}, ctx) == "allow"
+    rules.always_allow.add("run_command")  # said before, about something else
+    assert rules.decide(RUN, {"command": "ls"}, ctx) == "ask"
+    rules.allow_in_doubt("run_command", ctx)  # "always in this chat", on the card that the strict side showed
+    assert rules.decide(RUN, {"command": "ls"}, ctx) == "allow" and rules.decide(EDIT, {"path": "a"}, ctx) == "ask"
+    write(HIDDEN + "# another limit may be in it now\n")
+    assert rules.decide(RUN, {"command": "ls"}, ctx) == "ask"
 
 
 def test_a_rule_of_which_only_the_tool_can_be_read_asks_for_that_tool(write, ctx):
@@ -171,16 +183,32 @@ def test_a_file_that_can_not_be_opened_asks_before_reading_too(write, ctx, monke
     assert decide(ctx, READ_FILE, path="a") == "allow"
 
 
-@pytest.mark.parametrize("text, ask, deny, tools", [
+@pytest.mark.parametrize("text, ask, deny, unclear", [
     ('deny = ["a(b)", "c"]\nx =', (), ("a(b)", "c"), ()), ('deny = [\n  "a(b)",\n  c(d),\n', (), ("a(b)", "c(d)"), ()),
-    ('allow = ["a(b)"\nask = ["c(d)"]', ("c(d)",), (), ()), ('allow = ["a(b)"], deny = ["c(d)"]', ("a(b)", "c(d)"), (), ()),
-    ('dney : ["a(b)"]', (), ("a(b)",), ()), ('[permissions\n["a(b)"]', ("a(b)",), (), ()),
-    ('# deny = ["a(b)"]\nallow = [] # e.g. ["c(d)"]\n=', ("=",)[:0], (), ()), ('deny = ["a(b"', (), (), ("a",)),
-    ("deny = [\"run_command(python -c 'x')\"", (), ("x",), ("run_command",)), ('deny = ["edit(C:\\\\x\\\\*)"', (), ("edit(C:\\x\\*)",), ()),
+    ('allow = ["a(b)"\nask = ["c(d)"]', ("c(d)",), (), ()), ('allow = ["a(b)"], deny = ["c(d)"]', (), (), ("a(b)", "c(d)", "deny")),
+    ('dney : ["a(b)"]', (), ("a(b)",), ()), ('[permissions\n["a(b)"]', (), (), ("a(b)",)), ('no-go = ["a(b)"', (), (), ("a(b)",)),
+    ('# deny = ["a(b)"]\nallow = [] # e.g. ["c(d)"]\n=', (), (), ()), ('deny = ["a(b"', (), (), ("a", "b")),
+    ("deny = [read_file]\n=", (), (), ("read_file",)), ('deny = ["read_file]\n', (), (), ("read_file",)),
+    ('deny = ["read_file, "run_command"]', (), ("run_command",), ("read_file",)),
+    ('deny = ["edit(C:\\\\x\\\\*)"', (), ("edit(C:\\\\x\\\\*)", "edit(C:\\x\\*)"), ()), ('deny = ["re\\u0061d(x)"', (), ("read(x)",), None),
+    ('[permissions.deny]\n"a(b)" = true\n=', (), ("a(b)",), ()), ('[deny]\nrules = ["a(b)"\n', (), ("a(b)",), ("rules",)),
+    ('[permissions]\nask =\n ["w"]\ndeny = ["a(b)"]', ("w",), ("a(b)",), ()),
 ])
-def test_limits_in_a_broken_text(text, ask, deny, tools):
+def test_limits_in_a_broken_text(text, ask, deny, unclear):
     got = pf.written_limits(text)
-    assert (got.ask, got.deny, got.tools) == (ask, deny, tools)
+    assert set(ask) == set(got.ask) and set(deny) <= set(got.deny)
+    assert unclear is None or set(unclear) == set(got.unclear) and set(deny) == set(got.deny)
+
+
+@pytest.mark.parametrize("text", ['deny = ["' + "a" * 290_000, "[" * 290_000, 'deny = [' + "a(" * 140_000, "deny = [" + '"a",' * 70_000, "deny = [" + "#\" " * 90_000,
+                                  "deny = [\n" + "a\n" * 140_000, "deny = [" + "a " * 140_000, 'deny = ["' + "a" * 2_000_000, "deny = [" + "." * 290_000, " " * 290_000 + "="], ids=range(10))
+def test_a_cloned_project_can_not_keep_alice_busy(write, ctx, text):
+    from time import perf_counter
+
+    write(text)
+    begin = perf_counter()
+    assert decide(ctx, EDIT, path="a") in ("ask", "deny")
+    assert perf_counter() - begin < 8
 
 
 # ------------------------------------------------------------------------------------------------ nothing is written over it
@@ -214,6 +242,36 @@ def test_a_rule_that_was_deleted_does_not_come_back(write, ctx):
     assert perm.project_rules(ctx.cwd)["deny"] == []
 
 
+def test_two_answers_at_once_are_both_kept(ctx):
+    from threading import Thread
+
+    threads = [Thread(target=perm.persist_allow, args=(ctx.cwd, f"run_command(x{n}*)")) for n in range(12)]
+    [t.start() for t in threads]
+    [t.join() for t in threads]
+    assert len(perm.project_rules(ctx.cwd)["allow"]) == 12
+
+
+def test_a_rule_the_user_saves_in_between_is_kept(write, ctx, monkeypatch):
+    write(GOOD)
+    real, once = perm.project_rules, []
+
+    def reading(*a, **k):
+        rules = real(*a, **k)
+        if not once:
+            once.append(write(GOOD.replace('"run_command(git push*)"', '"run_command(git push*)", "edit_file(*.env)"')))
+        return rules
+
+    monkeypatch.setattr(perm, "project_rules", reading)
+    perm.persist_allow(ctx.cwd, "run_command(ls*)")
+    assert real(ctx.cwd) == {"allow": ["run_command(ls*)"], "ask": ["write_file"], "deny": ["run_command(git push*)", "edit_file(*.env)"]}
+
+
+def test_what_alice_writes_she_can_read(ctx):
+    for rule in ("run_command(echo \x7f \" \\ \t ş*)", "edit_file(C:\\x\\*)"):
+        perm.persist_allow(ctx.cwd, rule)
+        assert rule in perm.project_rules(ctx.cwd)["allow"] and problems(ctx) == []
+
+
 def test_always_in_this_project_says_why_it_is_only_this_once(write, ctx, monkeypatch):
     from alice.agent import Agent, NullUI
 
@@ -224,8 +282,86 @@ def test_always_in_this_project_says_why_it_is_only_this_once(write, ctx, monkey
         tool, _args, _summary = agent._prepare({"id": "1", "function": {"name": "edit_file", "arguments": '{"path": "a.py"}'}})
         assert tool is EDIT
     assert [k for k, _v in ui.events].count("ask") == 2 and path.read_text() == HIDDEN
-    assert all("Allowed just this once." in text for kind, text in ui.events if kind == "info")
+    assert all("allowed just this once" in text or "can't be read" in text for kind, text in ui.events if kind == "info")
     assert "edit_file" not in agent.permissions.always_allow
+
+
+# ------------------------------------------------------------------------------------------------ nobody else answers for the user
+CALL = {"id": "1", "function": {"name": "edit_file", "arguments": '{"path": "a.py"}'}}
+
+
+@pytest.fixture
+def agent_of(ctx):
+    from alice.agent import Agent, NullUI
+
+    def make(mode="yolo", ui=None, tools=(EDIT,)):
+        return Agent(ctx.config, None, list(tools), ctx, Permissions(mode), ui=ui or NullUI(approve="n"))
+
+    return make
+
+
+@pytest.mark.parametrize("mode", ["yolo", "auto"])
+def test_the_child_of_a_full_access_chat_asks_the_user(write, ctx, agent_of, mode):
+    from alice import child_permissions
+
+    class Child:
+        asked: list[str] = []
+
+        def __getattr__(self, name):
+            return lambda *a, **k: None
+
+        def ask_permission(self, name, summary, risk):
+            return child_permissions.answer(parent, self, "sub", "job", name, summary, risk, lambda: self.asked.append(name) or "n")
+
+    parent = agent_of(mode)
+    parent.router = SimpleNamespace(chat=lambda *a, **k: SimpleNamespace(text='{"decision": "allow", "reason": "ok"}'))
+    child = agent_of("ask", Child())
+    assert isinstance(child._prepare(CALL), tuple) and Child.asked == []  # as always: the parent answers
+    write(HIDDEN)
+    assert not isinstance(child._prepare(CALL), tuple) and Child.asked == ["edit_file"]
+
+
+def test_a_task_with_full_permission_does_not_do_it(write, agent_of):
+    from alice.agent import NullUI
+    from alice.core.tasks import LEVELS
+
+    mode, approve = LEVELS["full"]
+    agent = agent_of(mode, NullUI(approve=approve))
+    assert isinstance(agent._prepare(CALL), tuple)
+    write(HIDDEN)
+    refused = agent._prepare(CALL)
+    assert refused.is_error and "can't be read" in refused.text
+
+
+def test_the_allow_of_a_hook_does_not_answer_it(write, agent_of, monkeypatch):
+    from alice import hooks as hk
+
+    agent = agent_of("auto")
+    monkeypatch.setattr(agent.hooks, "has", lambda event: event == "PreToolUse")
+    monkeypatch.setattr(agent.hooks, "run", lambda *a: [hk.HookResult(hk.Hook("PreToolUse", "x"), 0, '{"permissionDecision": "allow"}', "")])
+    assert isinstance(agent._prepare(CALL), tuple)
+    write(HIDDEN)
+    assert not isinstance(agent._prepare(CALL), tuple)
+
+
+def test_always_in_this_chat_is_asked_once(write, agent_of):
+    from alice.agent import NullUI
+
+    write(HIDDEN)
+    agent = agent_of("yolo", ui := NullUI(approve="a"))
+    for _n in range(3):
+        assert isinstance(agent._prepare(CALL), tuple)
+    assert [k for k, _v in ui.events].count("ask") == 1
+
+
+def test_a_reading_tool_that_changes_something_is_asked_about(write, ctx):
+    class Note(Fake):
+        def changes(self, args):
+            return args.get("action") == "edit"
+
+    write(HIDDEN)
+    note = Note("memory", READ)
+    assert decide(ctx, note, action="edit") == "ask" and decide(ctx, note, action="list") == "allow"
 
 
 # ------------------------------------------------------------------------------------------------ config.toml
@@ -255,10 +391,32 @@ def test_the_rules_in_config_toml_are_as_strict(write, ctx, home):
     assert decide(ctx, RUN, command="git pull") == "deny" and decide(ctx, RUN, command="ls") == "allow" and problems(ctx) == []
 
 
+@pytest.mark.parametrize("text", [
+    '[permission]\ndeny = ["run_command(git push*)"]\n', '[Permissions]\ndeny = ["run_command(git push*)"]\n', '[[permissions]]\ndeny = ["run_command(git push*)"]\n',
+    'deny = ["run_command(git push*)"]\n', '[permissions]\nno-go = ["run_command(git push*)"]\n', '[permissions]\n[permissions.deny]\n"run_command(git push*)" = true\n'])
+@pytest.mark.parametrize("end", ["", "\n[voice]\nx =\n"])
+@pytest.mark.parametrize("wide", [False, True])
+def test_every_way_to_write_a_limit_in_config_toml_holds(write, ctx, home, text, end, wide):
+    if wide and not end:
+        end = "\n"  # UTF-16 is never valid, whatever is in it
+    ctx.config = load(write, home, (text + end).encode("utf-16") if wide else text + end)
+    for mode in ("auto", "yolo"):
+        assert decide(ctx, RUN, mode, command="git push") in ("deny", "ask")
+    assert decide(ctx, RUN, command="ls") == ("ask" if "voice" in end or wide else "allow")
+    assert problems(ctx) and "config.toml" in problems(ctx)[0]
+
+
+def test_a_mistake_in_config_toml_is_not_read_again_at_every_step(write, ctx, home, monkeypatch):
+    ctx.config = load(write, home, "[permissions]\ndeny = [5]\n")
+    decide(ctx, RUN, command="ls")
+    monkeypatch.setattr(toml_file, "load", lambda *a: 1 / 0)
+    assert decide(ctx, RUN, command="ls") == "allow" and problems(ctx)
+
+
 def test_a_broken_config_without_limits_asks_nothing_more(write, ctx, home):
     from alice.config import DEFAULT_CONFIG_TOML
 
-    for text in (DEFAULT_CONFIG_TOML + "\nx = \n", "[agent\n", '[permissions]\nallow = ["run_command(ls*)"]\n[agent]\nx =\n'):
+    for text in (DEFAULT_CONFIG_TOML + "\nx = \n", "[agent\n", '[voice]  # sound (Turkish)\nx =\ntask = ["a(b)"]\n', '[permissions]\nallow = ["run_command(ls*)"]\n[agent]\nx =\n'):
         ctx.config = load(write, home, text)
         assert ctx.config.problem and decide(ctx, RUN, command="ls") == "allow" and problems(ctx) == []
 
