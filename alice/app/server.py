@@ -1022,6 +1022,8 @@ class Chat:
                      "shown": {"ctx_tokens": self.agent.context_tokens(), "stats": self.agent.stats_view(),
                                "checkpoints": sorted(self.agent.checkpoints), "started": self.started}}
             sess.save(self.sid, self.agent.messages, self.ctx.cwd, extra)
+            if said := sess.rescued(self.sid):
+                self.ui.info(said, "warn")
             cps = self.agent.checkpoints
             sig = (len(cps), sum(len(v) for v in cps.values()))
             if sig != self._ckpt_sig:  # initial file states are only written when changed
@@ -2124,7 +2126,10 @@ class AppState:
         if live is not None:
             return display_history(live.agent.messages, live.agent.tools, sess.load_archive(live.sid),
                                    work.feed_for(live.sid)) + _queued_items(live.agent)
-        loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
+        try:
+            loaded = sess.load(sid) if self._SID_RX.fullmatch(sid) else None
+        except sess.ChatClosed as e:
+            return [{"type": "info", "text": str(e)}]
         if not loaded:
             return []
         return display_history([{"role": "system", "content": ""}, *loaded[1]], self.agent.tools,
@@ -2196,6 +2201,7 @@ class AppState:
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         sess.delete_pictures(sid)
+        sess.delete_copies(sid)
         traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
@@ -2244,6 +2250,7 @@ class AppState:
         sess.archive_path(sid).unlink(missing_ok=True)
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         sess.delete_pictures(sid)
+        sess.delete_copies(sid)
         traces.delete(sid)
         sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
         if chat is not None:
@@ -2575,13 +2582,13 @@ class AppState:
 
     def _keep_for_closed(self, sid: str) -> None:
         """The same for a chat that isn't open: its report was waiting for room."""
-        loaded = sess.load(sid) if self._SID_RX.fullmatch(sid or "") and sid not in self.deleted_sids else None
-        if not loaded:
-            return
-        extra = sess.load_extra(sid)
-        before = extra.get("waiting")
-        extra["waiting"] = [*(before if isinstance(before, list) else []), *(t[:20_000] for s, t in list(self._on_the_way) if s == sid)][-20:]
         try:
+            loaded = sess.load(sid) if self._SID_RX.fullmatch(sid or "") and sid not in self.deleted_sids else None
+            if not loaded:
+                return
+            extra = sess.load_extra(sid, to_change=True)
+            before = extra.get("waiting")
+            extra["waiting"] = [*(before if isinstance(before, list) else []), *(t[:20_000] for s, t in list(self._on_the_way) if s == sid)][-20:]
             sess.save(sid, [{"role": "system", "content": ""}, *loaded[1]], Path(sess.load_cwd(sid) or self.ctx.cwd), extra)
         except OSError:
             pass  # as above
@@ -4320,7 +4327,10 @@ class AppState:
             return False, closed
         if background and sid and (sid in self.deleted_sids or self._gone(sid)):  # a late report would bring the chat back
             return False, _("this chat was deleted")
-        chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
+        try:
+            chat = self.chat if not sid or sid == self.chat.sid else self.chat_for(sid)
+        except sess.ChatClosed as e:
+            return False, str(e)
         aside = text.split(" ", 1)[0].lower() == "/btw"  # a side question is no turn: the waiting work still goes on by itself
         if chat is not None and not background and not aside:
             # The user writes to a chat waiting for a usage limit: they take over. The chat answers with its own model
@@ -5733,6 +5743,8 @@ def make_handler(state: AppState):
                 pass  # the client closed the connection
             except BadRequest as e:
                 self._json({"ok": False, "error": str(e)}, e.code)
+            except sess.ChatClosed as e:
+                self._json({"ok": False, "error": str(e)}, 503)
             except Exception:  # noqa: BLE001 - connection should not drop without a response
                 self._fail()
 
@@ -7214,6 +7226,8 @@ def make_handler(state: AppState):
                     return self._json({"ok": True})
             except BadRequest as e:
                 return self._json({"ok": False, "error": str(e)}, e.code)
+            except sess.ChatClosed as e:
+                return self._json({"ok": False, "error": str(e)}, 503)
             except Exception as e:  # noqa: BLE001
                 log_error()
                 return self._json({"ok": False, "error": str(e)}, 500)

@@ -69,14 +69,14 @@ def _write(name, text):
     (d / name).write_text(text, encoding="utf-8")
 
 
-def test_broken_session_files_are_skipped():
+def test_broken_session_files_are_listed_but_never_the_latest_chat():
     _write("20261212-9.json", "{yarım")
     _write("20261212-8.json", "[1, 2]")
     _write("20261212-7.json", json.dumps({"messages": "metin"}))
     _write("20261212-6.json", json.dumps({"cwd": "/x", "messages": [{"role": "user", "content": "iyi"}, 3]}))
-    assert [sid for sid, _c, _f in s.list_sessions()] == ["20261212-6"]
+    assert [sid for sid, _c, _f in s.list_sessions()] == ["20261212-9", "20261212-8", "20261212-7", "20261212-6"]
     assert s.load() == ("20261212-6", [{"role": "user", "content": "iyi"}])
-    assert s.load("20261212-9") is None
+    assert all(m["_damaged"] for m in s.load("20261212-9")[1])  # tests/test_damaged_chat.py
     assert s.load_extra("20261212-8") == {}
     assert s.saved_cwd("20261212-8") is None
 

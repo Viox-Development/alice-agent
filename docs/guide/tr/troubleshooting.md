@@ -79,6 +79,10 @@ tahtası notlarının dosyası bozulabilir. O zaman ALICE:
 
 Listeye bak, eksik olanı yeniden ekle. Kopyaya ihtiyacın kalmayınca silebilirsin.
 
+Sohbetler de aynı şekilde korunur. Sohbet, bozulan yerden önceki mesajlarla devam eder. İçinde bunu ve kopyanın yerini
+söyleyen bir satır çıkar (`~/.alice` içinde `sessions/….json.damaged-…`). Sohbeti silersen ya da boşaltırsan kopyaları da
+silinir.
+
 Dosya yalnızca o anda açılamıyorsa, örneğin başka bir program tutuyorsa, ALICE hiçbir şeyi değiştirmez ve yeniden dener.
 
 ## Günlükler

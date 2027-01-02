@@ -34,6 +34,7 @@ from alice.i18n import _
 log = logging.getLogger(__name__)
 T = TypeVar("T")
 NOTES = "damaged-files.json"
+CHATS = "sessions"  # the folder of the chats (alice/session.py); they are no lists, but are set aside and noted in the same way
 PATIENCE = 1.0  # s: Windows refuses to open or replace a file for the moment in which another process writes or reads it
 SETTLE = 2.0  # s: a file that was written less long ago may only look damaged, because it isn't written to its end yet
 _threads = threading.RLock()
@@ -72,6 +73,10 @@ def _patiently(do: Callable[[], T]) -> T:
             time.sleep(0.05)
 
 
+def read(path: Path) -> bytes:
+    return _patiently(path.read_bytes)
+
+
 @contextmanager
 def _alone(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
@@ -102,7 +107,7 @@ def _entries(text: str) -> tuple[list[Any], bool]:
 
 def _read(path: Path, make: Callable[[Any], T] | None) -> tuple[list[T], list[Any]]:
     """(made, as they stand in the file). Raises _Damaged, and OSError when the file can't be opened."""
-    raw = _patiently(path.read_bytes)
+    raw = read(path)
     try:
         text, whole = raw.decode("utf-8-sig"), True
     except UnicodeDecodeError:
@@ -124,13 +129,13 @@ def _read(path: Path, make: Callable[[Any], T] | None) -> tuple[list[T], list[An
     return made, good
 
 
-def _put(path: Path, rows: list[Any], over: bytes | None = None) -> None:
+def put(path: Path, rows: Any, over: bytes | None = None, indent: int = 2) -> None:
     """over: what the file holds now. Raises _Writing when it doesn't any more."""
-    text = json.dumps(rows, ensure_ascii=False, indent=2)
+    text = json.dumps(rows, ensure_ascii=False, indent=indent)
     try:
         raw = text.encode()
     except UnicodeEncodeError:  # half of an emoji, written as \\ud83d
-        raw = json.dumps(rows, indent=2).encode()
+        raw = json.dumps(rows, indent=indent).encode()
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         tmp.write_bytes(raw)
@@ -149,7 +154,7 @@ def _instead(path: Path, over: bytes | None, do: Callable[[], Any]) -> None:
     _patiently(once)
 
 
-def _when_calm(path: Path, do: Callable[[], T]) -> T:
+def when_calm(path: Path, do: Callable[[], T]) -> T:
     """do() alone. A file that somebody is writing at this moment looks damaged too: then again a little later, and Closed
     when that doesn't end. One that rests longer than SETTLE in the middle of it is taken for damaged; where an open file can be
     replaced (not on Windows), what that program writes after this is lost."""
@@ -165,38 +170,48 @@ def _when_calm(path: Path, do: Callable[[], T]) -> T:
 
 
 def _replace_damaged(path: Path, raw: bytes, rows: list[Any], empty: bool = False) -> None:
-    """Keep a copy of the damaged file and note it for the user, then write rows in its place (empty: take it away). Raises
-    OSError when that isn't possible: then the file stays as it is."""
+    """Write rows in place of the damaged list (empty: take it away)."""
+    replace_damaged(path, raw, lambda _copy: _instead(path, raw, path.unlink) if empty else put(path, rows, over=raw), len(rows), path.parent)
+
+
+def replace_damaged(path: Path, raw: bytes, write: Callable[[str], Any], kept: int, home: Path, told: bool = False) -> None:
+    """Keep a copy of the damaged file, note it in home for the user, then let write(name of the copy) put something in its
+    place, with over=raw. told: the user hears of it elsewhere. Inside when_calm. Raises OSError when that isn't possible:
+    then the file stays as it is."""
     if abs(time.time() - path.stat().st_mtime) < SETTLE:
         raise _Writing
-    home = path.parent
     noted = {n["copy"]: n for n in _notes(home, to_change=True)}
     copy = ""
-    for old in home.glob(f"{path.stem}.damaged-*{path.suffix}"):
+    for old in path.parent.glob(_copy_name(path, "*")):
         # Copied before, but ALICE ended or the file couldn't be replaced: that copy will do.
-        if not (noted.get(old.name, {}).get("done") or noted.get(old.name, {}).get("told")) and old.read_bytes() == raw:
+        note = noted.get(old.relative_to(home).as_posix(), {})
+        if not (note.get("done") or note.get("told")) and old.read_bytes() == raw:
             copy = old.name
     if not copy:
         copy = _copy(path, raw)
         log.warning("%s was damaged; it is kept as %s", path, copy)
-    if copy not in noted:
-        _put(home / NOTES, [*noted.values(), {"file": path.name, "copy": copy, "at": time.time(), "kept": len(rows)}])
+    name = path.with_name(copy).relative_to(home).as_posix()
+    if name not in noted:
+        put(home / NOTES, [*noted.values(), {"file": path.relative_to(home).as_posix(), "copy": name, "at": time.time(), "kept": kept}])
     try:
-        if empty:
-            _instead(path, raw, path.unlink)
-        else:
-            _put(path, rows, over=raw)
+        write(copy)
     except _Writing:  # it wasn't damaged, only half written
-        _put(home / NOTES, [n for n in _notes(home, to_change=True) if n["copy"] != copy])
+        put(home / NOTES, [n for n in _notes(home, to_change=True) if n["copy"] != name])
         raise
-    _put(home / NOTES, [{**n, "done": True} if n["copy"] == copy else n for n in _notes(home, to_change=True)])
-    for tell in list(_listeners):  # in a thread of its own: whoever holds the list may hold what tell needs
+    done = {"done": True, "told": True} if told else {"done": True}
+    put(home / NOTES, [{**n, **done} if n["copy"] == name else n for n in _notes(home, to_change=True)])
+    for tell in [] if told else list(_listeners):  # in a thread of its own: whoever holds the list may hold what tell needs
         threading.Thread(target=tell, daemon=True, name="alice-damaged-file").start()
+
+
+def _copy_name(path: Path, stamp: str) -> str:
+    # In the folder of the chats every *.json is a chat, so there the ending changes.
+    return f"{path.name}.damaged-{stamp}" if path.parent.name == CHATS else f"{path.stem}.damaged-{stamp}{path.suffix}"
 
 
 def _copy(path: Path, raw: bytes) -> str:
     stamp, n = time.strftime("%Y%m%d-%H%M%S"), 1
-    while (copy := path.with_name(f"{path.stem}.damaged-{stamp}{f'-{n}' if n > 1 else ''}{path.suffix}")).exists():
+    while (copy := path.with_name(_copy_name(path, f"{stamp}-{n}" if n > 1 else stamp))).exists():
         n += 1
     f = copy.open("xb")
     try:
@@ -222,7 +237,7 @@ def load(path: Path, make: Callable[[Any], T], known: list[dict[str, Any]] | Non
     except _Damaged:
         pass  # once more, alone
     try:
-        return _when_calm(path, lambda: _mended(path, make, known or []))
+        return when_calm(path, lambda: _mended(path, make, known or []))
     except OSError as e:
         if not isinstance(e, Closed) and path not in _said:
             _said.add(path)
@@ -256,9 +271,9 @@ def save(path: Path, rows: list[Any]) -> None:
             return
         except OSError as e:
             raise Closed(path) from e
-        _put(path, rows)
+        put(path, rows)
 
-    _when_calm(path, write)
+    when_calm(path, write)
 
 
 def change(path: Path, make: Callable[[Any], T], to: Callable[[list[T]], list[T] | None]) -> None:
@@ -271,9 +286,9 @@ def change(path: Path, make: Callable[[Any], T], to: Callable[[list[T]], list[T]
             raise Closed(path) from e
         new = to(rows)
         if new is not None:
-            _put(path, new)
+            put(path, new)
 
-    _when_calm(path, write)
+    when_calm(path, write)
 
 
 # ------------------------------------------------------------------------------------------------ telling the user
@@ -303,8 +318,11 @@ def _what(file: str) -> str:
 
 def text(note: dict[str, Any], home: Path | None = None) -> str:
     """home: say the whole path of the copy. A notification has no room for it."""
-    file, kept, copy = str(note.get("file")), int(note.get("kept") or 0), Path(str(note["copy"])).name
-    words = {"what": _what(file), "file": file, "copy": home / copy if home else copy}
+    file, kept, at = str(note.get("file")), int(note.get("kept") or 0), _place(str(note["copy"]), home or Path())
+    words = {"what": _what(file), "file": file, "copy": at if home else at.name}
+    if is_chat(note):
+        return _("The file of a chat ({file}) was damaged. ALICE goes on with the {n} messages that could still be read. The "
+                 "damaged file is kept beside it: {copy}", n=kept, **{**words, "file": Path(file).name})
     if kept:
         return _("The file with your {what} ({file}) was damaged. ALICE goes on with what could still be read ({n}); some may be "
                  "missing. The damaged file is kept beside it: {copy}", n=kept, **words)
@@ -325,9 +343,19 @@ def problem(path: Path, make: Callable[[Any], Any] | None = None) -> str:
     return ""
 
 
+def _place(name: str, home: Path) -> Path:
+    """Where a note's file is: in the home folder or the one of the chats, whatever else the note may say."""
+    p = Path(name)
+    return home / CHATS / p.name if p.parts[:1] == (CHATS,) else home / p.name
+
+
+def is_chat(note: dict[str, Any]) -> bool:
+    return Path(str(note.get("file"))).parts[:1] == (CHATS,)
+
+
 def notes(home: Path) -> list[dict[str, Any]]:
     """The damaged files that are still kept."""
-    return [n for n in _notes(home) if _over(n, home) and (home / Path(str(n["copy"])).name).exists()]
+    return [n for n in _notes(home) if (is_chat(n) or _over(n, home)) and _place(str(n["copy"]), home).exists()]
 
 
 def _over(note: dict[str, Any], home: Path) -> bool:
@@ -337,14 +365,14 @@ def _over(note: dict[str, Any], home: Path) -> bool:
 
 def untold(home: Path) -> list[str]:
     """What the user hasn't heard of yet. Asking counts as telling: of the app and the core only one gets it."""
-    new = lambda rows: [n for n in rows if not n.get("told") and _over(n, home)]  # noqa: E731
+    new = lambda rows: [n for n in rows if not n.get("told") and not is_chat(n) and _over(n, home)]  # noqa: E731
     if not (home / NOTES).exists() or not new(_notes(home)):
         return []
     try:
         with _alone(home / NOTES):
             rows = _notes(home, to_change=True)
             say = new(rows)
-            _put(home / NOTES, [{**n, "told": True} if n in say else n for n in rows])
+            put(home / NOTES, [{**n, "told": True} if n in say else n for n in rows])
         return [text(n) for n in say]
     except OSError:
         return []  # the next look tries again

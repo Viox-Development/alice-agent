@@ -521,10 +521,16 @@ def _resume(agent: Agent, ctx: ToolContext, wanted: str | None) -> str | None:
     """Go on with a saved chat: its messages and the files it can still put back. Its id, or None when there is none."""
     from alice import session as sess
 
-    loaded = sess.load(wanted or None)
+    try:
+        loaded = sess.load(wanted or None)
+    except sess.ChatClosed as e:
+        console.print(f"[red]{escape(str(e))}[/]")
+        return None
     if not loaded:
         return None
     sid, msgs = loaded
+    if msgs and msgs[-1].get("_damaged"):  # the line that says so, as the last thing in the chat
+        console.print(f"[yellow]{escape(str(msgs[-1].get('content')))}[/]")
     agent.messages = agent.messages[:1] + msgs
     agent.checkpoints = sess.load_checkpoints(sid)
     ctx.state[kasa.SESSION_KEY] = sid
@@ -534,7 +540,9 @@ def _resume(agent: Agent, ctx: ToolContext, wanted: str | None) -> str | None:
 def _save(sid: str, agent: Agent, ctx: ToolContext) -> None:
     from alice import session as sess
 
-    sess.save(sid, agent.messages, ctx.cwd, sess.load_extra(sid))
+    sess.save(sid, agent.messages, ctx.cwd, sess.load_extra(sid, to_change=True))
+    if said := sess.rescued(sid):
+        console.print(f"[yellow]{escape(said)}[/]")
     # Also when they were dropped (summarized, rewound): a resumed chat would get the old ones at the wrong messages.
     if agent.checkpoints or sess.checkpoints_path(sid).exists():
         sess.save_checkpoints(sid, agent.checkpoints)
@@ -627,6 +635,7 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
                 sess.archive_path(sid).unlink(missing_ok=True)
                 sess.checkpoints_path(sid).unlink(missing_ok=True)
                 sess.delete_pictures(sid)
+                sess.delete_copies(sid)
                 traces.delete(sid)
             except OSError:
                 pass  # saved again after the next message

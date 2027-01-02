@@ -389,6 +389,8 @@ class CloudChat:
                       {**self.agent.export_stats(), "started": self.started, "settings": self.router.export(),
                        "permission_mode": self.agent.permissions.mode,
                        "workspace_used": self.ctx.state.get("workspace_used")}, account=self.account)
+        if said := sess.rescued(self.sid):
+            self.ui.info(said)
 
     def bring_notes(self) -> None:
         """With the first message after the chat was opened, the model gets what ALICE remembers of the person."""
@@ -775,7 +777,10 @@ class Chats:
             chat.name_files()
             messages, tools = list(chat.agent.messages), chat.agent.tools
         else:
-            loaded = sess.load(sid) if (sess.sessions_dir() / f"{sid}.json").is_file() else None
+            try:
+                loaded = sess.load(sid) if (sess.sessions_dir() / f"{sid}.json").is_file() else None
+            except sess.ChatClosed as e:
+                return [{"type": "info", "text": str(e)}]
             messages = [{"role": "system", "content": ""}, *(loaded[1] if loaded else [])]
             tools = {t.name: t for t in [*self.tools, *connections.cloud_tools(self.linked)]}
         items = display_history(messages, tools, sess.load_archive(sid))
@@ -944,6 +949,7 @@ class Chats:
             sess.archive_path(sid).unlink(missing_ok=True)
             sess.checkpoints_path(sid).unlink(missing_ok=True)
             sess.delete_pictures(sid)
+            sess.delete_copies(sid)
             traces.delete(sid)
         try:
             sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
