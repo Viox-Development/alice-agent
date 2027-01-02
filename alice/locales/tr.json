@@ -3229,6 +3229,7 @@
  "The page ran out": "Sayfanın süresi doldu",
  "The part of ALICE that runs in the background: listening for \"Hey Alice\", notifications, scheduled tasks, ": "ALICE'in arka planda çalışan kısmı: \"Hey Alice\" dinleme, bildirimler, zamanlanmış görevler, ",
  "The part of ALICE that runs in the background: notifications, scheduled tasks and rules. On the server it runs for you by itself.": "ALICE'in arka planda çalışan parçası: bildirimler, zamanlanmış görevler ve kurallar. Sunucuda senin için kendiliğinden çalışır.",
+ "The permission mode of this chat was lost too, so ALICE asks before she acts here until you pick one.": "Bu sohbetin izin modu da kayboldu. Sen bir mod seçene kadar ALICE burada bir şey yapmadan önce sorar.",
  "The permission page opened in the browser": "Tarayıcıda izin sayfası açıldı",
  "The phone isn't waiting any more. Show a new code.": "Telefon artık beklemiyor. Yeni bir kod göster.",
  "The plan": "Plan",

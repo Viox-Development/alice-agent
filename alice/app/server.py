@@ -4909,6 +4909,7 @@ class AppState:
         err = ""
         full = _("the limit of {n} background chats is reached; try again when one finishes", n=self.MAX_BACKGROUND)
         moving = _("This chat is moving right now.")  # it stays here when the move fails; when it went, the next try says so
+        closed = str(sess.ChatClosed())
         waited = 0.0
         attempt = 0
         while True:
@@ -4918,7 +4919,7 @@ class AppState:
             if ok:
                 return ""
             # No room for the chat right now, or it is on its way: wait for it, the result would be lost otherwise.
-            if err in (full, moving):
+            if err in (full, moving, closed):
                 if waited >= self.REPORT_WAIT:
                     break
                 pause = 1.0 if waited < 600 else 10.0

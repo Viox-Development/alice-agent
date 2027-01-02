@@ -129,6 +129,85 @@ def test_the_rewind_points_of_lost_messages_go_to_the_first_lost_one(chat):
     assert sess.load_checkpoints(SID) == {1: {"a.txt": b"1"}, 11: {"a.txt": b"2", "b.txt": None, "c.txt": b"4"}}
 
 
+def test_the_chat_does_not_go_on_with_more_rights_than_it_had(chat, state, tmp_path):
+    """extra stands last, so nearly every cut loses it."""
+    inside = chat.good.index(b'"waiting"')
+    for raw, mode, line in ((chat.good[:inside], "auto", False), (chat.good[:chat.good.index(b'"extra"')], "ask", True), (chat.good[:900], "ask", True)):
+        chat.path.write_bytes(raw)
+        messages = sess.load(SID)[1]
+        assert sess.load_extra(SID)["permission_mode"] == mode and ("permission mode of this chat was lost" in told(messages)[0]) is line
+    other = "20270101-140000-zzzz"
+    chat.path.with_name(f"{other}.json").write_bytes(chat.good[:900])
+    state._mode_override = "yolo"  # what new chats start with
+    assert state.chat_for(other, room=False).agent.permissions.mode == "ask"
+    sess.set_meta(SID, task={"parent": "x", "permission_mode": "yolo"})  # a task has its mode beside it
+    chat.path.write_bytes(chat.good[:900])
+    sess.load(SID)
+    assert sess.load_extra(SID) == {}
+
+
+def test_the_mode_is_never_the_one_before(chat, tmp_path):
+    for i in range(300):  # several saves within one tick of the clock, each of the same size
+        mode = ("yolo", "auto")[i % 2]
+        sess.save(SID, [{}, TURNS[0]], tmp_path, {"permission_mode": mode})
+        assert sess.load_extra(SID) == {"permission_mode": mode}
+
+
+@pytest.mark.parametrize("calls", ["x", ["x"], [{"id": 5}], [{"id": "a"}], [{"id": "a", "function": {}}]])
+def test_a_call_that_makes_no_sense_is_where_the_chat_ends(chat, calls):
+    chat.path.write_text(json.dumps({"messages": [TURNS[0], {"role": "assistant", "content": "", "tool_calls": calls}]})[:-2], encoding="utf-8")
+    assert kept(sess.load(SID)[1]) == TURNS[:1]
+
+
+def test_a_chat_that_was_deleted_while_a_save_waited_does_not_come_back(chat, tmp_path, monkeypatch):
+    sess.load(SID)
+    chat.path.write_bytes(chat.good[:300])
+    real = state_file.read
+    monkeypatch.setattr(state_file, "read", lambda p: p.unlink(missing_ok=True) or real(p))
+    sess.save(SID, [{}, *TURNS], tmp_path)
+    assert not chat.path.exists() and chat.copies() == []
+
+
+def test_other_chats_are_saved_while_a_fresh_damage_settles(chat, tmp_path, monkeypatch):
+    import threading
+
+    monkeypatch.setattr(state_file, "SETTLE", 1.5)
+    chat.path.write_bytes(chat.good[:300])
+    t = threading.Thread(target=sess.load, args=(SID,))
+    t.start()
+    time.sleep(0.2)
+    began = time.monotonic()
+    sess.save("20270101-130000-zzzz", [{}, *TURNS], tmp_path)
+    assert time.monotonic() - began < 0.8 and t.is_alive()
+    t.join(20)
+    assert len(chat.copies()) == 1
+
+
+def test_chats_and_lists_share_the_notes_of_damaged_files(tmp_path):
+    import threading
+
+    home = alice_home()
+    (home / "sessions").mkdir(parents=True, exist_ok=True)
+
+    def chats():
+        for i in range(12):
+            sid = f"20270101-1200{i:02}-many"
+            (home / "sessions" / f"{sid}.json").write_bytes(b"{broken")
+            sess.load(sid)
+
+    def lists():
+        for i in range(12):
+            (home / f"list{i}.json").write_bytes(b"{broken")
+            state_file.load(home / f"list{i}.json", str)
+
+    both = [threading.Thread(target=f) for f in (chats, lists)]
+    for t in both:
+        t.start()
+    for t in both:
+        t.join(60)
+    assert len(state_file.notes(home)) == 24 and all(n["done"] for n in state_file.notes(home))
+
+
 def test_damage_that_is_found_while_saving(chat, tmp_path):
     """The chat is open: what was damaged on the disk is kept, and written anew with all of it."""
     sess.load(SID)
@@ -329,6 +408,27 @@ def test_deleting_a_chat_takes_its_copies_too(state, chat):
     assert chat.copies()
     state.delete_session(SID)
     assert chat.copies() == [] and not chat.path.exists() and other.exists() and state_file.notes(alice_home()) == []
+
+
+@pytest.mark.parametrize("front", [False, True], ids=["behind", "in front"])
+def test_an_emptied_chat_leaves_no_words(state, chat, front):
+    if front:
+        state.resume(SID)
+    chat.path.write_bytes(chat.good[:-50])
+    said = []
+    state.chat.ui.info = lambda text, level="": said.append(text)
+    assert state.clear_session(SID)["ok"]
+    assert chat.copies() == [] and sess.load(SID) == (SID, []) and said == [] and sess.rescued(SID) == ""
+
+
+def test_a_report_waits_until_its_chat_can_be_opened(state, chat, closed, monkeypatch):
+    import threading
+
+    closed(True)
+    threading.Timer(0.5, closed, [False]).start()
+    assert state.deliver(SID, "[Session finished] 'x': done") == ""
+    until_done(state, lambda: b"[Session finished] 'x'" in chat.path.read_bytes() and not state.running())
+    assert sess.load(SID)[1][:len(TURNS)] == TURNS
 
 
 def test_the_terminal_goes_on_and_says_it(chat, capsys, closed):

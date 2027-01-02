@@ -66,6 +66,8 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
 
     place = {"host": hosts.this_host(), "account": hosts.check_account(account or "") or hosts.account_id()}
     path = sessions_dir() / f"{session_id}.json"
+    if not _in_order(path):
+        state_file.settle(path)
     # The agent thread saves the session at every step, and UI requests (stop, switch chat, summarize) save it from
     # their own threads. Writing to a shared .json.tmp at once mixed the file (a corrupted session is skipped on
     # startup, so the chat disappears) or the second replace raised FileNotFoundError/PermissionError. Saves are queued;
@@ -77,10 +79,12 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
         if extra:
             body["extra"] = extra
         # Write to a temp file first, so a write interrupted mid-save doesn't corrupt the session.
-        if not _as_left(path) and not _looks_whole(path):
-            _replace_on_save(path, body)
-        else:
+        if _in_order(path):
             _left[str(path)] = _atomic_write(path, json.dumps(body, ensure_ascii=False, indent=1))
+        else:
+            _replace_on_save(path, body)
+        with _list_lock:
+            _rest.pop(str(path), None)  # two saves within one tick of the clock can have the same _file_sig
     return path
 
 
@@ -151,9 +155,14 @@ def _is_chat(data: Any) -> bool:
     return isinstance(data, dict) and isinstance(data.get("messages"), list)
 
 
-def _as_left(path: Path) -> bool:
+def _in_order(path: Path) -> bool:
+    """May a save write over it? Yes when this process left it so, or it isn't there, or it isn't damaged. Raises ChatClosed."""
     now = _file_sig(path)
-    return now == (0, 0) or now == _left.get(str(path))
+    if now == (0, 0) or now == _left.get(str(path)):
+        return True
+    if whole := _looks_whole(path):
+        _left[str(path)] = now
+    return whole
 
 
 def _looks_whole(path: Path) -> bool:
@@ -202,13 +211,16 @@ def _salvage(raw: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
             if not isinstance(key, str) or text[at:at + 1] != ":":
                 break
             at = gap(at + 1)
+            if key == "extra":  # the chat must not go on with more rights than it had, also when the rest of this is lost
+                mode = re.compile(r'"permission_mode": "([a-z]+)"').search(text, at)
+                rest["extra"] = {"permission_mode": mode[1]} if mode else {}
             if key != "messages" or text[at:at + 1] != "[":
                 rest[key], at = value(at)
                 continue
             at = gap(at + 1)
             while text[at:at + 1] != "]":
                 m, end = value(at)
-                if not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "tool", "system"):
+                if not _usable(m):
                     return rest, messages
                 messages.append(m)
                 at = gap(end)
@@ -216,6 +228,14 @@ def _salvage(raw: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
     except (ValueError, RecursionError):
         pass  # here the damage begins
     return rest, messages
+
+
+def _usable(m: Any) -> bool:
+    if not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "tool", "system"):
+        return False
+    calls = m.get("tool_calls") or []
+    return isinstance(calls, list) and all(isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("function"), dict)
+                                           and isinstance(c["function"].get("name"), str) for c in calls)
 
 
 def close_calls(messages: list[dict[str, Any]], text: str) -> None:
@@ -246,6 +266,7 @@ def _chat_file(path: Path) -> dict[str, Any]:
     except (ValueError, RecursionError):
         data = None
     if not _is_chat(data):
+        state_file.settle(path)
         try:
             with _save_lock:
                 data = state_file.when_calm(path, lambda: _mend(path))
@@ -267,9 +288,14 @@ def _mend(path: Path) -> dict[str, Any]:
     close_calls(messages, LOST_RESULT)
     n = len(messages)
     data: dict[str, Any] = {}
+    # How freely it may act is lost: it asks, as a new chat may be allowed more than this one was. A task has its mode beside it.
+    asks = bool(n) and not (isinstance(rest.get("extra"), dict) and rest["extra"].get("permission_mode")) and not isinstance(
+        (load_meta().get(path.stem) or {}).get("task"), dict)
+    if asks:
+        rest["extra"] = {**(rest["extra"] if isinstance(rest.get("extra"), dict) else {}), "permission_mode": "ask"}
 
     def write(copied: str) -> None:
-        data.update({**rest, "messages": [*messages, *_damage_told(n, copied)]})
+        data.update({**rest, "messages": [*messages, *_damage_told(n, copied, asks)]})
         state_file.put(path, data, over=raw, indent=1)
 
     state_file.replace_damaged(path, raw, write, n, alice_home(), told=True)
@@ -277,7 +303,7 @@ def _mend(path: Path) -> dict[str, Any]:
     return data
 
 
-def _damage_told(n: int, copied: str) -> list[dict[str, Any]]:
+def _damage_told(n: int, copied: str, asks: bool) -> list[dict[str, Any]]:
     """For the model, and what the user reads in the chat."""
     note = (f"{DAMAGE_NOTE} " + ("Only the messages above could be read; what came after them is lost to you." if n else
                                  "None of its messages could be read.")
@@ -286,6 +312,8 @@ def _damage_told(n: int, copied: str) -> list[dict[str, Any]]:
              "kept in ALICE's folder: {copy}", copy=f"{state_file.CHATS}/{copied}") if n else _(
              "The file of this chat was damaged and no message in it could be read. You can go on writing here. The damaged file is kept in "
              "ALICE's folder: {copy}", copy=f"{state_file.CHATS}/{copied}")
+    if asks:
+        said += "\n\n" + _("The permission mode of this chat was lost too, so ALICE asks before she acts here until you pick one.")
     return [{"role": "user", "content": note, "_kind": SYSTEM_NOTE, "_damaged": True}, {"role": "assistant", "content": said, "_damaged": True}]
 
 
@@ -323,8 +351,8 @@ def _replace_on_save(path: Path, body: dict[str, Any]) -> None:
     raw = b""
     try:
         state_file.when_calm(path, again)
-    except FileNotFoundError:  # taken away meanwhile
-        state_file.put(path, body, indent=1)
+    except FileNotFoundError:
+        return  # deleted meanwhile
     _left[str(path)] = _file_sig(path)
 
 
@@ -334,9 +362,14 @@ def rescued(session_id: str) -> str:
 
 
 def delete_copies(session_id: str) -> None:
-    """The user deletes the chat: its words go from the damaged copies too."""
-    for f in sessions_dir().glob(f"{glob.escape(session_id)}.json.damaged-*"):
-        f.unlink(missing_ok=True)
+    """The user deletes or empties the chat: its words go from the damaged copies too, and the next save makes none of what
+    stands in the file now."""
+    path = sessions_dir() / f"{session_id}.json"
+    with _save_lock, state_file.alone(path):  # not in the middle of a mend
+        for f in path.parent.glob(f"{glob.escape(path.name)}.damaged-*"):
+            f.unlink(missing_ok=True)
+        _left[str(path)] = _file_sig(path)
+        _rescued.pop(session_id, None)
 
 
 def damaged_now() -> list[Path]:
@@ -659,6 +692,8 @@ _rest: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
 
 def _keep_rest(path: Path, sig: tuple[int, int], data: dict[str, Any]) -> dict[str, Any]:
     rest = {k: v for k, v in data.items() if k != "messages"}
+    if abs(time.time_ns() - sig[0]) < 100_000_000:
+        return rest  # written just now: another write in the same tick of the clock would look the same
     with _list_lock:
         _rest.pop(str(path), None)
         _rest[str(path)] = (sig, rest)

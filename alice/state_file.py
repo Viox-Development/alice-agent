@@ -24,7 +24,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from typing import Any, TypeVar
 
@@ -78,7 +78,7 @@ def read(path: Path) -> bytes:
 
 
 @contextmanager
-def _alone(path: Path) -> Iterator[None]:
+def alone(path: Path) -> Iterator[None]:
     path.parent.mkdir(parents=True, exist_ok=True)
     with _threads, file_lock(path.parent / "state-files.lock"):
         yield
@@ -161,7 +161,7 @@ def when_calm(path: Path, do: Callable[[], T]) -> T:
     until = time.monotonic() + 2 * SETTLE + 1
     while True:
         try:
-            with _alone(path):
+            with alone(path):
                 return do()
         except _Writing:
             if time.monotonic() >= until:
@@ -178,8 +178,28 @@ def replace_damaged(path: Path, raw: bytes, write: Callable[[str], Any], kept: i
     """Keep a copy of the damaged file, note it in home for the user, then let write(name of the copy) put something in its
     place, with over=raw. told: the user hears of it elsewhere. Inside when_calm. Raises OSError when that isn't possible:
     then the file stays as it is."""
-    if abs(time.time() - path.stat().st_mtime) < SETTLE:
+    if _fresh(path):
         raise _Writing
+    # The chats have a lock of their own, but the notes are those of all files. (Not twice: it would wait for itself.)
+    with nullcontext() if home == path.parent else alone(home / NOTES):
+        _replace(path, raw, write, kept, home, told)
+
+
+def _fresh(path: Path) -> bool:
+    return abs(time.time() - path.stat().st_mtime) < SETTLE
+
+
+def settle(path: Path) -> None:
+    """Wait until a file that looks damaged is at rest, for a caller that is about to take a lock others wait for."""
+    until = time.monotonic() + SETTLE
+    try:
+        while _fresh(path) and time.monotonic() < until:
+            time.sleep(0.05)
+    except OSError:
+        pass  # gone, or closed: the caller finds out
+
+
+def _replace(path: Path, raw: bytes, write: Callable[[str], Any], kept: int, home: Path, told: bool) -> None:
     noted = {n["copy"]: n for n in _notes(home, to_change=True)}
     copy = ""
     for old in path.parent.glob(_copy_name(path, "*")):
@@ -369,7 +389,7 @@ def untold(home: Path) -> list[str]:
     if not (home / NOTES).exists() or not new(_notes(home)):
         return []
     try:
-        with _alone(home / NOTES):
+        with alone(home / NOTES):
             rows = _notes(home, to_change=True)
             say = new(rows)
             put(home / NOTES, [{**n, "told": True} if n in say else n for n in rows])
