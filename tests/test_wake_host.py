@@ -128,7 +128,7 @@ def test_one_that_waits_for_room_is_dropped_when_it_is_paused_and_kept_by_the_wa
                                                                                 "try again when one finishes".format(n=state.MAX_BACKGROUND)))
 
     def sleep(_s):
-        assert state._on_the_way and state._unheard() == []  # wakes.json has it: not in the chat's next message too
+        assert state._on_the_way == []  # wakes.json has it: not in the chat's next message too
         w.enabled = False
 
     monkeypatch.setattr("alice.app.server.time.sleep", sleep)
@@ -142,6 +142,7 @@ def test_a_new_task_gets_the_job_and_reports_to_the_chat(state):
     sess.save(state.sid, [{"role": "system", "content": ""}, {"role": "user", "content": "x"}], state.ctx.cwd, {})
     assert state.wakes.act(w, [], wk.message(w, [Happening("command", "get", "ok", code=0)])) == ""
     task = next(s for s, m in sess.load_meta().items() if isinstance(m.get("task"), dict))
+    assert w.state["started"] == [task]  # its end does not wake this one again
     assert sess.load_meta()[task]["task"]["parent"] == state.sid and sess.load_meta()[task]["title"] == "after the download"
     until(lambda: (sess.sessions_dir() / f"{task}.json").exists())
     first = next(m for m in sess.load(task)[1] if m["role"] == "user")["content"]
@@ -158,6 +159,7 @@ def test_a_notification_needs_no_model_and_a_deleted_chat_wakes_nobody(state, mo
     assert news == [("The tests pass", "The tests pass pytest", "info")]
     gone = state.wakes.wakes.add(Wake("command", "x", sid="20260101-000000-gone"))
     assert state.wakes.act(gone, [], "x") == "" and state.wakes.wakes.get(gone.id) is None
+    assert news.pop() == ("ALICE could not be woken", "x: its chat was deleted", "warn")
     assert state.delete_session(state.sid)["ok"] and state.wakes.wakes.of(state.sid) == []
 
 
@@ -172,6 +174,35 @@ def test_the_question_goes_to_the_decider_and_the_mode_comes_from_the_core(state
     assert wake_host.mode() == "flight"
     monkeypatch.setattr(service, "read_state", lambda: {"mode": "flight", "running": False})  # it ended during a game
     assert wake_host.mode() == "normal"
+
+
+def test_the_notification_comes_at_night_and_in_a_game_too(state, monkeypatch):
+    from alice.core import notify
+    from alice.core.modes import DEFAULT_POLICIES, Policy
+    from alice.core.store import Store
+
+    shown = []
+    monkeypatch.setattr(notify, "ACTIVE", None)  # the notifiers below put themselves there
+    monkeypatch.setattr(notify, "desktop_notify", lambda n: shown.append(n.body) or True)
+    store = Store(state.ctx.cwd / "core.db")
+    for mode in ("quiet", "flight"):
+        notify.Notifier(store, lambda mode=mode: Policy(mode, **DEFAULT_POLICIES[mode]))
+        assert state.reply_notify.news(sid="", title="The download is there", text=mode) is True
+    store.close()
+    assert shown == ["quiet", "flight"]
+
+
+def test_one_made_in_settings_goes_to_the_main_chat_or_the_one_in_front(state, monkeypatch):
+    from alice import work
+
+    w = state.wakes.wakes.add(Wake("command", "x"))
+    assert state.wakes.act(w, [], "[Wake #1] x") == "" and state.sent[-1][0] == state.sid  # no main chat yet
+    sess.save("20270101-000000-main", [{"role": "system", "content": ""}, {"role": "user", "content": "x"}], state.ctx.cwd, {})
+    work.set_main("20270101-000000-main")
+    assert state.wakes.act(w, [], "[Wake #1] x") == "" and state.sent[-1][0] == "20270101-000000-main"
+    state.deleted_sids.add("20270101-000000-main")
+    assert state.wakes.act(w, [], "[Wake #1] x") == "" and state.sent[-1][0] == state.sid
+    assert state.wakes.wakes.get(w.id) is w
 
 
 def test_each_chat_can_reach_the_wakes(state):

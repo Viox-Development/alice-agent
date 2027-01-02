@@ -30,8 +30,7 @@ def made(tmp_path):
     def make(kind="wake", reply=""):
         wakes = Wakes(lambda *a: "", lambda *a: None, path=tmp_path / "w.json")
         wakes.sync = True
-        return Automations(Router(kind, reply), rules_path=tmp_path / "r.json", tasks_path=tmp_path / "t.json", wakes=wakes,
-                           main_chat=lambda: SID), wakes
+        return Automations(Router(kind, reply), rules_path=tmp_path / "r.json", tasks_path=tmp_path / "t.json", wakes=wakes), wakes
 
     return make
 
@@ -44,7 +43,7 @@ def test_a_sentence_is_shown_first_and_saved_when_the_user_agrees(made, tmp_path
     assert v["text"] == "when a zip arrives, unpack it" and v["then"] == "starts a task" and v["only_if"] == "you are not in a game" and v["every"]
     assert a.action("wake_add", {"wake": r["wake"]}) == {"ok": True}
     w, = wakes.rows
-    assert w.sid == SID and w.target.endswith("*.zip") and a.view()["wakes"][0]["id"] == w.id
+    assert w.sid == "" and w.target.endswith("*.zip") and a.view()["wakes"][0]["id"] == w.id
 
 
 @pytest.mark.parametrize("reply, why", [("no idea", "Couldn't read this"), ({"on": "moon", "task": "x"}, "unknown event"), ({"on": "file", "task": "x"}, "needs a path")])
@@ -81,6 +80,9 @@ def test_pause_delete_and_undo(made):
     gone = a.action("wake_rm", {"id": w.id})
     assert wakes.rows == [] and a.action(gone["undo"].pop("action"), gone["undo"])["ok"]
     assert wakes.rows[0].id == w.id and "waiting" not in wakes.rows[0].state
+    w.state.update(going=[{"kind": "command"}], going_left=1, tries=3)  # deleted while it was being done
+    gone = a.action("wake_rm", {"id": w.id})
+    assert a.action(gone["undo"].pop("action"), gone["undo"])["ok"] and not {"going", "going_left", "tries"} & set(wakes.rows[0].state)
     for action in ("wake_rm", "wake_enable", "wake_test"):
         assert a.action(action, {"id": "nope"}) == {"ok": False, "error": "this one is gone already"}
 

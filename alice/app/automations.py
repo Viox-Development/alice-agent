@@ -16,7 +16,7 @@ import sys
 from dataclasses import asdict
 from datetime import datetime
 from pathlib import Path
-from typing import Any, Callable
+from typing import Any
 
 from alice import hosts
 from alice.core.rules import Rule, RuleSet, fmt_duration, parse_rule
@@ -127,9 +127,9 @@ def sentence_kind(text: str, router) -> str:
 
 class Automations:
     def __init__(self, router: Any, cfg: Any = None, rules_path: Path | None = None, tasks_path: Path | None = None,
-                 wakes: Any = None, main_chat: Callable[[], str] = lambda: ""):
+                 wakes: Any = None):
         self.router, self.cfg = router, cfg
-        self.wakes, self.main_chat = wakes, main_chat  # alice/core/wakes.py, and the chat one made here belongs to
+        self.wakes = wakes  # alice/core/wakes.py
         self.rules_path, self.tasks_path = rules_path, tasks_path
 
     def view(self) -> dict[str, Any]:
@@ -168,17 +168,17 @@ class Automations:
             return _unreadable(_("a job for when something happens"), e)
         if not isinstance(data, dict):
             return _unreadable(_("a job for when something happens"), ValueError(str(res.text)[:200]))
-        w = built({"then": "new_chat", **data, "description": text}, self.main_chat())
-        if w.target and unknown(self.wakes, w):
-            return {"ok": False, "error": _("{name} can't be looked at. Check its name and the connection.", name=w.target)}
+        w = built({"then": "new_chat", **data, "description": text})
+        if unknown(self.wakes, w):
+            return {"ok": False, "error": _("{name} can't be looked at. Check its name and the connection.", name=w.target or _("a feed"))}
         return {"ok": True, "wake": asdict(w), "view": wake_view(w)}
 
     def _wake_add(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice.core.wakes import Wake
 
         w = Wake.from_dict(dict(d.get("wake") or {}))
-        w.sid = w.sid or self.main_chat()
-        w.state.pop("waiting", None)  # one put back by Undo starts anew
+        for k in ("waiting", "left_out", "going", "going_left", "again", "tries", "yes"):
+            w.state.pop(k, None)  # one put back by Undo starts anew
         old = dict(d.get("replace") or {})  # a rule or a task that was edited until it became one of these
         self.wakes.add(w)
         if old.get("kind") == "rule":

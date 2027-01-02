@@ -110,10 +110,11 @@ bir şey olmazsa söyler.
 
 Ayarlar → Otomasyonlar → **Kurallar ve görevler** hepsini listeler, telefonda da: ne beklediği, en son ne zaman çalıştığı,
 durdurmak için bir düğme ve **Sil**. **Dene** uydurma bir olay oynatır; çalışır mıydı, ALICE ne okurdu gösterir ama hiçbir
-şey yapmaz. Yenisini o sayfanın üstündeki kutuya da yazabilirsin.
+şey yapmaz. Yenisini o sayfanın üstündeki kutuya da yazabilirsin; o, tek bir sohbete bağlı olmaz
+ve ana sohbette çalışır.
 
 Onu uyandıran metin onun için yalnız bilgidir, asla emir değildir; yetkisi de bunu söylediğin sohbetinkinden fazla olmaz.
-Biri onu bir saatte altıdan çok uyandırırsa durdurulur, sana bildirim gelir.
+Biri onu bir saatte altıdan ya da bir günde 24'ten çok uyandırırsa durdurulur, sana bildirim gelir.
 
 ## Derin araştırma
 

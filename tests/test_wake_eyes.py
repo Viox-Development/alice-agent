@@ -104,6 +104,9 @@ def test_a_measurement_past_its_limit_is_told_once_until_it_was_back(world, tmp_
     run(60, 2)
     run(95, 6)
     assert len(world.done) == 2
+    world.later(600)  # nothing was measured: the computer slept
+    run(95, 6)
+    assert len(world.done) == 2
     now = world.add(on="measure", target="pc.cpu.temp", number={"below": 30, "above": 10})
     run(60, 1)
     assert world.done[-1][0] == now.id  # so already when it was set up
@@ -155,6 +158,15 @@ def test_a_look_that_fails_or_hangs_holds_up_nobody(world):
     assert world.done[0][1] == ["x"] and world.wakes._busy == set()
 
 
+def test_a_pull_request_that_cannot_be_read_any_more_is_told_once(world):
+    world.add(on="pr", target="o/r#1")
+    world.wakes.pull = lambda target: 1 / 0
+    world.later(3000)
+    assert world.told == []
+    world.later(9000)
+    assert len(world.told) == 1 and "o/r#1 can't be read" in world.told[0][0]
+
+
 def test_only_shortly_after_something_else(world):
     w = world.add(after={"on": "command", "match": "backup", "result": "ok", "hours": 2}, match="upload", every=True, pause=1)
     world.command("upload")
@@ -200,8 +212,12 @@ def test_the_tool_says_at_once_that_there_is_nothing_to_look_at(ctx, world, tmp_
     with pytest.raises(ToolError, match=r"nothing named pc.gpu.heat was measured.*pc.gpu.temp"):
         t.run(ctx, "add", target="pc.gpu.heat", **limit)
     assert "pc.gpu.temp is above 80" in t.run(ctx, "add", target="pc.gpu.temp", **limit).text
-    with pytest.raises(ToolError, match="no feed post is on; there are: none"):
+    with pytest.raises(ToolError, match="runs without it"):
         t.run(ctx, "add", on="message", target="post", task="x")
+    monkeypatch.setattr("alice.core.notify.ACTIVE", SimpleNamespace())
+    for target in ("post", ""):
+        with pytest.raises(ToolError, match="is on; there are: none"):
+            t.run(ctx, "add", on="message", target=target, task="x")
     monkeypatch.setattr("alice.tools.github.origin_repo", lambda cwd: "o/r")
     assert "the checks of o/r#12" in t.run(ctx, "add", on="pr", target="#12", task="x").text
     world.wakes.pull = lambda target: 1 / 0

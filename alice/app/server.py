@@ -2544,17 +2544,13 @@ class AppState:
         for c in chats:
             self._keep_unread(c)
         shown = {c.sid for c in chats}
-        for sid in {s for s, _text in self._unheard()} - shown:
+        for sid in {s for s, _text in list(self._on_the_way)} - shown:
             self._keep_for_closed(sid)
         for c in chats:
             c.close(wait=10 if c is self.chat else 2)
         from alice.mcp import close_all
 
         close_all(self._mcp_servers)
-
-    def _unheard(self) -> list[tuple[str, str]]:
-        """Reports still on their way. Not what a wake brings: that stays with the wake and comes at the next start."""
-        return [(s, t) for s, t in list(self._on_the_way) if not t.startswith("[Wake #")]
 
     def _keep_for_closed(self, sid: str) -> None:
         """The same for a chat that isn't open: its report was waiting for room."""
@@ -2563,7 +2559,7 @@ class AppState:
             return
         extra = sess.load_extra(sid)
         before = extra.get("waiting")
-        extra["waiting"] = [*(before if isinstance(before, list) else []), *(t[:20_000] for s, t in self._unheard() if s == sid)][-20:]
+        extra["waiting"] = [*(before if isinstance(before, list) else []), *(t[:20_000] for s, t in list(self._on_the_way) if s == sid)][-20:]
         try:
             sess.save(sid, [{"role": "system", "content": ""}, *loaded[1]], Path(sess.load_cwd(sid) or self.ctx.cwd), extra)
         except OSError:
@@ -2572,7 +2568,7 @@ class AppState:
     def _keep_unread(self, chat: Chat) -> None:
         """ALICE closes: a report that is still on its way to this chat, and a command that ends with ALICE, are told with
         the chat's next message."""
-        notes = [text for sid, text in self._unheard() if sid == chat.sid]
+        notes = [text for sid, text in list(self._on_the_way) if sid == chat.sid]
         notes += [f"[Command pid={p.pid} was ended because ALICE closed]\n{p.command[:300]}"
                   for p in list(chat.ctx.state.get("bg_procs", {}).values()) if p.notify and p.popen.poll() is None]
         if notes:
@@ -3576,9 +3572,7 @@ class AppState:
         if self._automations is None:
             from alice.app.automations import Automations
 
-            from alice import work
-
-            self._automations = Automations(self.router, self.cfg, wakes=self.wakes.wakes, main_chat=lambda: work.main_sid() or self.sid)
+            self._automations = Automations(self.router, self.cfg, wakes=self.wakes.wakes)
         return self._automations
 
     _system = None
@@ -4861,10 +4855,12 @@ class AppState:
         """Message to chat from background (watch event, detached session result): steered into work if chat is running,
         starts a new turn if idle. Retries a few times if turn finishes at that exact moment. Empty: delivered.
         still: asked before each try; once it says no, the answer is "dropped" (a wake that was paused meanwhile)."""
+        if still is not None:  # the wake keeps it until it is delivered (alice/core/wakes.py): not in the chat's next message too
+            return self._deliver(sid, text, tries, still)
         mine = (sid, text)
         self._on_the_way.append(mine)
         try:
-            return self._deliver(sid, text, tries, still)
+            return self._deliver(sid, text, tries)
         finally:
             self._on_the_way.remove(mine)
 

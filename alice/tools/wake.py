@@ -87,8 +87,19 @@ class WakeTool(Tool):
             try:
                 return built(args).describe()
             except ValueError:
-                pass  # the call itself says what is wrong
+                return f"add {args.get('on') or ''}: {args.get('task') or ''}"[:300]
         return f"{args.get('action')} {args.get('id') or ''}".strip()
+
+    def summary_for(self, ctx: ToolContext, args: dict[str, Any]) -> str:
+        """What the user approves: in full, or the call is refused before they are asked."""
+        if args.get("action") == "add":
+            try:
+                return built(_pr(ctx, args), str(ctx.state.get("session_id") or "")).describe()
+            except ValueError as e:
+                raise ToolError(str(e)) from e
+        wakes = ctx.state.get("wakes")
+        w = wakes.get(str(args.get("id") or "")) if isinstance(wakes, Wakes) else None
+        return self.summary(args) + (f": {w.describe()}" if w is not None else "")
 
     def run(self, ctx: ToolContext, action: str, id: str = "", sample: str = "", sample_code: int = 0,  # noqa: A002
             **args: Any) -> ToolResult:
@@ -109,19 +120,15 @@ class WakeTool(Tool):
         w = wakes.get(id) if id and action == "test" else None
         if id and action == "test" and w is None:
             raise ToolError(f"there is no wake {id}")
-        if args.get("on") == "pr" and "/" not in str(args.get("target") or "/"):
-            from alice.tools.github import origin_repo
-
-            args["target"] = f"{origin_repo(ctx.cwd) or ''}#{str(args['target']).lstrip('#')}"
         try:
-            w = w or built(args, sid)
+            w = w or built(_pr(ctx, args), sid)
         except ValueError as e:
             raise ToolError(str(e)) from e
         if action == "test":
             return ToolResult(wakes.test(w, Happening(w.on, "", sample, w.sid, w.target.lstrip("#"),
                                                       sample_code == 0 if w.on in ENDS else None,
                                                       sample_code if w.on == "command" else None)))
-        if w.target and (gone := _gone(ctx, w, w.target.lstrip("#")) or unknown(wakes, w)):
+        if gone := (_gone(ctx, w, w.target.lstrip("#")) if w.target else "") or unknown(wakes, w):
             raise ToolError(gone)
         if w.on == "file":
             w.target = str(ctx.resolve(w.target))
@@ -130,6 +137,15 @@ class WakeTool(Tool):
         except ValueError as e:
             raise ToolError(str(e)) from e
         return ToolResult(f"wake {w.id} is set up. {w.describe()}. It waits until {time.strftime('%Y-%m-%d', time.localtime(w.until))}.")
+
+
+def _pr(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
+    """'#12' is a pull request of the folder's repository."""
+    if args.get("on") != "pr" or "/" in str(args.get("target") or "/"):
+        return args
+    from alice.tools.github import origin_repo
+
+    return {**args, "target": f"{origin_repo(ctx.cwd) or ''}#{str(args['target']).lstrip('#')}"}
 
 
 def _gone(ctx: ToolContext, w: Wake, target: str) -> str:
@@ -152,10 +168,13 @@ def _gone(ctx: ToolContext, w: Wake, target: str) -> str:
 def unknown(wakes: Wakes, w: Wake) -> str:
     """Why there is nothing to look at: said now, not after 30 days of waiting."""
     if w.on == "message":
+        from alice.core import notify
         from alice.core.feeds import load_feeds
 
+        if notify.ACTIVE is None:
+            return "feeds run in the background core, and this ALICE runs without it: nothing they bring reaches her here"
         names = [f.name for f in load_feeds()[0] if f.enabled]
-        return "" if w.target in names else f"no feed {w.target} is on; there are: {', '.join(names) or 'none'} (feeds tool)"
+        return "" if w.target in names or (names and not w.target) else f"no feed {w.target or 'at all'} is on; there are: {', '.join(names) or 'none'} (feeds tool)"
     if w.on == "measure" and not wakes.measured.keys(w.target):
         return f"nothing named {w.target} was measured in the last hour; there are: {', '.join(wakes.measured.keys()[:60]) or 'none (the core is off)'}"
     if w.on == "pr":

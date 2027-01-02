@@ -57,7 +57,12 @@ def files(w: Wake, seen: dict[str, Any], now: float) -> list[Happening]:
 def look_at(pattern: str) -> dict[str, list[float]]:
     """The files of a path or pattern with when and how large they were written. A folder: what is in it."""
     path = os.path.expanduser(pattern)
-    names = glob.glob(os.path.join(glob.escape(path), "*")) if os.path.isdir(path) else glob.glob(path)
+    if os.path.isdir(path):
+        names = glob.glob(os.path.join(glob.escape(path), "*"))
+    elif os.path.exists(path) or not re.search(r"[*?]", path):  # the brackets in "report [final].txt" are its name
+        names = [path]
+    else:
+        names = glob.glob(path, recursive=True)
     out: dict[str, list[float]] = {}
     for name in sorted(names):
         if name.lower().endswith(UNFINISHED) or os.path.basename(name).startswith("~$"):
@@ -66,9 +71,15 @@ def look_at(pattern: str) -> dict[str, list[float]]:
             st = os.stat(name)
         except OSError:
             continue
-        if not os.path.isdir(name):
+        if not os.path.isdir(name) and (st.st_size or not _coming(name)):
             out[name] = [st.st_mtime, float(st.st_size)]
     return out
+
+
+def _coming(name: str) -> bool:
+    """An empty file whose content is still on its way: Firefox writes game.zip (empty) next to game.x1y2.zip.part."""
+    folder, base = os.path.split(name)
+    return any(n.lower().endswith(UNFINISHED) for n in glob.glob(os.path.join(glob.escape(folder), glob.escape(base.split(".")[0]) + "*")))
 
 
 # ------------------------------------------------------------------------------------------- programs
@@ -115,19 +126,22 @@ class Measured:
     def keys(self, pattern: str = "*") -> list[str]:
         return [k for k in self.store().keys(since=time.time() - 3600) if fnmatch.fnmatchcase(k, pattern)]
 
-    def __call__(self, w: Wake, now: float) -> dict[str, float]:
-        """The measurements that are past the limit, and have been for so long."""
-        from alice.core.rules import Rule, holds
+    def __call__(self, w: Wake, now: float) -> dict[str, float | None]:
+        """The measurements that are past the limit, and have been for so long; None for one that is not past it. One that
+        was not measured lately (ALICE was off, the computer slept) is left out: nothing can be said of it."""
+        from alice.core.rules import FRESH, OPS, Rule, holds
 
         store = self.store()
         limits = [(">", w.number["above"])] if w.number.get("above") is not None else []
         limits += [("<", w.number["below"])] if w.number.get("below") is not None else []
         keys = [k for k in store.keys(since=now - 3600) if fnmatch.fnmatchcase(k, w.target)] if re.search(r"[*?[]", w.target) else [w.target]
-        out: dict[str, float] = {}
+        out: dict[str, float | None] = {}
         for key in keys:
             found = [holds(store, Rule(key, op, limit, "x", duration=w.minutes * 60), key, now) for op, limit in limits]
             if found and all(v is not None for v in found):
                 out[key] = float(found[0] or 0.0)
+            elif (last := store.last(key)) and last[1] is not None and now - last[0] <= FRESH and not all(OPS[op](last[1], x) for op, x in limits):
+                out[key] = None
         return out
 
     def close(self) -> None:
@@ -136,12 +150,12 @@ class Measured:
             self._store = None
 
 
-def measures(w: Wake, seen: dict[str, Any], past: dict[str, float]) -> list[Happening]:
-    """Told once when it passes the limit, and again only after it was back."""
+def measures(w: Wake, seen: dict[str, Any], past: dict[str, float | None]) -> list[Happening]:
+    """Told once when it passes the limit, and again only after it was seen to be back."""
     before = seen.get("past") or []
-    seen["past"] = sorted(past)
+    seen["past"] = sorted({k for k in before if k not in past} | {k for k, v in past.items() if v is not None})
     for_long = f" for {w.minutes:g} minutes" if w.minutes else ""
-    return [Happening("measure", k, f"{k} = {v:g}{for_long}", key=k) for k, v in past.items() if k not in before]
+    return [Happening("measure", k, f"{k} = {v:g}{for_long}", key=k) for k, v in past.items() if v is not None and k not in before]
 
 
 # ------------------------------------------------------------------------------------------- pull requests

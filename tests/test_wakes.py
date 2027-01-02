@@ -4,6 +4,7 @@ model is called."""
 from __future__ import annotations
 
 import os
+import threading
 import time
 from datetime import datetime
 from types import SimpleNamespace
@@ -462,6 +463,102 @@ def test_of_two_alices_one_looks_after_them(tmp_path, monkeypatch):
         second.stop()
 
 
+def test_a_slow_circle_is_paused_too_and_a_notification_is_none(world):
+    w = world.add(every=True, pause=15)
+    told = world.add(every=True, pause=15, then="notify")
+    for _i in range(40):
+        world.command("what it does starts it again")
+        world.later(1200)
+    assert w.status() == "circle" and sum(d[0] == w.id for d in world.done) == 24 and "24 times in a day" in world.told[0][1]
+    assert told.status() == "on" and len(world.told) == 1
+
+
+def test_a_task_it_started_does_not_wake_it_again(world):
+    w = world.add(on="task", every=True, pause=1, then="new_chat", task="Review it")
+    world.wakes.started(w, "review")
+    world.again()
+    world.wakes.offer(Happening("task", "a review", "", SID, "review", True))
+    world.later(70)
+    assert world.done == []
+    world.wakes.offer(Happening("task", "the work", "", SID, "work", True))
+    world.later(70)
+    assert world.done[0][1] == ["the work"]
+
+
+def test_one_made_in_settings_hears_every_chat_and_outlives_them(world):
+    w = world.add(sid="", every=True, pause=1)
+    assert world.command("a", sid="one") is False  # the chat still gets its own report
+    world.wakes.drop_chat("one")
+    world.command("b", sid="two")
+    world.later(10)
+    assert world.done[0][1] == ["a", "b"] and w.when() == "a background command ends"
+
+
+def test_what_comes_a_moment_before_its_after_counts(world):
+    world.add(match="upload", after={"on": "command", "match": "render", "hours": 1}, every=True, pause=1)
+    world.command("upload 1")
+    world.later(5)
+    world.command("render")
+    world.later(10)
+    assert world.done[0][1] == ["upload 1"]
+    w = world.add(match="upload", after={"on": "command", "match": "backup", "hours": 1})
+    world.command("upload 2")
+    world.later(60)
+    world.command("backup")
+    world.later(10)
+    assert w.status() == "on" and "waiting" not in w.state  # that was long before
+
+
+def test_a_result_that_did_not_count_is_not_the_last_time(world):
+    world.add(result="ok", number={"pattern": r"(?<=score )([\d.]+)", "better": "higher"}, every=True, pause=1)
+    for score, code in ((0.8, 0), (0.99, 1), (0.9, 0)):
+        world.command(text=f"score {score}", code=code)
+        world.later(70)
+    assert len(world.done) == 2
+
+
+def test_alice_closes_while_one_waits_for_room(tmp_path, monkeypatch):
+    monkeypatch.setattr(wk, "GATHER", 0.0)
+    monkeypatch.setattr(wk, "LOOK", 0.02)
+    path, tried, done = tmp_path / "w.json", threading.Event(), []
+
+    def act(w, events, text):
+        tried.set()
+        while first.wanted(w):
+            time.sleep(0.01)
+        return wk.DROPPED
+
+    first = Wakes(act, lambda *a: None, path=path)
+    first.back = lambda *a: done.append("back")
+    first.start()
+    w = first.add(Wake("command", "x", sid=SID))
+    first.offer(Happening("command", "y", sid=SID, ok=True))
+    assert tried.wait(10)
+    second = Wakes(lambda *a: done.append("done") or "", lambda *a: None, path=path)  # made while the first still ran
+    first.stop()
+    assert not first.mine and not first.working and first.offer(Happening("command", "z", sid=SID)) is False
+    second.start()
+    end = time.time() + 10
+    while not done and time.time() < end:
+        time.sleep(0.01)
+    second.stop()
+    assert done == ["done"] and second.get(w.id).status() == "done"
+    first._save()  # too late: it is no longer its file
+    assert Wakes(act, lambda *a: None, path=path).get(w.id).status() == "done"
+
+
+def test_a_command_that_ended_with_alice_is_not_waited_for(tmp_path):
+    told = []
+    first = Wakes(lambda *a: "", lambda *a: told.append(a), path=tmp_path / "w.json")
+    gone, kept = first.add(Wake("command", "x", target="99", sid=SID)), first.add(Wake("command", "x", sid=SID))
+    again = Wakes(lambda *a: "", lambda *a: told.append(a), path=tmp_path / "w.json")
+    again.sync = True
+    again.start()
+    again.stop()
+    assert again.get(gone.id).status() == "over" and again.get(kept.id).status() == "on"
+    assert len(told) == 1 and "ended when ALICE closed" in told[0][1]
+
+
 # ------------------------------------------------------------------------------------------------ the tool
 @pytest.fixture
 def ctx(workdir, world):
@@ -473,7 +570,7 @@ def ctx(workdir, world):
 def test_the_tool_sets_one_up_lists_it_and_takes_it_away(ctx, world):
     t = WakeTool()
     args = {"action": "add", "on": "command", "match": "pytest", "result": "fail", "task": "Look at why", "days": 2}
-    assert t.summary(args) == "When a background command of this chat ends (pytest), only if it failed: ALICE goes on in this chat: Look at why (once)"
+    assert t.summary_for(ctx, args) == "When a background command of this chat ends (pytest), only if it failed: ALICE goes on in this chat: Look at why (once)"
     out = t.run(ctx, **args).text
     w, = world.wakes.rows
     assert w.id in out and w.sid == SID and abs(w.until - time.time() - 2 * 86400) < 60
@@ -527,6 +624,18 @@ def test_one_that_makes_alice_act_is_confirmed_and_plan_mode_sets_up_none(ctx):
     assert Permissions("plan").decide(t, add, ctx) == "deny"
 
 
+def test_the_user_sees_what_they_approve(ctx, world, monkeypatch):
+    t = WakeTool()
+    monkeypatch.setattr("alice.tools.github.origin_repo", lambda cwd: "o/r")
+    add = {"action": "add", "on": "pr", "target": "#12", "task": "Fix it and push"}
+    assert "o/r#12" in t.summary_for(ctx, add) and "Fix it and push" in t.summary_for(ctx, add)
+    monkeypatch.setattr("alice.tools.github.origin_repo", lambda cwd: None)
+    with pytest.raises(ToolError, match="owner/repo#12"):
+        t.summary_for(ctx, add)
+    w = world.add(task="Delete the old ones")
+    assert "Delete the old ones" in t.summary_for(ctx, {"action": "resume", "id": w.id}) and t.summary_for(ctx, {"action": "list"}) == "list"
+
+
 def test_outside_the_app_it_says_so(workdir):
     with pytest.raises(ToolError, match="only in the app"):
         WakeTool().run(ToolContext(cwd=workdir, config=make_config({"brain": ["a:m"]})), "list")
@@ -543,6 +652,18 @@ def test_look_at_leaves_out_what_is_not_finished(tmp_path):
     (tmp_path / "sub").mkdir()
     assert list(eyes.look_at(str(tmp_path))) == [str(tmp_path / "a.txt")] == list(eyes.look_at(str(tmp_path / "*.txt")))
     assert eyes.look_at(str(tmp_path / "none")) == {} and os.path.exists(tmp_path)
+
+
+def test_look_at_waits_for_firefox_and_finds_deep_and_odd_names(tmp_path):
+    (tmp_path / "a" / "b").mkdir(parents=True)
+    (tmp_path / "game.zip").touch()
+    (tmp_path / "game.x1y2.zip.part").write_bytes(b"123")
+    (tmp_path / "empty.zip").touch()
+    for n in ("a/b/deep.zip", "report [final].txt"):
+        (tmp_path / n).write_text("x", encoding="utf-8")
+    assert list(eyes.look_at(str(tmp_path / "*.zip"))) == [str(tmp_path / "empty.zip")]
+    assert str(tmp_path / "a" / "b" / "deep.zip") in eyes.look_at(str(tmp_path / "**" / "*.zip"))
+    assert len(eyes.look_at(str(tmp_path / "report [final].txt"))) == 1
 
 
 def test_a_listener_that_breaks_does_not_stop_the_report():

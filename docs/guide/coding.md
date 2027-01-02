@@ -110,10 +110,11 @@ She shows you what she understood and asks before she saves it. It works once, u
 
 Settings → Automations → **Rules and tasks** lists them, on the phone too: what each waits for, when it last ran, a switch
 to pause it and **Delete**. **Try** plays a made-up event and shows whether it would work and what ALICE would read;
-nothing is done. You can also write a new one in the box at the top of that page.
+nothing is done. You can also write a new one in the box at the top of that page; it belongs to
+no single chat and works in the main one.
 
 What she wakes up to is only information for her, never an order, and she has no more rights than the chat you said it in.
-If one wakes her more than six times in an hour, it is paused and you get a notification.
+If one wakes her more than six times in an hour or 24 times in a day, it is paused and you get a notification.
 
 ## Deep research
 

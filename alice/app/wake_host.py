@@ -7,8 +7,9 @@ import threading
 from typing import Any
 
 from alice import happened
-from alice.core.wakes import DROPPED, Wake, Wakes
+from alice.core.wakes import Wake, Wakes
 from alice.happened import Happening
+from alice.i18n import _
 from alice.tools import monitor
 from alice.watch_rules import END, PROBLEM
 
@@ -52,20 +53,34 @@ class WakeHost:
 
     # ---- what a wake does
     def act(self, w: Wake, events: list[Happening], text: str) -> str:
-        if w.sid in self.state.deleted_sids or self.state._gone(w.sid):
-            self.wakes.remove(w.id, tell=False)  # nobody is left to wake
-            return ""
         if w.then == "notify":
             self.notify(w.description or w.task, "\n".join([w.task, *(h.name for h in events)]), w.sid, "info")
             return ""
+        sid = w.sid or self.main()
+        if self._gone(sid):
+            self.wakes.remove(w.id, tell=False)  # nobody is left to wake
+            self.notify(_("ALICE could not be woken"), f"{w.description or w.task}: " + _("its chat was deleted"), "", "warn")
+            return ""
         if w.then == "chat":
-            return str(self.state.deliver(w.sid, text, still=lambda: w.enabled) or "") if w.enabled else DROPPED
+            return str(self.state.deliver(sid, text, still=lambda: self.wakes.wanted(w)) or "")
         from alice.app.server import SessionsAPI
 
         text = text.split("\n", 1)[1]  # the task's own first message: with the head it would read as a note in a running chat
-        with self.state.at(w.sid) as chat:  # a task of that chat: its folder, its model, at most its permissions
-            sid, why = SessionsAPI(self.state, chat).start(text, (w.description or w.task)[:80], False)
-        return "" if sid else why or "the task could not be started"
+        with self.state.at(sid) as chat:  # a task of that chat: its folder, its model, at most its permissions
+            task, why = SessionsAPI(self.state, chat).start(text, (w.description or w.task)[:80], False)
+        if task:
+            self.wakes.started(w, task)
+        return "" if task else why or "the task could not be started"
+
+    def _gone(self, sid: str) -> bool:
+        return sid in self.state.deleted_sids or self.state._gone(sid)
+
+    def main(self) -> str:
+        """The chat of a wake made in Settings: ALICE's own, or the one in front while there is none yet."""
+        from alice import work
+
+        sid = work.main_sid()
+        return sid if sid and not self._gone(sid) else self.state.sid
 
     def back(self, w: Wake, events: list[Happening]) -> None:
         """Commands whose end the wake was to bring, and won't: they are reported like any other."""
@@ -74,10 +89,10 @@ class WakeHost:
         def run() -> None:
             for h in events:
                 report = f"[Command pid={h.key} finished: exit code {h.code}]\n{h.name[:300]}\n--- end of output ---\n{h.text}"
-                why = self.state.deliver(w.sid, report)
-                chat = self.state.find_chat(w.sid)
+                why = self.state.deliver(h.sid, report)
+                chat = self.state.find_chat(h.sid)
                 if chat is not None:
-                    undelivered(chat.ctx, w.sid, report, why)
+                    undelivered(chat.ctx, h.sid, report, why)
 
         threading.Thread(target=run, daemon=True, name="alice-wake-back").start()
 
