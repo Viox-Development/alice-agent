@@ -148,6 +148,50 @@ def test_silence_goes_on_counting_while_alice_is_away_and_is_told_once(workdir):
     assert w.guard.silent and len(chat.got) == 1
 
 
+def test_what_is_seen_while_alice_closes_is_told_at_the_next_start(workdir, monkeypatch):
+    """The answer of a slow command can come when nobody takes messages any more."""
+    asked, go = threading.Event(), threading.Event()
+
+    def run(argv, **kw):
+        asked.set()
+        assert go.wait(10)
+        return mon.subprocess.CompletedProcess(argv, 0, b"checks passed\n", b"")
+
+    monkeypatch.setattr(mon.subprocess, "run", run)
+    for kw in ({"pattern": "passed"}, {"pattern": "passed", "once": True, "problem": "fail"}):
+        chat = Chat(workdir)
+        w = chat.start(kind="command", target="gh pr checks 42", **kw)
+        assert asked.wait(10)
+        mon.pause_all(0)
+        go.set()
+        w.thread.join(10)
+        assert chat.got == [] and [r["id"] for r in watch_store.load()] == [w.id]
+        chat.restart()
+        assert "checks passed" in chat.said()
+        until(lambda: watch_store.load() == [])
+        asked.clear()
+        go.clear()
+
+
+def test_a_watch_alice_did_not_survive_is_not_started_again_and_again(workdir, monkeypatch):
+    chat = Chat(workdir)
+    chat.start(kind="file", target="a.log", pattern="x")
+    until(lambda: watch_store.load()[0]["trying"] is False)
+    w, = chat.restart()
+    until(lambda: watch_store.load()[0]["trying"] is False)  # its first look went well
+    mon.pause_all(5)
+    row, = watch_store.load()
+    watch_store.put({**row, "trying": True})
+    assert chat.restart() == [] and watch_store.load() == []
+    assert "Check its patterns" in chat.said()
+    saved = []
+    monkeypatch.setattr(mon.watch_store, "put", lambda r: saved.append(r["trying"]))
+    monkeypatch.setattr(mon.watch_store, "load", lambda: [{**row, "trying": False}])
+    mon.resume_saved(chat.cfg, chat.deliver)
+    until(lambda: len(saved) > 2)
+    assert saved[0] is True and not any(saved[1:])
+
+
 # ------------------------------------------------------------------------------------------------ what can't go on
 def test_a_process_is_not_watched_any_more_and_the_chat_is_told(workdir, monkeypatch):
     chat, log = Chat(workdir), workdir / "p.log"
@@ -274,6 +318,11 @@ def test_a_dangerous_or_forbidden_command_is_not_started_again(workdir, commands
     mon.pause_all(5)
     commands.clear()
     assert chat.restart() == [] and commands == [] and "a permission rule forbids it now" in chat.said(2)
+    chat.cfg.data["permissions"] = {}
+    chat.start(kind="command", target="gh pr checks 42", pattern="passed")
+    chat.cfg.data["permissions"] = {"ask": ["run_command(gh *)"]}
+    mon.pause_all(5)
+    assert chat.restart() == [] and "wants a question before it runs" in chat.said(3)
 
 
 def test_a_row_without_its_rights_runs_nothing(workdir, commands):

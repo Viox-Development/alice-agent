@@ -20,6 +20,7 @@ LINE = 500  # characters kept of a line: in a message, in the saved watch
 SEARCHED = 4000  # and looked at by the patterns: one line of a megabyte would hold the watch up
 REST = 20_000  # an unfinished line this long is taken as a line
 LAST = 15  # lines of output kept for the message about the end
+SETTLED = 5.0  # s an unfinished line has to stand still before it is looked at
 AWAY = 300.0  # s between two looks: the computer slept, and the job with it
 
 
@@ -29,6 +30,13 @@ class Event:
     code: str  # line | number | quiet | moving | until, and what the watch itself adds: exit | limit | lost
     text: str = ""  # for the model, in English; "" for a line that speaks for itself
     line: str = ""
+
+    @property
+    def key(self) -> str:
+        """What is paced and counted together: the lines of a level, one number rule, silence and its end."""
+        if self.code == "number":
+            return self.text.rsplit(": it is ", 1)[0]
+        return self.level if self.code == "line" else "quiet" if self.code == "moving" else self.code
 
     def row(self) -> list[str]:
         return [self.level, self.code, self.text, self.line]
@@ -52,7 +60,7 @@ class NumberRule:
         m = self.rx.search(line)
         raw = next((g for g in m.groups() if g is not None), "") if m else ""
         # 1,250 is a thousand and more, 0,45 a decimal comma
-        raw = raw.replace(",", "" if re.fullmatch(r"[+-]?\d{1,3}(,\d{3})+(\.\d+)?", raw) else ".")
+        raw = raw.replace(",", "" if re.fullmatch(r"[+-]?[1-9]\d{0,2}(,\d{3})+(\.\d+)?", raw) else ".")
         try:
             return float(raw)
         except ValueError:
@@ -118,7 +126,7 @@ class Guard:
         if whole:
             lines = [ln for ln in text.splitlines() if ln.strip()]
             fresh = [ln for ln in lines if ln not in self.before]
-            self.before = set(lines) if text else self.before
+            self.before = set(lines)
         else:
             *lines, self.rest = re.split(r"[\r\n]+", self.rest + text)
             if len(self.rest) > REST:
@@ -168,6 +176,11 @@ class Guard:
         if now - self.looked > AWAY:
             self.last_new += now - self.looked
         self.looked = now
+        # The last line of a job, or a question it asks, may come without a line break. A number in it waits: "speed 1" may
+        # become "speed 160".
+        if self.rest and not self.done_at and now - self.last_new >= SETTLED and any(
+                rx is not None and rx.search(self.rest[:SEARCHED]) for rx in (self.until, self.pattern)):
+            return self.feed("\n", now)
         if not self.quiet or self.silent or self.done_at or now - self.last_new < self.quiet:
             return []
         self.silent = True
@@ -191,7 +204,7 @@ class Guard:
 
 
 class Pace:
-    """How often lines of one level go to the chat: the first at once, a flood ever more rarely. Every message costs a turn
+    """How often one kind of news goes to the chat: the first at once, a flood ever more rarely. Every message costs a turn
     of the model, and a job that prints an error each second would cost one every half minute for a day."""
 
     FIRST, MOST = 30.0, 900.0
@@ -219,7 +232,7 @@ def try_out(guard: Guard, text: str) -> str:
             if (value := n.number(line[:SEARCHED])) is not None:
                 values[n.name()].append(value)
         for e in guard.line(line):
-            name = e.text.split(": it is")[0] if e.code == "number" else e.code if e.code == "until" else e.level
+            name = e.key
             hits.setdefault(name, []).append((i, e.line))
             events += 1
             ended = ended or (i if e.code == "until" else 0)

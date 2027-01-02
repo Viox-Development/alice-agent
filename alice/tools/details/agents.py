@@ -793,6 +793,7 @@ something is a PROBLEM, progress or the end, and a healthy job is silent except 
 longest normal pause.
 - rules: a number past its limit, `times` lines in a row, so one slow moment is no alarm.
 - problem, progress: lines of trouble, and lines of a finished step. Keep progress rare: each message interrupts you.
+- pattern: in a guard it doesn't end the watch, unless you pass once=true.
 - until: the line that ends the job, good or bad. The watch stays until then, up to max_hours. A process is guarded until \
 it ends; if it ends without that line or with an error code, that is a problem.
 Use test first, with the same settings and a log that already has lines (or `sample`): it shows what each rule would have \
