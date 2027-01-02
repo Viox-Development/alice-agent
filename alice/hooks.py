@@ -27,10 +27,12 @@ sent to the model with it (e.g. hiding secrets).
 If the hook itself breaks (timeout, could not be run, exit code other than 0 or 2), it is ignored by default.
 For a checking hook, set `on_failure = "block"`: when it breaks, it counts as a block,
 so the tool does not pass unchecked.
+A PreToolUse hook also blocks when the values of the call can't be put in its command line safely (Windows).
 
 The command runs in the shell; event info comes on stdin as JSON ({"event", "tool", "args", "result", "prompt",
 "cwd"}); the environment has ALICE_EVENT, ALICE_TOOL, ALICE_TOOL_PATH (the tool's path/command/url
-argument) and ALICE_CWD.
+argument) and ALICE_CWD. Write them as "$ALICE_TOOL_PATH" on every system, in double quotes: on Windows
+alice/hook_shell.py writes them for cmd.exe, so that no file name can run as a command.
 Security: hooks are read only from your own config; a file in a cloned repo cannot run commands.
 """
 
@@ -44,6 +46,8 @@ import sys
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
+
+from alice.hook_shell import for_cmd
 
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
 BLOCK = 2  # Same as Claude Code: 2 = block / give feedback
@@ -74,6 +78,8 @@ class HookResult:
     code: int
     stdout: str
     stderr: str
+    # The values of this call can't be put in the command line safely (alice/hook_shell.py), so it never ran.
+    refused: bool = False
 
     @property
     def failed(self) -> bool:
@@ -82,7 +88,10 @@ class HookResult:
 
     @property
     def blocked(self) -> bool:
-        return self.code == BLOCK or (self.failed and self.hook.on_failure == "block")
+        # A refused value blocks the tool whatever on_failure says: a hook that checks a call must not be switched off by
+        # what it has to check (adding %PATH% to a command would do).
+        return (self.code == BLOCK or (self.failed and self.hook.on_failure == "block")
+                or (self.refused and self.hook.event == "PreToolUse"))
 
 
 def _read_hooks_file() -> dict[str, Any]:
@@ -238,11 +247,20 @@ class Hooks:
                "PYTHONIOENCODING": os.environ.get("PYTHONIOENCODING", "utf-8")}
         data = json.dumps({"event": h.event, "tool": tool, "cwd": str(self.cwd or ""), **payload},
                           ensure_ascii=False, default=str)
+        command = h.command
+        if sys.platform == "win32":  # cmd.exe doesn't know $NAME, and pastes %NAME% in before it reads the line
+            try:
+                command, extra = for_cmd(command, env)
+            except ValueError as e:
+                return HookResult(h, 1, "", f"hook could not be run: {e}", refused=True)
+            env.update(extra)
         try:
-            p = subprocess.Popen(h.command, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+            p = subprocess.Popen(command, shell=True, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                  stderr=subprocess.PIPE, text=True, encoding="utf-8", errors="replace",
                                  cwd=str(self.cwd) if self.cwd else None, env=env,
                                  creationflags=0x08000000 if sys.platform == "win32" else 0)
+        except ValueError as e:  # a NUL character, which no environment variable can hold
+            return HookResult(h, 1, "", f"hook could not be run: {e}", refused=True)
         except OSError as e:
             return HookResult(h, 1, "", f"hook could not be run: {e}")
         try:
@@ -308,9 +326,15 @@ def decision(results: list[HookResult]) -> dict[str, Any]:
 
 
 def feedback(results: list[HookResult]) -> str:
-    """stderr of blocking hooks (text sent to the model): exit code 2, or a broken hook with on_failure="block"."""
-    return "\n".join((f"hook failed, blocked for safety (on_failure=block): " if r.failed else "")
-                     + (r.stderr or r.stdout or f"hook blocked: {r.hook.command}") for r in results if r.blocked)
+    """stderr of blocking hooks (text sent to the model): exit code 2, a broken hook with on_failure="block", or a
+    PreToolUse hook that could not check this call."""
+    def why(r: HookResult) -> str:
+        if not r.failed:
+            return ""
+        return ("hook could not check this call, blocked for safety: " if r.refused
+                else "hook failed, blocked for safety (on_failure=block): ")
+
+    return "\n".join(why(r) + (r.stderr or r.stdout or f"hook blocked: {r.hook.command}") for r in results if r.blocked)
 
 
 def context(results: list[HookResult]) -> str:

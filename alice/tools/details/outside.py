@@ -783,7 +783,9 @@ it can't replace a hook. For how you should behave or write use standing_rule, f
 for PreToolUse and PostToolUse.
 - The command runs in the shell, in the working folder. It can use $ALICE_TOOL_PATH (the tool's path argument), \
 $ALICE_TOOL and $ALICE_CWD, and gets the whole event as JSON on stdin. Put the path in quotes, since it can hold spaces.
-- Write it for the shell of this computer: on Windows variables are written %ALICE_TOOL_PATH%.
+- Write it for the shell of this computer (cmd.exe on Windows). The $ALICE_ names are written the same on every system. \
+Write each as an argument of its own, never inside code such as python -c or bash -c, where a file name could become code: \
+use a script that reads stdin or the environment. A PreToolUse hook whose values can't be passed safely blocks the tool.
 - A PostToolUse command that writes {"updatedToolOutput": "..."} to stdout replaces the tool's output, for example to hide \
 secrets.
 - timeout is 30 seconds by default and 600 at most. A hook on every tool or message slows everything down: keep it fast \
