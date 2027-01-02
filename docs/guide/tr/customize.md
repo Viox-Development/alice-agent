@@ -196,7 +196,7 @@ günde bir kez. Klonladığın bir depodaki hook'lar asla çalışmaz.
 
 ### Dosyada hata olunca
 
-ALICE bunu satırı ve nedeniyle birlikte sohbette söyler, dosya her değiştiğinde bir kez. Ayarlar → ALICE → Araçlar ve
+ALICE bunu satırı ve nedeniyle birlikte söyler: dosya her değiştiğinde, her sohbette bir kez. Ayarlar → ALICE → Araçlar ve
 `alice doctor` hatayı düzeltilene kadar gösterir.
 
 - **Tek bir hook yanlış yazılmışsa**, örneğin olay bilinmiyorsa ya da komut yoksa: o hook kapalıdır, diğerleri çalışır.

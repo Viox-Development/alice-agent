@@ -45,6 +45,13 @@ def load(path: Path) -> tuple[dict[str, Any], str]:
         raise Unreadable(toml_problem(path.name, text, str(e))) from e
 
 
+def parses(text: str) -> dict[str, Any] | None:
+    try:
+        return None if "\ufffd" in text else tomllib.loads(text)  # \ufffd: it isn't UTF-8
+    except (ValueError, RecursionError):
+        return None
+
+
 def not_opened(path: Path, e: OSError) -> Problem:
     reason = e.strerror or type(e).__name__
     return Problem(path.name, 0, lambda: _("the file can't be opened ({error})", error=reason))
@@ -69,9 +76,9 @@ def line_of(text: str, name: str, index: int, total: int) -> int:
 
 def first_line(text: str, name: str, in_hooks: bool) -> int:
     """The first line that begins with this name as a table or a key; in_hooks: also hooks.name."""
-    before = r"""(?:["']?hooks["']?[ \t]*\.[ \t]*)?""" if in_hooks else ""
+    before = r"""["']?hooks["']?[ \t]*\.[ \t]*""" if in_hooks else ""
     m = re.search(rf"""^[ \t]*\[?\[?[ \t]*{before}["']?{re.escape(name)}["']?[ \t]*[\].=]""", text, re.M)
-    return text.count("\n", 0, m.start()) + 1 if m else 0
+    return text.count("\n", 0, m.start()) + 1 if m else first_line(text, name, False) if in_hooks else 0
 
 
 def like(name: str, names: Iterable[str]) -> str:

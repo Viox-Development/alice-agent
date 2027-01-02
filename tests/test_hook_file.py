@@ -19,7 +19,6 @@ BROKEN = GOOD + '\n[[hooks.PostToolUse]]\ncommand = ".\\lint.cmd"\n'
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr("alice.config.alice_home", lambda: tmp_path)
-    monkeypatch.setattr(hk, "_told", set())
     for state in ("_files", "_closed", "_had"):
         monkeypatch.setattr(hk, state, {})
     monkeypatch.setattr(hk, "sleep", lambda s: None)
@@ -102,7 +101,7 @@ def test_a_right_file_says_nothing(write):
 
 @pytest.mark.parametrize("entry, what", [
     ("[[Stop]]", "Stop is not used, write [[hooks.Stop]]"), ("[[PreToolUSe]]", "PreToolUSe is not used, write [[hooks.PreToolUse]]"),
-    ("[[hook.Stop]]", "hook is not used, write [[hooks.PreToolUse]]"), ("[[Hooks.Stop]]", "Hooks is not used, write [[hooks.PreToolUse]]"),
+    ("[[hook.Stop]]", "hook is not used, write [[hooks.Stop]]"), ("[env]", "env is not used here"), ("[[Hooks.Stop]]", "Hooks is not used, write [[hooks.Stop]]"),
 ])
 def test_a_wrong_name_beside_good_hooks_is_named(write, entry, what):
     write(f'[[hooks.Stop]]\ncommand = "y"\n\n{entry}\ncommand = "x"\n')
@@ -124,7 +123,8 @@ def test_a_file_that_breaks_keeps_the_hooks_it_had(write):
         assert hooks.waits("PreToolUse") and [h.command for h in hooks.hooks] == ["check"]
     assert len(said) == 1 and "hooks.toml, line 7: Unescaped" in said[0] and "(1)" in said[0]
     other, said_there = chat()
-    assert other.waits("PreToolUse") and said_there == []  # once, not once in every chat
+    assert other.waits("PreToolUse") and other.waits("PreToolUse")
+    assert len(said_there) == 1  # the first chat may be in the background
     write(BROKEN + "# a\n")
     assert hooks.waits("PreToolUse") and len(said) == 2  # after each change
     write(BROKEN.replace('".\\lint.cmd"', "'.\\lint.cmd'"))
@@ -221,6 +221,32 @@ def test_half_a_file_that_an_editor_is_writing_is_no_mistake(write, monkeypatch)
 
 
 @pytest.mark.parametrize("gap", ["gone", "empty"])
+def test_a_look_while_an_editor_writes_waits_for_the_new_file(write, home, monkeypatch, gap):
+    write(GOOD)
+    assert hk.file_hooks()
+    (home / "hooks.toml").unlink() if gap == "gone" else write("")
+    monkeypatch.setattr(hk, "sleep", lambda s: write(GOOD + "# new\n"))
+    assert len(hk.file_hooks()) == 1
+
+
+def test_a_hook_deleted_in_settings_does_not_come_back(write):
+    write(GOOD + GOOD.replace('"check"', '"other"'))
+    assert len(hk.file_hooks()) == 2
+    hk.remove_hook(0)
+    write(BROKEN)
+    assert [h.command for h in hk.file_hooks()] == ["other"]
+    write(GOOD)
+    hk.remove_hook(0)
+    write(BROKEN)
+    assert hk.file_hooks() == []
+
+
+def test_a_pattern_that_python_cannot_hold_is_refused(home):
+    with pytest.raises(ValueError, match="not a valid regex"):
+        hk.add_hook("Stop", "x", "a{99999999999999999999}")
+
+
+@pytest.mark.parametrize("gap", ["gone", "empty"])
 def test_an_editor_that_empties_the_file_first_does_not_lose_the_hooks(write, home, gap):
     def between():
         write(GOOD)
@@ -259,6 +285,24 @@ def test_a_config_that_was_read_well_keeps_its_hooks_when_the_file_breaks(write)
     assert config.load_config().problem
     hooks, said = chat(cfg)
     assert hooks.waits("PreToolUse") and said == []
+
+
+def test_a_config_that_was_corrected_asks_for_a_restart(write):
+    from alice import config
+
+    write(BROKEN, "config.toml")
+    cfg = config.load_config()
+    write(GOOD, "config.toml")
+    assert problems(hk.config_hooks(cfg)) == ["config.toml: the file is right again; restart ALICE to turn its hooks on"]
+    write("[agent]\n", "config.toml")
+    assert hk.config_hooks(cfg) == hk.Source()
+
+
+def test_the_line_of_a_hook_and_not_of_a_section_with_the_same_name(write):
+    from alice import config
+
+    write('[watch]\nx = 1\n\n[[hooks.watch]]\ncommand = "x"\n', "config.toml")
+    assert problems(hk.config_hooks(config.load_config())) == ["config.toml, line 4: there is no event watch, did you mean Watch?"]
 
 
 @pytest.mark.parametrize("text, what", [

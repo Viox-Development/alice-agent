@@ -195,7 +195,7 @@ in the chat, at most once a day. Hooks in a repository you cloned never run.
 
 ### When the file has a mistake
 
-ALICE says so in the chat, with the line and what is wrong, once after each change of the file. Settings → ALICE → Tools
+ALICE says so, with the line and what is wrong, once in each chat after each change of the file. Settings → ALICE → Tools
 and `alice doctor` show it until it is corrected.
 
 - **One hook is written wrong**, such as an unknown event or no command: that hook is off, the others work.

@@ -179,7 +179,6 @@ _files: dict[str, Source] = {}  # by path: what was read last
 _closed: dict[str, tuple[float, Source]] = {}  # a file that can't be opened, and until when it isn't tried again
 _had: dict[str, tuple[float, tuple[Hook, ...]]] = {}  # the last hooks that could be read, and until when they still count
 GONE = 10.0  # s: an editor may delete or empty the file for a moment before it writes the new one
-_told: set[Any] = set()  # which problems the user has heard of in this process
 
 
 def read_file() -> Source:
@@ -193,13 +192,15 @@ def read_file() -> Source:
         if now < closed_until:
             return closed
         for attempt in (0, 1):  # an editor may be in the middle of writing it
+            stamp = (0, 0)
             try:
                 st = path.stat()
                 stamp = (st.st_mtime_ns, st.st_size)
                 if name in _files and _files[name].stamp == stamp:
                     return _files[name]
                 data, text = hook_file.load(path)
-                break
+                if attempt or text.strip() or _had.get(name, (0.0,))[0] != float("inf"):
+                    break
             except FileNotFoundError:
                 if attempt or name not in _files:
                     _files.pop(name, None)
@@ -208,7 +209,7 @@ def read_file() -> Source:
             except OSError as e:
                 if attempt:
                     problem = hook_file.not_opened(path, e)
-                    _closed[name] = now + 2, Source(_kept(name, now), (problem,), True)
+                    _closed[name] = now + 2, Source(_kept(name, now), (problem,), True, stamp)
                     return _closed[name][1]
             except hook_file.Unreadable as e:
                 if attempt:
@@ -216,12 +217,14 @@ def read_file() -> Source:
                     return _files[name]
             sleep(0.05)
         problems: list[Problem] = []
-        if "hooks" in data:
-            for n, value in data.items():
-                near = n if n in EVENTS else hook_file.like(n, EVENTS)
-                if n != "hooks" and (near or isinstance(value, (dict, list))):
-                    problems.append(Problem(path.name, hook_file.first_line(text, n, False), lambda n=n, near=near: _(
-                        "{name} is not used, write [[hooks.{event}]]", name=n, event=near or "PreToolUse")))
+        for n, value in data.items() if "hooks" in data else ():
+            event = n if n in EVENTS else hook_file.like(n, EVENTS)
+            if not event and isinstance(value, dict):  # [[hook.Stop]]
+                event = next((e for e in value if e in EVENTS), "")
+            if n != "hooks" and (event or isinstance(value, (dict, list))):
+                problems.append(Problem(path.name, hook_file.first_line(text, n, False), lambda n=n, event=event: (
+                    _("{name} is not used, write [[hooks.{event}]]", name=n, event=event) if event
+                    else _("{name} is not used here", name=n))))
         hooks = tuple(_parse(data.get("hooks", data), problems, path.name, text))
         if hooks:
             _had[name] = float("inf"), hooks
@@ -261,6 +264,10 @@ def config_hooks(cfg: Any) -> Source:
     if not problem:  # once more with the text, for the lines
         problems = []
         _parse(data, problems, "config.toml", text)
+    elif (fixed := hook_file.parses(text)) is not None:
+        if fixed.get("hooks"):
+            return Source(tuple(hooks), (Problem("config.toml", 0, lambda: _(
+                "the file is right again; restart ALICE to turn its hooks on")),))
     elif re.search(r"""^\s*\[?\[?\s*["']?hooks["']?\s*[\].=]""", text, re.M):  # only then is it about hooks
         found = (Problem("config.toml", 0, lambda: _("the file isn't saved as UTF-8")) if "codec can't decode" in problem
                  else hook_file.toml_problem("config.toml", text, problem))
@@ -401,7 +408,9 @@ def _save(hooks: list[Hook]) -> None:
     p.parent.mkdir(parents=True, exist_ok=True)
     tmp = p.with_suffix(".toml.tmp")
     tmp.write_text("\n".join(lines), encoding="utf-8")
-    tmp.replace(p)
+    with _reading:
+        tmp.replace(p)
+        _had[str(p)] = float("inf") if hooks else 0.0, tuple(hooks)  # one that was deleted here must not come back
 
 
 def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0, on_failure: str = "ignore",
@@ -420,7 +429,7 @@ def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0,
     if matcher:
         try:
             re.compile(matcher)
-        except re.error as e:
+        except _BAD_PATTERN as e:
             raise ValueError(f"matcher is not a valid regex: {e}") from e
     h = Hook(event, command.strip(), matcher.strip(), max(1.0, min(float(timeout), 600.0)),
              "block" if on_failure == "block" else "ignore", background,
@@ -469,6 +478,7 @@ class Hooks:
         self.cwd = cwd
         self._cfg_hooks: Source | None = None  # Set up via from_config: refreshed when hooks.toml changes
         self.tell: Callable[[str], Any] | None = None  # says something to the user in this chat
+        self._told: set[Any] = set()  # problems in the hooks files that this chat has said
         self.seen: Callable[[], bool] = lambda: True  # does anybody see it now?
 
     @classmethod
@@ -489,18 +499,15 @@ class Hooks:
                     self._say_once(s)
 
     def _say_once(self, source: Source) -> None:
-        """A file with mistakes is told in the first chat that is used after each change of the file, not at each tool."""
+        """Once in each chat after each change of the file, not at each tool. In each, since a chat in the background or
+        in another window would use up the one message."""
         key = (source.stamp, source.broken, tuple(english(p.text) for p in source.problems))
+        if key in self._told or self.tell is None or not self.seen():
+            return
+        self._told.add(key)
         try:
-            if key in _told or self.tell is None or not self.seen():
-                return
-            with _reading:
-                if key in _told:
-                    return
-                _told.add(key)
             self.tell(source.text())
-        except Exception:  # noqa: BLE001 - a chat that was closed: the next one says it
-            _told.discard(key)
+        except Exception:  # noqa: BLE001 - a chat that was closed
             log.warning("a problem in the hooks could not be told", exc_info=True)
 
     def has(self, event: str) -> bool:
