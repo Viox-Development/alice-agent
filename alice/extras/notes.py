@@ -34,12 +34,18 @@ def path() -> Path:
 
 def add(text: str, ts: float | None = None) -> Note:
     n = Note(time.time() if ts is None else ts, text.strip())
-    with state_file.alone(path()), open(path(), "a+b") as f:
+    with state_file.alone(path()):
+        path().touch(0o600)  # a new file is the user's alone
+        _append(n)
+    return n
+
+
+def _append(n: Note) -> None:
+    with open(path(), "a+b") as f:
         # After a line that was cut short (crash, power cut) this one would be lost with it.
         f.seek(max(0, f.seek(0, 2) - 1))
         cut = f.read(1) not in (b"", b"\n")
         f.write((b"\n" if cut else b"") + json.dumps(_row(n), ensure_ascii=False).encode() + b"\n")
-    return n
 
 
 def _row(n: Note) -> dict[str, Any]:

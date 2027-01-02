@@ -257,6 +257,8 @@ def test_damage_while_the_tool_is_loaded(raw):
         t.run(None)
     selftools.registry_path().write_bytes(raw)
     assert t.risk_for({}) == "danger" and Permissions("auto").decide(t, {}, ctx) == "ask" == Permissions("yolo").decide(t, {}, ctx)
+    assert "limits were lost" in selftools.listing() and "only computes" not in selftools.listing()
+    assert t.run(None).text == "paid" and t.untrusted  # what it says isn't taken for her own words
     assert "removed" in selftools.remove("pay_bill")
     with pytest.raises(ToolError, match="turned off"):
         t.run(None)
@@ -317,6 +319,27 @@ def test_a_tool_does_not_run_while_nobody_can_say_whether_it_is_switched_on(clos
         t.run(None)
     closed(None)
     assert selftools.load_registry()["pay_bill"]["uses"] == 1
+
+
+def test_a_tool_that_can_not_be_switched_off_stays_where_it_is(closed):
+    her_tool({})
+    selftools.registry_path().write_bytes(b"{broken")
+    selftools.load_registry()
+    with pytest.MonkeyPatch.context() as m:
+        m.setattr(state_file, "put_bytes", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError(5, "Access is denied")))
+        with pytest.raises(state_file.Closed):
+            selftools.remove("pay_bill")
+    assert (plugins.plugin_dir() / "pay_bill.py").exists() and "removed" in selftools.remove("pay_bill")
+
+
+def test_a_damaged_file_that_can_not_be_replaced_says_so(monkeypatch):
+    path = selftools.registry_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(b"{broken")
+    monkeypatch.setattr(state_file, "put_bytes", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError(5, "Access is denied")))
+    with pytest.raises(state_file.Closed):
+        selftools.save_registry({})
+    assert path.read_bytes() == b"{broken"
 
 
 def test_no_tool_comes_in_while_its_limits_can_not_be_written(closed):
@@ -622,6 +645,78 @@ def test_what_is_deleted_is_found_by_what_it_is_not_by_its_words():
     app_notes.remove("Outlook", "sign as \u011e")
     text = copy.read_text(encoding="utf-8")
     assert text.count("sign") == 1 and "stay" in text and '"Word": ["sign as' in text
+
+
+@pytest.mark.parametrize("indent", [1, None])
+def test_a_removed_app_note_takes_no_other_from_the_copy(indent):
+    """What stood around the cut is nowhere else any more."""
+    path = app_notes.path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    text = json.dumps({"Word": ["zz"], "Outlook": ["one", "two", "three"], "Excel": ["one"], "Paint": ["c1"]}, indent=indent)
+    path.write_text(text.replace('"three"', '"thr'), encoding="utf-8")
+    assert app_notes.load() == {"Word": ["zz"]}
+    (copy,) = alice_home().glob("app-notes.damaged-*")
+    app_notes.add("Outlook", "one")
+    app_notes.remove("Outlook", "one")
+    left = copy.read_text(encoding="utf-8")
+    assert left.count('"one"') == 1 and all(w in left for w in ('"zz"', '"two"', '"thr', '"Excel"', '"c1"'))
+
+
+def test_half_an_emoji_does_not_stop_a_delete():
+    path = app_notes.path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{"App": ["half \\ud83d", "secret"], "X": [', encoding="utf-8")
+    app_notes.load()
+    assert app_notes.remove("App", "secret") == 1 and len(app_notes.load()["App"]) == 1
+    (copy,) = alice_home().glob("app-notes.damaged-*")
+    assert "secret" not in copy.read_text(encoding="utf-8") and "ud83d" in copy.read_text(encoding="utf-8")
+
+
+def test_a_disk_that_knows_no_rights(monkeypatch):
+    def no(*_a, **_k):
+        raise PermissionError(1, "not permitted")
+
+    monkeypatch.setattr(state_file, "sys", SimpleNamespace(platform="linux"))
+    monkeypatch.setattr(state_file.shutil, "copymode", no)
+    monkeypatch.setattr(Path, "chmod", no)
+    app_notes.add("App", "Old")
+    app_notes.path().write_bytes(b"{broken")
+    app_notes.add("App", "New")
+    assert app_notes.load() == {"App": ["New"]} and len(list(alice_home().glob("app-notes.damaged-*"))) == 1
+
+
+@pytest.mark.parametrize("gone", ["a", "b", "c"])
+@pytest.mark.parametrize("before", ["a", "b", "c"])
+def test_zeros_before_a_feed_do_not_hide_it(gone, before):
+    for n in "abc":
+        feedfile.add_feed(feed(n))
+    path = feeds.feeds_path()
+    blocks = path.read_bytes().split(b"[[feed]]")
+    i = "abc".index(before)
+    path.write_bytes(b"[[feed]]".join([*blocks[:i], blocks[i] + b"\0" * 9, *blocks[i + 1:]]))
+    feeds.load_feeds()
+    (copy,) = path.parent.glob("feeds.damaged-*")
+    feedfile.remove_feed(gone)
+    assert [n for n in "abc" if f"x.test/{n}".encode() in copy.read_bytes()] == [n for n in "abc" if n != gone]
+
+
+def test_feeds_in_utf_16_are_not_called_damaged():
+    path = feeds.feeds_path()
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("# mine\n", encoding="utf-16")
+    assert doctor.check_state_files().status == "ok" and feeds.load_feeds()[1]
+
+
+def test_feeds_that_can_not_be_replaced(monkeypatch):
+    feedfile.add_feed(feed("Old 1"))
+
+    def no(*_a, **_k):
+        raise PermissionError(5, "Access is denied", "feeds.toml.1.2.tmp")
+
+    monkeypatch.setattr(state_file, "put_bytes", no)
+    for act in (lambda: feedfile.add_feed(feed("New")), lambda: feeds.set_feed_enabled("Old 1", False)):
+        with pytest.raises(state_file.Closed, match=r"feeds\.toml can't be opened"):
+            act()
 
 
 def test_a_copy_that_can_not_be_changed_does_not_stop_the_delete(monkeypatch):

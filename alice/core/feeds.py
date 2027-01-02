@@ -263,7 +263,10 @@ def _set_enabled(p: Path, name: str, on: bool) -> None:
         raise ValueError(_("could not change {name}: {error}", name=p.name, error=e)) from e
     if [bool(r.get("enabled", True)) for r in raws if isinstance(r, dict) and r.get("name") == name] != [on]:
         raise ValueError(_("could not change {name}: {error}", name=p.name, error=_("no such feed")))
-    state_file.put_bytes(p, new.encode("utf-8"))
+    try:
+        state_file.put_bytes(p, new.encode("utf-8"))
+    except OSError as e:
+        raise state_file.Closed(p) from e
 
 
 def _read_state() -> dict[str, Any]:

@@ -83,8 +83,13 @@ def remove(app: str, note: str = "") -> int:
 
     state_file.change(path(), entry, to, form=state_file.DICT)
     if gone:
-        rest = lambda notes: [n for n in notes if " ".join(str(n).split()) not in gone] if isinstance(notes, list) else []  # noqa: E731
-        state_file.forget(path(), lambda text: state_file.change_value(text, name, rest))
+        def hit(note: Any) -> bool:
+            return " ".join(str(note).split()) in gone
+
+        def rest(notes: Any) -> Any:
+            return [n for n in notes if not hit(n)] if isinstance(notes, list) else notes
+
+        state_file.forget(path(), lambda text: state_file.change_value(text, name, rest, lambda piece: state_file.blank(piece, hit)))
     return len(gone)
 
 

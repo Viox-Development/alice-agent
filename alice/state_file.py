@@ -219,6 +219,7 @@ def put_bytes(path: Path, raw: bytes, over: bytes | None = None) -> None:
         path = path.resolve()
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
+        tmp.touch(0o600)  # a new file is the user's alone, from its first byte
         tmp.write_bytes(raw)
         _same_rights(path, tmp)
         _instead(path, over, lambda: os.replace(tmp, path))
@@ -227,13 +228,13 @@ def put_bytes(path: Path, raw: bytes, over: bytes | None = None) -> None:
 
 
 def _same_rights(path: Path, other: Path) -> None:
-    """A file that only the user may read stays one, and a new one begins as one."""
+    """A file that only the user may read stays one."""
     if sys.platform == "win32":
         return  # there only "read-only" is copied, and then the temporary file can't be taken away
     try:
         shutil.copymode(path, other)
-    except FileNotFoundError:
-        other.chmod(0o600)
+    except OSError:
+        pass  # a new file, or a disk that knows no rights
 
 
 def _instead(path: Path, over: bytes | None, do: Callable[[], Any]) -> None:
@@ -385,8 +386,10 @@ def save(path: Path, rows: list[Any], form: Form = LIST) -> None:
         except FileNotFoundError:
             pass  # the first save
         except _Damaged as e:
-            _replace_damaged(path, e.raw, rows, form, None)
-            return
+            try:
+                return _replace_damaged(path, e.raw, rows, form, None)
+            except OSError as error:
+                raise Closed(path) from error
         except OSError as e:
             raise Closed(path) from e
         _put_whole(path, rows, form)
@@ -420,23 +423,46 @@ def forget(path: Path, without: Callable[[str], str]) -> None:
                 new = without(raw.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
                 if new != raw:
                     put_bytes(copy, new)
-        except OSError:
+        except (OSError, ValueError):
             log.warning("what was deleted could not be taken out of %s", copy, exc_info=True)
 
 
-def change_value(text: str, key: str, to: Callable[[Any], Any]) -> str:
-    """The text of a JSON object, damaged or not, with another value for a key of it: to() gets the value, or None when it can't
-    be read, and then what stands there up to the next key goes."""
+def _json(value: Any) -> str:
+    try:
+        text = json.dumps(value, ensure_ascii=False, indent=1)
+        text.encode("utf-8", "surrogateescape")
+        return text
+    except UnicodeEncodeError:  # half of an emoji
+        return json.dumps(value, indent=1)
+
+
+def blank(text: str, gone: Callable[[str], bool]) -> str:
+    """A piece of damaged JSON without the strings that are gone; the last one may be cut short."""
+    def one(m: re.Match[str]) -> str:
+        try:
+            value = json.loads(m[0] if m[1] else m[0] + '"', strict=False)
+        except ValueError:
+            return m[0]
+        return '""' if gone(value) else m[0]
+
+    return re.sub(r'"(?:[^"\\]|\\.)*("|$)', one, text, flags=re.S)
+
+
+def change_value(text: str, key: str, to: Callable[[Any], Any], cut: Callable[[str], str] = lambda _text: "{}") -> str:
+    """The text of a JSON object, damaged or not, with another value for a key of it: to() gets the value. cut() gets the text
+    of one that can't be read, up to the next key, and gives what stands there then."""
+    following = re.compile(r'\n "' if '\n "' in text else r'(?<=[}\]])\s*,\s*"(?:[^"\\]|\\.)*"\s*:')  # as ALICE writes it, or in one line
     decoder, at = json.JSONDecoder(strict=False), 0
     for name in {json.dumps(key), json.dumps(key, ensure_ascii=False)}:
         at = 0
         while m := re.compile(re.escape(name) + r"\s*:\s*").search(text, at):
             try:
                 value, end = decoder.raw_decode(text, m.end())
+                new = _json(to(value))
             except (ValueError, RecursionError):
-                value, following = None, re.compile(r'\n "').search(text, m.end())
-                end = following.start() if following else len(text)
-            new = json.dumps(to(value), ensure_ascii=False, indent=1)
+                there = following.search(text, m.end())
+                end = there.start() if there else len(text)
+                new = cut(text[m.end():end])
             text = text[:m.end()] + new + text[end:]
             at = m.end() + len(new)
     return text
@@ -497,8 +523,8 @@ def problem(path: Path, make: Callable[[Any], Any] | None = None, form: Form = L
     try:
         if path.suffix != ".toml":
             _read(path, make, form)
-        elif b"\0" in (raw := read(path)):  # the user's own text: only zeros in it are damage (alice/core/feedfile.py)
-            raise _Damaged(raw, [], None)
+        elif b"\0" in (raw := read(path)) and not raw.startswith((b"\xff\xfe", b"\xfe\xff")):
+            raise _Damaged(raw, [], None)  # the user's own text: only zeros are damage (alice/core/feedfile.py), and not in UTF-16
     except FileNotFoundError:
         return ""
     except _Damaged:

@@ -448,6 +448,8 @@ def _wrap(plugin: str, tool: Any, ask: bool) -> None:
         if off:
             raise ToolError(f"the {plugin} tool was turned off or removed (make_tool action=list); it can't be used without "
                             "writing it again")
+        if _lost(plugin):  # the list was damaged after the tool was loaded
+            tool.untrusted = True
         try:
             res = orig(ctx, **kw)
         except ToolError:
@@ -490,10 +492,12 @@ def record(name: str, error: str = "") -> None:
 def listing() -> str:
     reg = load_registry()
     lines = [f"- {name}: its limits were lost (selftools.json was damaged), so it asks before every use. To give it new ones: "
-             "action=remove, then write it again." for name in _unlisted(reg)]
+             "action=remove, then write it again." for name in (*_unlisted(reg), *(n for n, i in reg.items() if _limits(i) is None and not i.get("disabled")))]
     if not reg and not lines:
         return "I haven't written any tools of my own yet."
     for name, i in sorted(reg.items(), key=lambda kv: kv[1].get("created", "")):
+        if _limits(i) is None and not i.get("disabled"):
+            continue  # said above
         state = "off (3 errors)" if i.get("disabled") else "on"
         err = f", last error: {i['last_error'][:80]}" if i.get("last_error") else ""
         lines.append(f"- {name} ({i.get('created', '?')}, {state}): {i.get('description', '')} "
@@ -509,11 +513,11 @@ def remove(name: str) -> str:
     reg = load_registry()
     if name not in reg and name not in _unlisted(reg):
         return f"{name}: not among the tools I wrote"
+    # First, and also when its entry was lost: the tool may still be loaded, and only the list says that it is off.
+    _change(name, lambda info: {**(info or {"manifest": {}}), "disabled": True, "removed": time.strftime("%Y-%m-%d %H:%M")})
     src = plugins.plugin_dir() / f"{name}.py"
     if src.exists():
         dst = plugins.plugin_dir() / "_kaldirilan"
         dst.mkdir(exist_ok=True)
         src.replace(dst / f"{name}-{time.strftime('%Y%m%d%H%M%S')}.py")
-    # Also when its entry was lost: the tool may still be loaded, and only the list says that it is off.
-    _change(name, lambda info: {**(info or {"manifest": {}}), "disabled": True, "removed": time.strftime("%Y-%m-%d %H:%M")})
     return f"{name} removed (the file is in the _kaldirilan folder)"

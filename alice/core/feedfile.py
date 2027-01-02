@@ -112,8 +112,14 @@ def _change(p: Path, to: Callable[[str | None], str | None]) -> None:
         if new is None:
             return
         data = new.replace("\n", os.linesep).encode()
+        try:
+            put(raw, data, text or "")
+        except OSError as e:
+            raise state_file.Closed(p) from e
+
+    def put(raw: bytes | None, data: bytes, text: str) -> None:
         if raw and b"\0" in raw:
-            state_file.replace_damaged(p, raw, lambda _copy: state_file.put_bytes(p, data, over=raw), len(_split(text or "")[1]), p.parent)
+            state_file.replace_damaged(p, raw, lambda _copy: state_file.put_bytes(p, data, over=raw), len(_split(text)[1]), p.parent)
         else:
             state_file.put_bytes(p, data)
 
@@ -153,10 +159,11 @@ def remove_feed(name: str, path: Path | None = None) -> bool:
 
 def _without(text: str, name: str) -> str:
     """A damaged copy without that feed, also when it stood otherwise then. Zeros can stand anywhere in it."""
-    nl = "\r\n" if "\r\n" in text else "\n"
-    pre, blocks = _split(text.replace("\r\n", "\n"))
-    keep = [b for b in blocks if _name(b.replace("\0", "")) != name]
-    return (pre + "".join(keep)).replace("\n", nl) if len(keep) != len(blocks) else text
+    starts = [m.start() for m in HEAD_RX.finditer(text.replace("\0", " ").replace("\r", " "))]
+    for a, b in reversed(list(zip(starts, [*starts[1:], len(text)]))):
+        if _name(text[a:b].replace("\0", "").replace("\r\n", "\n").strip()) == name:
+            text = text[:a] + text[b:]
+    return text
 
 
 def without_zeros(path: Path) -> None:
