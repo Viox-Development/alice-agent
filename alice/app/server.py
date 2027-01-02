@@ -1295,6 +1295,11 @@ class _ParentPermissions:
         agent = self._agent()
         return agent.permissions.always_allow if agent is not None else set()
 
+    @property
+    def in_doubt(self) -> set[tuple[str, Any]]:
+        agent = self._agent()
+        return agent.permissions.in_doubt if agent is not None else set()
+
 
 def link_task(app: "AppState", chat: "Chat", parent_sid: str, title: str, job: str = "", mode: str = "") -> None:
     """Make `chat` a task of the chat `parent_sid` (#1059): its permission questions go to that chat's agent first
