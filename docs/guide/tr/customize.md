@@ -100,7 +100,7 @@ command = "pytest -q -x || (echo testler bozuk 1>&2 && exit 2)"
 | `Stop` | bitirmek üzereyken | işe geri yollar, en çok üç kez |
 | `TaskEnd` | arka plandaki bir komut, sürekli görev ya da kendi sohbetindeki görev bitince | |
 | `SubagentStop` | bir alt ajan bitince | |
-| `PermissionRequest` | senden izin istemek üzereyken | |
+| `PermissionRequest` | sana bir izin sorusu gelince | |
 | `SessionEnd` | bir sohbet kapanınca, ALICE kapanırken de | |
 
 ALICE son dört olayın hook'larını beklemez ve yazdıklarını kullanmaz. Yalnızca kayıt tutan ya da haber veren bir

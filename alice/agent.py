@@ -605,7 +605,8 @@ class Agent:
             from alice.hooks import Hooks
 
             self.hooks = Hooks([], ctx.cwd) if self.cloud else Hooks.from_config(config, ctx.cwd)
-            self.hooks.tell = lambda text: self.ui.info(text, "warn")
+            if not is_child and type(ui) is not NullUI:  # somebody sees what this chat says
+                self.hooks.tell = lambda text: self.ui.info(text, "warn")
         except Exception:  # noqa: BLE001 - a broken hook setting must not make the agent unable to start
             from alice.hooks import Hooks
 
@@ -2722,8 +2723,6 @@ class Agent:
                      if guard.tainted(self.ctx) else summary)
             from alice.modes import drive
 
-            if self.hooks.has("PermissionRequest"):
-                self.hooks.run("PermissionRequest", {"args": args, "summary": shown, "risk": risk}, tool.name)
             with drive.question() as q:  # reaching for the answer is not taking the mouse back (#1581)
                 # A child's question says when the step can't be undone: that one is the user's (alice/child_permissions.py).
                 child = self.is_child or callable(getattr(self.ui, "task_parent", None))

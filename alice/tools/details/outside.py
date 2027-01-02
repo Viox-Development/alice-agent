@@ -781,8 +781,8 @@ it can't replace a hook. For how you should behave or write use standing_rule, f
 These only tell the hook something. Nobody waits for it and what it prints is not used, so they can't block:
 - TaskEnd: a background command, a standing task or a task in its own chat has ended. stdin has kind, name, ok, result.
 - SubagentStop: a subagent has ended. stdin has id, name, status and result.
-- PermissionRequest: you are about to ask for permission. stdin has tool, args, summary and risk.
-- SessionEnd: a chat is closed, also when ALICE quits. It can open again later and end again.
+- PermissionRequest: the user gets a permission question, a subagent's too. stdin has tool, summary and risk.
+- SessionEnd: a chat is closed, also when ALICE quits. It can open again later and end again. Your own jobs don't count.
 
 ### Writing one
 - matcher is a regex on the tool's name, e.g. 'edit_file|write_file|multi_edit'. Empty means every tool. It counts only \
@@ -808,7 +808,7 @@ Tools, where it is off by default. list shows only the host, never the address, 
 - list: the hooks with their numbers and how their last run went, with the error if it failed. Those shown with '-' stand in config.toml and can't be removed here.
 - add: event and command, plus matcher, timeout, on_failure and background as needed. A hook is permanent and runs in every \
 conversation, open ones included, so tell the user what it will do before you add it. It asks for approval.
-- test: runs the hook with index once on a sample event (edit_file on a made-up path) and shows the exit code and output. \
+- test: runs the hook with index once on a made-up event (for a tool: edit_file on a made-up path) and shows the exit code and output. \
 Do this after adding one. The command really runs, side effects included.
 - remove: deletes the hook with index. The numbers move up afterwards, so look at list again before the next one.
 

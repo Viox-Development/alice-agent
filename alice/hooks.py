@@ -318,7 +318,7 @@ class Hooks:
 
     def _note(self, h: Hook, r: HookResult, secs: float) -> None:
         error = (r.stderr or r.stdout or f"exit code {r.code}") if r.failed else ""
-        if hook_runs.note(h.key, r.code, secs, error) and self.tell is not None:
+        if hook_runs.note(h.key, r.code, secs, error, self.tell is not None) and self.tell is not None:
             try:
                 self.tell(_("The hook \"{command}\" ({event}) failed {n} times in a row: {error}", command=h.label[:120],
                             event=h.event, n=hook_runs.FAILS_TO_TELL, error=error[:300]))
@@ -327,13 +327,17 @@ class Hooks:
 
     def _run_later(self, h: Hook, payload: dict[str, Any], tool: str) -> None:
         # The turn goes on and may change these objects: the hook gets what they hold now.
-        copy = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
+        try:
+            copy = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
+        except (TypeError, ValueError, RecursionError):  # nobody waits for this hook, so it may not break the turn either
+            log.warning("an event could not be given to a background hook", exc_info=True)
+            return
         if not hook_runs.later.add(h.key, lambda: self._run_noted(h, copy, tool) and None):
-            self._note(h, HookResult(h, 1, "", f"left out: {hook_runs.QUEUE} earlier runs of this hook still wait"), 0.0)
+            self._note(h, HookResult(h, 1, "", "left out: too many earlier runs of this hook still wait"), 0.0)
 
-    def wait_for(self, event: str, timeout: float) -> bool:
-        """Give the background hooks of this event time to finish."""
-        return hook_runs.later.wait({h.key for h in self.hooks if h.event == event}, timeout)
+    def finish(self, timeout: float) -> bool:
+        """Give the hooks nobody waited for time to finish: with ALICE they would end half done or never start."""
+        return hook_runs.later.wait({h.key for h in self.hooks if not h.waited}, timeout)
 
     @property
     def http_on(self) -> bool:
@@ -383,7 +387,7 @@ class Hooks:
             # On timeout, subprocess.run killed only the shell and waited forever for the pipes to close:
             # if the program the shell started (cmd /c python ...) held the pipes, the hook agent locked up forever.
             _kill(p)
-            return HookResult(h, 1, "", f"hook did not finish within {h.timeout:.0f}s: {h.command}")
+            return HookResult(h, 1, "", f"hook did not finish within {h.timeout:.0f}s")
         except OSError as e:
             _kill(p)
             return HookResult(h, 1, "", f"hook could not be run: {e}")
@@ -457,12 +461,27 @@ def context(results: list[HookResult]) -> str:
 
 def sample(event: str) -> tuple[dict[str, Any], str]:
     """A made-up event to try a hook with: (payload, tool)."""
-    base: dict[str, Any] = {"args": {"path": "ornek.py"}, "result": "", "prompt": "deneme"}
+    edit: dict[str, Any] = {"args": {"path": "ornek.py"}, "result": "", "prompt": "deneme"}
     extra = {"TaskEnd": {"kind": "command", "name": "pytest -q", "ok": True, "code": 0, "secs": 90, "result": "3 passed"},
              "SubagentStop": {"id": "a1", "name": "review", "status": "done", "secs": 90, "result": "no bugs found"},
              "PermissionRequest": {"summary": "ornek.py", "risk": "write"}, "SessionEnd": {"messages": 4}}
-    tells_tool = event not in TELLS or event == "PermissionRequest"
-    return {**base, **extra[event]} if event in extra else base, "edit_file" if tells_tool else ""
+    return extra.get(event, edit), "edit_file" if event not in TELLS or event == "PermissionRequest" else ""
+
+
+def part(text: str, limit: int, end: bool = False) -> str:
+    """The first (end: the last) characters of a text, cut between words: half a key would get past what masks keys."""
+    if len(text) <= limit:
+        return text
+    words = re.split(r"(\s+)", text[-limit - 1:] if end else text[:limit + 1])
+    kept = words[1:] if end else words[:-1]
+    return "".join(kept).strip() or "…"
+
+
+def asking(ui: Any, name: str, summary: str, risk: str) -> None:
+    """The user gets a permission question in this interface (not one that a parent agent or a task answers itself)."""
+    ctx = getattr(getattr(ui, "agent", None), "ctx", None)
+    if ctx is not None:
+        tell(ctx, "PermissionRequest", lambda: {"summary": summary, "risk": risk}, name)
 
 
 def tell(ctx: Any, event: str, payload: Callable[[], dict[str, Any]], tool: str = "") -> None:
