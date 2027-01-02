@@ -32,6 +32,7 @@ KINDS = ("allow", "ask", "deny")
 PROJECT = ".alice/permissions.toml"
 MAX_PROBLEMS = 30  # named of one file
 _NAME = re.compile(r"[\w*?.!\[\]-]+")
+_RULE = re.compile(r"[\w*?.!\[\]-]+\(.*\)", re.S)
 
 _only_user: ContextVar[bool] = ContextVar("only_user", default=False)
 
@@ -102,14 +103,24 @@ def _key_line(text: str, name: str) -> int:
     return text.count("\n", 0, m.start()) + 1 if m else 0
 
 
-def _texts(value: Any) -> Iterator[str]:
+def _texts(value: Any, depth: int = 0) -> Iterator[str]:
     """Every text in a value that should have been a list of them: {"rule" = true}, [["rule"]], {rules = ["rule"]}."""
     if isinstance(value, str):
         yield value
-    for part in value if isinstance(value, (list, dict)) else ():
-        yield from _texts(part)
+    for part in value if isinstance(value, (list, dict)) and depth < 10 else ():
+        yield from _texts(part, depth + 1)
         if isinstance(value, dict):
-            yield from _texts(value[part])
+            yield from _texts(value[part], depth + 1)
+
+
+def _shown(name: str) -> str:
+    """A name from the file in a message: in a cloned project it could be a sentence with a link in it."""
+    return re.sub(r"[^\w.-]+", " ", name[:200])[:24].strip() or "?"
+
+
+def _words(text: str) -> list[str]:
+    """What can be the name of a tool, or a part of one."""
+    return [w for w in re.findall(r"[\w*?.-]+", text) if re.search(r"[^\W\d]", w) and w not in ("true", "false")]
 
 
 def _rules(tables: list[tuple[dict[str, Any], bool]], text: str, file: str, problems: list[Problem]) -> Rules:
@@ -127,19 +138,19 @@ def _rules(tables: list[tuple[dict[str, Any], bool]], text: str, file: str, prob
                 continue
             here = lambda key=key: _key_line(text, key)  # noqa: E731
             if not kind:
-                wrong(here, lambda key=key: _("{name} is not known here, only allow, ask and deny are", name=key))
+                wrong(here, lambda key=key: _("{name} is not known here, only allow, ask and deny are", name=_shown(key)))
             elif key != kind:
                 wrong(here, lambda key=key, kind=kind: (
-                    _("{name} is taken as {near}", name=key, near=kind) if kind != "allow"
-                    else _("{name} is not known, did you mean {near}?", name=key, near=kind)))
+                    _("{name} is taken as {near}", name=_shown(key), near=kind) if kind != "allow"
+                    else _("{name} is not known, did you mean {near}?", name=_shown(key), near=kind)))
             limit = kind != "allow"
             if not limit and (key != kind or not sure):
                 continue
             rows = [value] if isinstance(value, str) else value
             if not isinstance(rows, list) or not all(isinstance(row, str) and row.strip() for row in rows):
                 wrong(here, lambda key=key, rows=rows: (
-                    _("a rule in {name} is not text in quotes", name=key) if isinstance(rows, list)
-                    else _("{name} must be a list of rules in quotes", name=key)))
+                    _("a rule in {name} is not text in quotes", name=_shown(key)) if isinstance(rows, list)
+                    else _("{name} must be a list of rules in quotes", name=_shown(key))))
                 rows = list(_texts(rows)) if limit else [row for row in rows if isinstance(row, str)] if isinstance(rows, list) else []
             for row in rows:
                 rule = row.strip()
@@ -148,17 +159,21 @@ def _rules(tables: list[tuple[dict[str, Any], bool]], text: str, file: str, prob
                 at = lambda row=row, here=here: _line(text, row) or here()  # noqa: E731
                 name, bracket, _spec = rule.partition("(")
                 if not _NAME.fullmatch(name.strip()):
-                    wrong(at, lambda key=key: _("a rule in {name} is not written as tool or tool(pattern)", name=key))
+                    wrong(at, lambda key=key: _("a rule in {name} is not written as tool or tool(pattern)", name=_shown(key)))
                     if limit:
-                        out["unclear"] += re.findall(r"[\w*-]*\w[\w*-]*", rule)[:20]
+                        out["unclear"] += _words(rule)[:20]
+                        if rule.startswith("("):  # the tool is missing: any may be meant
+                            out["unclear"].append("*" + rule.rstrip(")") + ")")
                     continue
                 if bracket and not rule.endswith(")"):
                     wrong(at, lambda key=key, limit=limit: (
-                        _("a rule in {name} doesn't end with a bracket; it is read as if it did", name=key) if limit
-                        else _("a rule in {name} doesn't end with a bracket, so it doesn't count", name=key)))
+                        _("a rule in {name} doesn't end with a bracket; it is read as if it did", name=_shown(key)) if limit
+                        else _("a rule in {name} doesn't end with a bracket, so it doesn't count", name=_shown(key))))
                     if not limit:
                         continue
-                    rule = rule[:rule.rindex(")") + 1] if ")" in rule else rule + ")"
+                    rule, _end, more = rule.rpartition(")") if ")" in rule else (rule, "", "")
+                    rule += ")"
+                    out["unclear"] += _words(more)[:20]  # "a(b), c"
                 out[kind or "unclear"].append(rule)
     return Rules(tuple(out["allow"]), tuple(out["ask"]), tuple(out["deny"]), tuple(out["unclear"]))
 
@@ -199,15 +214,21 @@ def written_limits(text: str, config: bool = False) -> Limits:
             kind = of_table
             mine = not config or bool(toml_file.like(table, ("permissions",))) or table in KINDS
             continue
+        if config and re.search(r"\bpermissions\b[^=]*$", s.replace('"', "").replace("'", "")) and "(" not in s[1:]:
+            table, kind, mine, of_table = "permissions", "", True, ""  # its header, with a mistake in it
+            continue
         m = _KEY.match(s)
         if m and not m[1].count('"') % 2 and not m[1].count("'") % 2 and not of_table:
             parts = [x.strip("\"'") for x in m[1].split(".")]
             inside = mine or not table and bool(toml_file.like(parts[0], ("permissions",)))
             near = toml_file.like(parts[-1], KINDS)
-            kind = near if inside else parts[0] if not table and parts[0] in KINDS else "-"
+            # No other table of config.toml has such a list: this one's name is wrong.
+            kind = near if inside else parts[0] if parts[0] in ("ask", "deny") else "-"
             s = s[m.end():]
         elif config and not mine and not kind:
             continue
+        elif not of_table and re.search(r"""\b(?:deny|ask)["']?\s*[=:]""", s):
+            kind = ""  # `,deny = [...]`: of which list it is isn't sure
         if kind == "-" or kind == "allow" and not re.search(r"\b(?:deny|ask)\b", s) or not re.sub(r"[\s\[\],{}]", "", s):
             continue
         seen = True
@@ -223,7 +244,7 @@ def written_limits(text: str, config: bool = False) -> Limits:
         for variant in {s, re.sub(r"\\u([0-9a-fA-F]{4})", lambda m: chr(int(m[1], 16)), s)}:
             rest = _FULL_RULE.sub(take, variant)
             rest = _QUOTED_NAME.sub(lambda m, to=to: to.append(m[1]) or " ", rest)
-            unclear += [w for w in re.findall(r"[\w*?.-]+", rest) if re.search(r"[^\W\d]", w) and w not in ("true", "false")]
+            unclear += _words(rest)
     return Limits(*(tuple(dict.fromkeys(x)) for x in (ask, deny, unclear)), seen)
 
 
@@ -256,7 +277,7 @@ def _others(data: dict[str, Any], text: str, file: str, problems: list[Problem])
 def _misplaced(found: list[tuple[str, dict[str, Any]]], text: str, file: str, problems: list[Problem]) -> list[tuple[dict[str, Any], bool]]:
     for name in dict.fromkeys(name for name, _table in found):
         problems.append(Problem(file, _key_line(text, name), lambda name=name: _(
-            "the rules in {name} must be under [permissions]; only deny and ask count there", name=name)))
+            "the rules in {name} must be under [permissions]; only deny and ask count there", name=_shown(name))))
     return [(table, False) for _name, table in found]
 
 
@@ -264,11 +285,14 @@ def _parse_project(data: dict[str, Any], text: str, path: Path, problems: list[P
     from alice.permissions import _trusted
 
     table = data.get("permissions")
-    top = {k: v for k, v in data.items() if k in KINDS or toml_file.like(k, KINDS)}  # with or without a header
+    top = {k: v for k, v in data.items() if k in KINDS or toml_file.like(k, KINDS)  # with or without a header
+           or k != "permissions" and isinstance(v, (str, list)) and any(_RULE.fullmatch(t) for t in _texts(v))}
     tables = [(top, True), *([(table, True)] if isinstance(table, dict) else []), *_others(data, text, PROJECT, problems)]
-    if table is not None and not isinstance(table, (dict, list)):
+    loose = [t.strip() for t in _texts(table)] if isinstance(table, (str, list)) and not any(isinstance(t, dict) for t in table) else []
+    if table is not None and not isinstance(table, dict) and (loose or not isinstance(table, list)):
         problems.append(Problem(PROJECT, _key_line(text, "permissions"), lambda: _("the rules are written under [permissions]")))
-    return _rules(tables, text, PROJECT, problems)._replace(trusted=_trusted(path, text))
+    rules = _rules(tables, text, PROJECT, problems)
+    return rules._replace(trusted=_trusted(path, text), unclear=rules.unclear + tuple(loose))
 
 
 projects: toml_file.Reader[Rules] = toml_file.Reader(Rules(), _parse_project, PROJECT)
@@ -281,7 +305,9 @@ def project(cwd: Path | None) -> RuleFile:
 # ------------------------------------------------------------------------------------------------ config.toml
 def _config_tables(data: dict[str, Any], dropped: Any, text: str, problems: list[Problem]) -> list[tuple[dict[str, Any], bool]]:
     table = data.get("permissions")
-    near = {k: v for k, v in data.items() if k != "permissions" and toml_file.like(k, ("permissions",))}
+    # No other table of config.toml has a list named ask or deny: one that does has the wrong name.
+    near = {k: v for k, v in data.items() if k != "permissions" and (toml_file.like(k, ("permissions",)) or any(
+        isinstance(t.get(x), list) and t[x] for t in [v, *(v.values() if isinstance(v, dict) else ())] if isinstance(t, dict) for x in ("ask", "deny")))}
     if dropped is not None:
         near["permissions"] = dropped if isinstance(dropped, list) else [dropped]
     top = {k: data[k] for k in ("ask", "deny") if data.get(k)}

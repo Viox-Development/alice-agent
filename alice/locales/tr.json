@@ -5550,6 +5550,7 @@
  "the earlier conversation was summarized": "önceki konuşma özetlendi",
  "the feed {name} brings something": "{name} akışından bir şey gelirse",
  "the file can't be opened ({error})": "dosya açılamıyor ({error})",
+ "the file can't be understood": "dosya anlaşılamıyor",
  "the file could not be saved: {error}": "dosya kaydedilemedi: {error}",
  "the file is larger than {n} KB": "dosya {n} KB'tan büyük",
  "the file is no longer on the computer": "dosya artık bilgisayarda yok",

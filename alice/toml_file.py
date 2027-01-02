@@ -8,6 +8,7 @@ and `alice doctor` show them. A text never holds the value it is about: an addre
 from __future__ import annotations
 
 import difflib
+import logging
 import re
 import threading
 import tomllib
@@ -19,6 +20,7 @@ from typing import Any, Generic, NamedTuple, TypeVar
 
 from alice.i18n import _, english
 
+log = logging.getLogger(__name__)
 T = TypeVar("T")
 MAX_BYTES = 300_000
 GONE = 10.0  # s: an editor may delete or empty the file for a moment before it writes the new one
@@ -30,9 +32,8 @@ class Problem(NamedTuple):
     what: Callable[[], str]  # translated when it is shown
 
     def text(self) -> str:
-        if self.line:
-            return _("{file}, line {line}: {what}", file=self.file, line=self.line, what=self.what())
-        return f"{self.file}: {self.what()}"
+        what = " ".join(self.what().split())[:300]  # a name from a cloned project's file must not pass for a message of its own
+        return _("{file}, line {line}: {what}", file=self.file, line=self.line, what=what) if self.line else f"{self.file}: {what}"
 
 
 class Unreadable(Exception):
@@ -57,17 +58,18 @@ def load(path: Path, shown: str = "") -> tuple[dict[str, Any], str]:
     shown = shown or path.name
     raw = path.read_bytes()[:MAX_BYTES + 1]
     wide = raw[:2] in (b"\xff\xfe", b"\xfe\xff")  # "Unicode" in Notepad, and what `>` writes in PowerShell 5
-    text = raw.decode("utf-16" if wide else "utf-8-sig", "replace").replace("\0", "")
+    text = raw.decode("utf-16" if wide else "utf-8-sig", "replace")
     text = re.sub("\r\n?", "\n", text)
+    seen = text.replace("\0", "")  # for whoever looks for what can still be made out
     if len(raw) > MAX_BYTES:  # a cloned project's file must not keep ALICE busy
-        raise Unreadable(Problem(shown, 0, lambda: _("the file is larger than {n} KB", n=MAX_BYTES // 1000)), text[:MAX_BYTES // 10])
+        raise Unreadable(Problem(shown, 0, lambda: _("the file is larger than {n} KB", n=MAX_BYTES // 1000)), seen[:MAX_BYTES // 10])
     try:
         raw.decode("utf-8")
         return tomllib.loads(text), text
     except UnicodeDecodeError as e:
-        raise Unreadable(Problem(shown, 0, lambda: _("the file isn't saved as UTF-8")), text) from e
+        raise Unreadable(Problem(shown, 0, lambda: _("the file isn't saved as UTF-8")), seen) from e
     except (ValueError, RecursionError) as e:  # TOMLDecodeError, and what int() says to a number with 5000 digits
-        raise Unreadable(toml_problem(shown, text, str(e)), text) from e
+        raise Unreadable(toml_problem(shown, text, str(e)), seen) from e
 
 
 @dataclass(frozen=True)
@@ -128,7 +130,13 @@ class Reader(Generic[T]):
                         return self._files[name]
                 sleep(0.05)
             problems: list[Problem] = []
-            value = self.parse(data, text, path, problems)
+            try:
+                value = self.parse(data, text, path, problems)
+            except Exception:  # noqa: BLE001 - valid TOML of a kind nobody thought of: as strict as one that isn't
+                log.warning("%s could not be understood", path, exc_info=True)
+                strange = Problem(self.shown or path.name, 0, lambda: _("the file can't be understood"))
+                self._files[name] = Read(self._kept(name, now), (strange,), True, stamp, text)
+                return self._files[name]
             if value:
                 self._had[name] = float("inf"), value
             else:

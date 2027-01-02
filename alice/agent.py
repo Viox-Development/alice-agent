@@ -2735,6 +2735,7 @@ class Agent:
                      if guard.tainted(self.ctx) else summary)
             from alice.modes import drive
 
+            version = self.permissions.files_now(self.ctx) if doubt else None
             with permission_file.only_user(doubt), drive.question() as q:  # reaching for the answer is not taking the mouse back (#1581)
                 # A child's question says when the step can't be undone: that one is the user's (alice/child_permissions.py).
                 child = self.is_child or callable(getattr(self.ui, "task_parent", None))
@@ -2758,7 +2759,7 @@ class Agent:
                                   "same thing in another form; find another way or say in your result what you "
                                   "needed and why.", is_error=True)
             if doubt and ans == "a":
-                self.permissions.allow_in_doubt(name, self.ctx)
+                self.permissions.allow_in_doubt(name, version)
             elif doubt and ans == "p":
                 self.ui.info(_("a permission rule can't be read, so nothing is saved for good; allowed just this once"), "warn")
             elif ans == "a":

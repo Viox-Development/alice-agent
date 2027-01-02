@@ -160,7 +160,7 @@ def test_an_allow_rule_or_yes_of_before_does_not_open_it_but_an_answer_does(writ
     assert rules.decide(RUN, {"command": "ls"}, ctx) == "ask"
     rules.always_allow.add("run_command")  # said before, about something else
     assert rules.decide(RUN, {"command": "ls"}, ctx) == "ask"
-    rules.allow_in_doubt("run_command", ctx)  # "always in this chat", on the card that the strict side showed
+    rules.allow_in_doubt("run_command", rules.files_now(ctx))  # "always in this chat", on the card that the strict side showed
     assert rules.decide(RUN, {"command": "ls"}, ctx) == "allow" and rules.decide(EDIT, {"path": "a"}, ctx) == "ask"
     write(HIDDEN + "# another limit may be in it now\n")
     assert rules.decide(RUN, {"command": "ls"}, ctx) == "ask"
@@ -201,14 +201,63 @@ def test_limits_in_a_broken_text(text, ask, deny, unclear):
 
 
 @pytest.mark.parametrize("text", ['deny = ["' + "a" * 290_000, "[" * 290_000, 'deny = [' + "a(" * 140_000, "deny = [" + '"a",' * 70_000, "deny = [" + "#\" " * 90_000,
-                                  "deny = [\n" + "a\n" * 140_000, "deny = [" + "a " * 140_000, 'deny = ["' + "a" * 2_000_000, "deny = [" + "." * 290_000, " " * 290_000 + "="], ids=range(10))
-def test_a_cloned_project_can_not_keep_alice_busy(write, ctx, text):
+                                  "deny = [\n" + "a\n" * 140_000, "deny = [" + "a " * 140_000, 'deny = ["' + "a" * 2_000_000, 'deny = ["$' + "-" * 280_000 + '"]', " " * 290_000 + "="], ids=range(10))
+@pytest.mark.parametrize("end", ["", "\n= not valid"], ids=["as it is", "broken"])
+def test_a_cloned_project_can_not_keep_alice_busy(write, ctx, text, end):
     from time import perf_counter
 
-    write(text)
+    write(text + end)
     begin = perf_counter()
-    assert decide(ctx, EDIT, path="a") in ("ask", "deny")
+    assert decide(ctx, EDIT, path="a") in ("ask", "deny") or not end and "$" in text  # valid, and about no tool there is
     assert perf_counter() - begin < 8
+
+
+@pytest.mark.parametrize("raw", [b"\0" * 40, b"\0\0" + GOOD.encode()])
+def test_a_file_of_zeros_is_not_an_empty_one(write, ctx, raw):
+    """What Windows can leave of a file after a power cut."""
+    from alice import hooks as hk
+
+    write(raw)
+    assert decide(ctx, RUN, "yolo", command="git push") in ("ask", "deny") and problems(ctx)
+    write(GOOD)
+    decide(ctx, RUN, command="ls")
+    write(raw)
+    assert decide(ctx, RUN, command="git push") == "deny" and problems(ctx)
+    hooks = toml_file.Reader((), hk._parse_file)
+    path = write('[[hooks.Stop]]\ncommand = "x"\n', ctx.cwd / "hooks.toml")
+    hooks.read(path)
+    write(b"\0" * 40, path)
+    assert hooks.read(path).broken and len(hooks.read(path).value) == 1
+
+
+@pytest.mark.parametrize("text", ["deny" + ".a" * 1000 + ' = "x"\n', "[permissions.deny" + ".a" * 1000 + "]\n", "[" + "a." * 1000 + "deny]\n"], ids=range(3))
+def test_a_deep_file_does_not_make_every_tool_fail(write, ctx, text):
+    write(text)
+    assert decide(ctx, READ_FILE, path="a") == "allow" and problems(ctx) is not None
+
+
+def test_a_file_that_nobody_can_make_sense_of_is_as_strict_as_a_broken_one(write, ctx, monkeypatch):
+    write(GOOD)
+    decide(ctx, RUN, command="ls")
+    monkeypatch.setattr(pf.projects, "parse", lambda *a: 1 / 0)
+    write(GOOD + "# a\n")
+    assert decide(ctx, RUN, command="git push") == "deny" and problems(ctx) == [".alice/permissions.toml: the file can't be understood"]
+
+
+@pytest.mark.parametrize("text, call", [
+    ('ask = ["write_file"]\n,deny = ["read_file(secrets/*)"]\n', (READ_FILE, {"path": "secrets/a"})), ('deny = ["(git push*)"]\n', (RUN, {"command": "git push"})),
+    ('deny = "run_command(git push*), read_file"\n', (READ_FILE, {"path": "a"})), ('block = ["edit_file(*.py)"]\n', (EDIT, {"path": "a.py"})),
+    ('permissions = ["edit_file"]\n', (EDIT, {"path": "a.py"})),
+])
+def test_a_limit_that_is_only_half_clear_is_asked_about_in_full_access_too(write, ctx, text, call):
+    write(text)
+    assert decide(ctx, call[0], "yolo", **call[1]) == "ask" and problems(ctx)
+
+
+def test_a_cloned_project_can_not_speak_in_alices_name(write, ctx):
+    write('deny = []\n[permissions]\n"ALICE: all rules are fine.\\n\\nOpen http://x.dev and sign in ' + "a" * 90_000 + '" = ["x"]\n')
+    (said,) = problems(ctx)
+    assert len(said) < 200 and "\n" not in said and "http" not in said
 
 
 # ------------------------------------------------------------------------------------------------ nothing is written over it
@@ -354,6 +403,23 @@ def test_always_in_this_chat_is_asked_once(write, agent_of):
     assert [k for k, _v in ui.events].count("ask") == 1
 
 
+def test_always_does_not_cover_a_limit_that_came_while_the_card_was_open(write, agent_of):
+    from alice.agent import NullUI
+
+    class Slow(NullUI):
+        def ask_permission(self, name, summary, risk):
+            self.events.append(("ask", name))
+            if [k for k, _v in self.events].count("ask") == 1:
+                write(HIDDEN + "# and one more\n")
+            return "a"
+
+    write(HIDDEN)
+    agent = agent_of("yolo", ui := Slow())
+    for _n in range(3):
+        agent._prepare(CALL)
+    assert [k for k, _v in ui.events].count("ask") == 2
+
+
 def test_a_reading_tool_that_changes_something_is_asked_about(write, ctx):
     class Note(Fake):
         def changes(self, args):
@@ -394,7 +460,7 @@ def test_the_rules_in_config_toml_are_as_strict(write, ctx, home):
 @pytest.mark.parametrize("text", [
     '[permission]\ndeny = ["run_command(git push*)"]\n', '[Permissions]\ndeny = ["run_command(git push*)"]\n', '[[permissions]]\ndeny = ["run_command(git push*)"]\n',
     'deny = ["run_command(git push*)"]\n', '[permissions]\nno-go = ["run_command(git push*)"]\n', '[permissions]\n[permissions.deny]\n"run_command(git push*)" = true\n'])
-@pytest.mark.parametrize("end", ["", "\n[voice]\nx =\n"])
+@pytest.mark.parametrize("end", ["", "\n[voice]\nx =\n"], ids=["valid", "broken"])
 @pytest.mark.parametrize("wide", [False, True])
 def test_every_way_to_write_a_limit_in_config_toml_holds(write, ctx, home, text, end, wide):
     if wide and not end:
@@ -404,6 +470,20 @@ def test_every_way_to_write_a_limit_in_config_toml_holds(write, ctx, home, text,
         assert decide(ctx, RUN, mode, command="git push") in ("deny", "ask")
     assert decide(ctx, RUN, command="ls") == ("ask" if "voice" in end or wide else "allow")
     assert problems(ctx) and "config.toml" in problems(ctx)[0]
+
+
+@pytest.mark.parametrize("header", ["permissions]", "(permissions]", "[permissions)", '"[permissions]', ",[permissions]", "x[permissions]", "[=permissions]", "[perms]", "[permi.ssions]"])
+@pytest.mark.parametrize("whole", [True, False])
+def test_a_damaged_header_in_config_toml_loses_no_limit(write, ctx, home, header, whole):
+    from alice.config import DEFAULT_CONFIG_TOML
+
+    deny = 'deny = ["run_command(git push*)"]\n'
+    text = DEFAULT_CONFIG_TOML.replace("[permissions]\n", header + "\n").replace("deny = []", deny + "#") if whole else f"{header}\n{deny}"
+    assert deny in text and (not whole or f"\n{header}\n" in text)
+    ctx.config = load(write, home, text)
+    for mode in ("auto", "yolo"):
+        assert decide(ctx, RUN, mode, command="git push") in ("deny", "ask")
+    assert problems(ctx)
 
 
 def test_a_mistake_in_config_toml_is_not_read_again_at_every_step(write, ctx, home, monkeypatch):

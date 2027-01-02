@@ -517,9 +517,13 @@ class Permissions:
     def _stamps(files: list[permission_file.RuleFile]) -> Any:
         return tuple(f.stamp for f in files)
 
-    def allow_in_doubt(self, name: str, ctx: ToolContext) -> None:
+    def files_now(self, ctx: ToolContext) -> Any:
+        """Which version of the files a question is about."""
+        return self._stamps(self.files(ctx))
+
+    def allow_in_doubt(self, name: str, version: Any) -> None:
         """"Always allow in this session" on such a question holds until one of the files changes."""
-        self.in_doubt.add((name, self._stamps(self.files(ctx))))
+        self.in_doubt.add((name, version))
 
     @staticmethod
     def _calls(tool: Tool, args: dict[str, Any], ctx: ToolContext) -> list[tuple[str, dict[str, Any]]]:
