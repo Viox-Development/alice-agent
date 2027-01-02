@@ -617,6 +617,7 @@ def make_task_agent(cfg: Any, router_factory: Callable[[], Any] | None = None) -
         from alice.decider import Decider
         from alice.permissions import Permissions
         from alice.providers.router import Router
+        from alice import hooks
         from alice.tools import all_tools, cleanup, groups
 
         router = router_factory() if router_factory else Router(cfg, background=True)
@@ -639,14 +640,17 @@ def make_task_agent(cfg: Any, router_factory: Callable[[], Any] | None = None) -
         permissions.read_only = task.permission == "read" and mode == LEVELS["read"][0]  # an approved step may do its job
         agent = Agent(cfg, router, tools, ctx, permissions, NullUI(approve=approve), decider, place="job")
         agent.role = task.role if task.role in ROLES else "brain"
+        text, ok, start = "", False, time.time()
         try:
-            text = agent.run_turn(prompt)
+            text, ok = agent.run_turn(prompt) or "", True
         finally:
             state.update({k: ctx.state.get(k) for k in ("task_asks", "task_notes") if ctx.state.get(k)})
+            hooks.tell(ctx, "TaskEnd", lambda: {"kind": "standing", "name": task.name, "ok": ok,
+                                                "secs": int(time.time() - start), "result": text[:3000]})
             cleanup(ctx)
             decider.close()
             router.close()
-        return text or ""
+        return text
 
     return run
 

@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
-from alice import __version__, guard, hosts, moves, places, todos, traces
+from alice import __version__, guard, hooks, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app import chat_pictures, once
@@ -4955,6 +4955,10 @@ class AppState:
             how += f" ({chat.last_error[:300]})"
         if waits:
             how += " (its helpers still work; one report follows when they are done)"
+        else:
+            hooks.tell(chat.ctx, "TaskEnd", lambda: {
+                "kind": "task", "name": str(chat.ctx.state.get("report_title") or chat.sid), "ok": outcome == "done",
+                "result": (final or chat.last_final or "")[:3000]})
         self._tell_parent(chat, final or chat.last_final, how)
         return True
 

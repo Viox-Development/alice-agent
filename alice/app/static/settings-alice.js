@@ -1133,6 +1133,13 @@ function sxSkills(page, d) {
   }
   if (!items.length) skills.appendChild(sxEmpty(_("None yet. New skill teaches ALICE how to do one job; New subagent makes a helper with its own instructions and tools.")));
 }
+// How the last run of a hook went. One that keeps failing says why, since a broken hook is skipped without a word (#1969).
+function hookRun(r) {
+  if (!r.at) return sxText("div", "sx-item-m", _("has not run yet"));
+  const ran = _("last run {when} · {secs} s · exit {code}", { when: sxWhen(r.at), secs: r.secs, code: r.code });
+  if (r.fails) return sxNote(ran + " · " + _("failed {n} times in a row: {error}", { n: r.fails, error: r.error || "" }), "bad");
+  return sxText("div", "sx-item-m", ran + (r.error ? " · " + _("last error {when}: {error}", { when: sxWhen(r.error_at), error: r.error }) : ""));
+}
 // Hooks: commands that run around a tool call or an answer. A developer feature, so it is with the tools (#1154).
 function sxHooks(page, d) {
   const call = (action, extra) => api("/api/automations/action", Object.assign({ action }, extra || {}));
@@ -1145,23 +1152,27 @@ function sxHooks(page, d) {
   const hooks = sxSection(page, _("Hooks ({n})", { n: (d.hooks || []).length }), _("PostToolUse: after a tool (exit 2 = the error goes to ALICE) · ")
     + _("PreToolUse: before (2 = block) · Stop: when the answer ends (2 = keep going) · UserPromptSubmit / SessionStart: the output ")
     + _("is added to the context. File: ") + (d.hooks_path || ""));
-  const ev = sxSelect((d.hook_events || []).map((e) => [e, e]), "PostToolUse", () => {}, _("Event type"));
+  hooks.appendChild(sxNote(_("TaskEnd: a background job has ended · SubagentStop: a subagent has ended · PermissionRequest: ALICE asks for permission · SessionEnd: a chat is closed. ALICE doesn't wait for these.")));
+  const bg = sxSelect([["", _("ALICE waits for it")], ["1", _("In the background")]], "", () => {}, _("Does ALICE wait for the hook?"));
+  const bgFor = (e) => { bg.hidden = !(d.hook_background || []).includes(e); if (bg.hidden) bg.value = ""; };
+  const ev = sxSelect((d.hook_events || []).map((e) => [e, e]), "PostToolUse", (e) => bgFor(e), _("Event type"));
+  bgFor("PostToolUse");
   const mt = sxField(_("tool (regex) e.g. edit_file|write_file|multi_edit"), "", { mono: true });
   const cmd = sxField(_("command e.g. ruff format \"$ALICE_TOOL_PATH\""), "", { mono: true });
   const addH = sxBtn(_("Add"), async () => {
     if (!cmd.value.trim()) { toast(_("the command is empty")); return; }
     const ok = await confirmDialog(_("Add the hook?"),
       _("On every {event}{matcher} event this command will run:\n{command}", { event: ev.value, matcher: mt.value ? " [" + mt.value + "]" : "", command: cmd.value }), _("Add"));
-    if (ok) await call("hook_add", { event: ev.value, matcher: mt.value, command: cmd.value }).then(after(_("hook added")));
+    if (ok) await call("hook_add", { event: ev.value, matcher: mt.value, command: cmd.value, background: bg.value === "1" }).then(after(_("hook added")));
   }, "p");
   const hform = el("div", "sx-new sx-hook");
-  hform.append(ev, mt, sxEntry(cmd, addH));
+  hform.append(ev, bg, mt, sxEntry(cmd, addH));
   hooks.appendChild(hform);
   for (const h of d.hooks || []) {
     const out = el("div", "sx-item-m");
     const meta = el("div");
     meta.append(sxText("div", "sx-item-m", h.event + (h.matcher ? " · " + h.matcher : _(" · every tool")) + " · " + _("{secs} s", { secs: h.timeout })
-      + (h.fixed ? _(" · in config.toml") : "")), out);
+      + (h.background ? " · " + _("in the background") : "") + (h.fixed ? _(" · in config.toml") : "")), hookRun(h.last || {}), out);
     hooks.appendChild(sxItem(h.command, meta, h.fixed ? [] : [
       sxBtn(_("Try"), () => call("hook_test", { index: h.index }).then((r) => {
         if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }

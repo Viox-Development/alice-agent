@@ -98,6 +98,24 @@ command = "pytest -q -x || (echo tests are broken 1>&2 && exit 2)"
 | `PreToolUse` | before a tool runs | stops the tool |
 | `PostToolUse` | after a tool ran | gives her your error text |
 | `Stop` | she is about to finish | sends her back to work, three times at most |
+| `TaskEnd` | a background command, a standing task or a task in its own chat has ended | |
+| `SubagentStop` | a subagent has ended | |
+| `PermissionRequest` | she is about to ask you for permission | |
+| `SessionEnd` | a chat is closed, also when ALICE quits | |
+
+ALICE doesn't wait for hooks of the last four events and doesn't use what they print. Write `background = true` to get the
+same for a `PostToolUse` or `SessionStart` hook that only logs or notifies: it then costs no time. The other three can
+block, so she always waits for them. Background runs of one hook keep their order.
+
+For example, a script that sends you a message when a long job is done. It reads what ended from standard input:
+
+```toml
+[[hooks.TaskEnd]]
+command = "python C:/Users/you/notify.py"
+```
+
+`TaskEnd` gives `kind` (`command`, `standing` or `task`), `name`, `ok` and `result`, and `SubagentStop` gives `name`,
+`status` and `result`.
 
 A command can use `$ALICE_TOOL_PATH` (the tool's path, command or address), `$ALICE_TOOL`, `$ALICE_EVENT` and
 `$ALICE_CWD` (the working folder), written the same way on Windows, macOS and Linux. Put them in double quotes, since a
@@ -122,7 +140,10 @@ The event comes as JSON on standard input. What `SessionStart` and `UserPromptSu
 exit code 0, a `PreToolUse` hook may print JSON as in Claude Code (`updatedInput`, `permissionDecision`,
 `additionalContext`).
 
-A hook that breaks is ignored, unless it has `on_failure = "block"`. Hooks in a repository you cloned never run.
+Settings → ALICE → Tools shows the last run of each hook, how long it took, its exit code and its last error.
+
+A hook that breaks is ignored, unless it has `on_failure = "block"`. When it breaks three times in a row, ALICE says so
+in the chat, at most once a day. Hooks in a repository you cloned never run.
 
 ## MCP servers
 

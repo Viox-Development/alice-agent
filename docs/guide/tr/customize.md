@@ -98,6 +98,24 @@ command = "pytest -q -x || (echo testler bozuk 1>&2 && exit 2)"
 | `PreToolUse` | araç çalışmadan önce | aracı durdurur |
 | `PostToolUse` | araç çalıştıktan sonra | hata yazını ona verir |
 | `Stop` | bitirmek üzereyken | işe geri yollar, en çok üç kez |
+| `TaskEnd` | arka plandaki bir komut, sürekli görev ya da kendi sohbetindeki görev bitince | |
+| `SubagentStop` | bir alt ajan bitince | |
+| `PermissionRequest` | senden izin istemek üzereyken | |
+| `SessionEnd` | bir sohbet kapanınca, ALICE kapanırken de | |
+
+ALICE son dört olayın hook'larını beklemez ve yazdıklarını kullanmaz. Yalnızca kayıt tutan ya da haber veren bir
+`PostToolUse` veya `SessionStart` hook'u için de `background = true` yazabilirsin: o zaman hiç zaman almaz. Diğer üçü
+durdurabildiği için ALICE onları her zaman bekler. Bir hook'un arka plandaki çalışmaları sırasını korur.
+
+Örneğin uzun bir iş bitince sana mesaj gönderen bir betik. Neyin bittiğini standart girdiden okur:
+
+```toml
+[[hooks.TaskEnd]]
+command = "python C:/Users/you/notify.py"
+```
+
+`TaskEnd` şunları verir: `kind` (`command`, `standing` ya da `task`), `name`, `ok` ve `result`. `SubagentStop` ise `name`,
+`status` ve `result` verir.
 
 Komutta `$ALICE_TOOL_PATH` (aracın yolu, komutu ya da adresi), `$ALICE_TOOL`, `$ALICE_EVENT` ve `$ALICE_CWD` (çalışma
 klasörü) kullanabilirsin; Windows, macOS ve Linux'ta aynı yazılır. Yolda boşluk olabileceği için çift tırnak içine al.
@@ -123,7 +141,10 @@ Olay standart girdiden JSON olarak gelir. `SessionStart` ve `UserPromptSubmit` n
 olan bir `PreToolUse` hook'u Claude Code'daki gibi JSON yazabilir (`updatedInput`, `permissionDecision`,
 `additionalContext`).
 
-Bozulan hook atlanır, `on_failure = "block"` yazmadıysan. Klonladığın bir depodaki hook'lar asla çalışmaz.
+Ayarlar → ALICE → Araçlar her hook'un son çalışmasını, ne kadar sürdüğünü, çıkış kodunu ve son hatasını gösterir.
+
+Bozulan hook atlanır, `on_failure = "block"` yazmadıysan. Üst üste üç kez bozulursa ALICE bunu sohbette söyler, en çok
+günde bir kez. Klonladığın bir depodaki hook'lar asla çalışmaz.
 
 ## MCP sunucuları
 

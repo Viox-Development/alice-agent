@@ -112,15 +112,17 @@ class Automations:
 
         cfg_rows = hk._parse(dict(((getattr(self.cfg, "data", None) or {}).get("hooks")) or {}))
         row = lambda h, i: {"index": i, "event": h.event, "matcher": h.matcher, "command": h.command,  # noqa: E731
-                            "timeout": h.timeout, "fixed": i < 0}
+                            "timeout": h.timeout, "fixed": i < 0, "background": not h.waited, "last": h.last()}
         return {"hooks": [row(h, i) for i, h in enumerate(hk.file_hooks())] + [row(h, -1) for h in cfg_rows],
-                "hook_events": list(hk.EVENTS), "hooks_path": str(hk.hooks_path())}
+                "hook_events": list(hk.EVENTS), "hook_background": [e for e in hk.EVENTS if e not in (*hk.CAN_BLOCK, *hk.TELLS)],
+                "hooks_path": str(hk.hooks_path())}
 
     def _hook_add(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice import hooks as hk
 
         hk.add_hook(str(d.get("event", "")), str(d.get("command", "")), str(d.get("matcher", "")),
-                    float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"), _at(d))
+                    float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"), _at(d),
+                    d.get("background") is True)
         return {"ok": True}
 
     def _hook_rm(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -129,7 +131,8 @@ class Automations:
         i = int(d.get("index", -1))
         h = hk.remove_hook(i)
         return {"ok": True, "undo": {"action": "hook_add", "event": h.event, "command": h.command, "matcher": h.matcher,
-                                     "timeout": h.timeout, "on_failure": h.on_failure, "at": i}}
+                                     "timeout": h.timeout, "on_failure": h.on_failure, "at": i,
+                                     **({"background": True} if h.background else {})}}
 
     def _hook_test(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice import hooks as hk
@@ -139,7 +142,7 @@ class Automations:
         if not 0 <= i < len(rows):
             raise ValueError(_("no such hook"))
         h = rows[i]
-        r = hk.Hooks([h])._run_one(h, {"args": {"path": "ornek.py"}, "result": "", "prompt": "deneme"}, "edit_file")
+        r = hk.Hooks([h])._run_one(h, *hk.sample(h.event))
         return {"ok": True, "code": r.code, "stdout": r.stdout, "stderr": r.stderr}
 
     def action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:

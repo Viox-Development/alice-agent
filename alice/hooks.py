@@ -16,6 +16,14 @@ Events:
                     (e.g. lint error)
   Stop              agent finished its reply; exit code 2 = stderr to the model, agent continues
                     (e.g. broken tests)
+Events that only tell you something; ALICE doesn't wait for these hooks and doesn't read what they print:
+  TaskEnd           a background command, a standing task or a task in its own chat has ended
+  SubagentStop      a subagent has ended
+  PermissionRequest ALICE is about to ask for permission (matcher: the tool)
+  SessionEnd        a chat is closed
+
+`background = true` does the same for a SessionStart or PostToolUse hook: nothing it prints is used. The events that can
+block are always waited for.
 
 If a PreToolUse hook exits 0 and writes JSON to stdout (as in Claude Code), it can do more:
   {"updatedInput": {...}}                              change the tool's arguments (e.g. add a flag to a command)
@@ -39,17 +47,25 @@ Security: hooks are read only from your own config; a file in a cloned repo cann
 from __future__ import annotations
 
 import json
+import logging
 import os
 import re
 import subprocess
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
+from time import monotonic
 from typing import Any
 
+from alice import hook_runs
 from alice.hook_shell import for_cmd
+from alice.i18n import _
 
-EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop")
+log = logging.getLogger(__name__)
+CAN_BLOCK = ("UserPromptSubmit", "PreToolUse", "Stop")
+TELLS = ("TaskEnd", "SubagentStop", "PermissionRequest", "SessionEnd")  # never waited for
+EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", *TELLS)
 BLOCK = 2  # Same as Claude Code: 2 = block / give feedback
 
 
@@ -62,6 +78,18 @@ class Hook:
     # If the hook itself crashes or times out (exit code other than 0 or 2), "ignore" skips it (old behavior),
     # "block" counts it as a block. If a security-checking PreToolUse hook breaks, the tool must not pass unchecked.
     on_failure: str = "ignore"
+    background: bool = False
+
+    @property
+    def waited(self) -> bool:
+        return self.event in CAN_BLOCK or not (self.background or self.event in TELLS)
+
+    @property
+    def key(self) -> str:
+        return hook_runs.key(self.event, self.matcher, self.command)
+
+    def last(self) -> dict[str, Any]:
+        return hook_runs.last(self.key)
 
     def matches(self, tool: str) -> bool:
         if not self.matcher or self.matcher == "*":
@@ -140,7 +168,8 @@ def _parse(data: Any) -> list[Hook]:
                     timeout = float(h.get("timeout", 30))
                 except (TypeError, ValueError):
                     timeout = 30.0
-                hooks.append(Hook(event, str(h["command"]), str(h.get("matcher", "") or ""), timeout, on_failure))
+                hooks.append(Hook(event, str(h["command"]), str(h.get("matcher", "") or ""), timeout, on_failure,
+                                  h.get("background") is True and event not in CAN_BLOCK))
     return hooks
 
 
@@ -161,6 +190,8 @@ def _save(hooks: list[Hook]) -> None:
             lines.append(f"matcher = {_q(h.matcher)}")
         if h.on_failure == "block":
             lines.append('on_failure = "block"')
+        if h.background:
+            lines.append("background = true")
         lines += [f"timeout = {h.timeout:g}", ""]
     p = hooks_path()
     p.parent.mkdir(parents=True, exist_ok=True)
@@ -170,19 +201,21 @@ def _save(hooks: list[Hook]) -> None:
 
 
 def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0, on_failure: str = "ignore",
-             at: int | None = None) -> Hook:
+             at: int | None = None, background: bool = False) -> Hook:
     """at: the place it goes, for a deleted hook put back by Undo (#1151): hooks run in this order."""
     if event not in EVENTS:
         raise ValueError(f"unknown event: {event} (events: {', '.join(EVENTS)})")
     if not command.strip():
         raise ValueError("the command is empty")
+    if background and event in CAN_BLOCK:
+        raise ValueError(f"{event} can block, so ALICE has to wait for it: background is not possible")
     if matcher:
         try:
             re.compile(matcher)
         except re.error as e:
             raise ValueError(f"matcher is not a valid regex: {e}") from e
     h = Hook(event, command.strip(), matcher.strip(), max(1.0, min(float(timeout), 600.0)),
-             "block" if on_failure == "block" else "ignore")
+             "block" if on_failure == "block" else "ignore", background)
     rows = file_hooks()
     i = len(rows) if at is None else max(0, min(int(at), len(rows)))
     _save(rows[:i] + [h] + rows[i:])
@@ -204,6 +237,7 @@ class Hooks:
         self.cwd = cwd
         self._cfg_hooks: list[Hook] | None = None  # Set up via from_config: refreshed when hooks.toml changes
         self._stamp = (0.0, 0)
+        self.tell: Callable[[str], Any] | None = None  # says something to the user in this chat
 
     @classmethod
     def from_config(cls, cfg, cwd: Path | None = None) -> "Hooks":
@@ -225,16 +259,50 @@ class Hooks:
         self._reload()  # A hook added from the UI or chat takes effect right away in the open chat too
         return any(h.event == event for h in self.hooks)
 
+    def waits(self, event: str) -> bool:
+        """Is there a hook for it that ALICE waits for?"""
+        self._reload()
+        return any(h.event == event and h.waited for h in self.hooks)
+
     def run(self, event: str, payload: dict[str, Any], tool: str = "") -> list[HookResult]:
+        """The results of the hooks ALICE waits for. The others start in the background and give none."""
         self._reload()
         out = []
         for h in self.hooks:
             if h.event != event or (tool and not h.matches(tool)):
                 continue
-            out.append(self._run_one(h, payload, tool))
+            if not h.waited:
+                self._run_later(h, payload, tool)
+                continue
+            out.append(self._run_noted(h, payload, tool))
             if out[-1].blocked and event in ("PreToolUse", "UserPromptSubmit"):
                 break  # Blocked: no need to run the next hooks
         return out
+
+    def _run_noted(self, h: Hook, payload: dict[str, Any], tool: str) -> HookResult:
+        start = monotonic()
+        r = self._run_one(h, payload, tool)
+        self._note(h, r, monotonic() - start)
+        return r
+
+    def _note(self, h: Hook, r: HookResult, secs: float) -> None:
+        error = (r.stderr or r.stdout or f"exit code {r.code}") if r.failed else ""
+        if hook_runs.note(h.key, r.code, secs, error) and self.tell is not None:
+            try:
+                self.tell(_("The hook \"{command}\" ({event}) failed {n} times in a row: {error}", command=h.command[:120],
+                            event=h.event, n=hook_runs.FAILS_TO_TELL, error=error[:300]))
+            except Exception:  # noqa: BLE001 - a background hook can end after its chat was closed
+                pass
+
+    def _run_later(self, h: Hook, payload: dict[str, Any], tool: str) -> None:
+        # The turn goes on and may change these objects: the hook gets what they hold now.
+        copy = json.loads(json.dumps(payload, ensure_ascii=False, default=str))
+        if not hook_runs.later.add(h.key, lambda: self._run_noted(h, copy, tool) and None):
+            self._note(h, HookResult(h, 1, "", f"left out: {hook_runs.QUEUE} earlier runs of this hook still wait"), 0.0)
+
+    def wait_for(self, event: str, timeout: float) -> bool:
+        """Give the background hooks of this event time to finish."""
+        return hook_runs.later.wait({h.key for h in self.hooks if h.event == event}, timeout)
 
     def _run_one(self, h: Hook, payload: dict[str, Any], tool: str) -> HookResult:
         from alice.permissions import primary_arg
@@ -340,3 +408,24 @@ def feedback(results: list[HookResult]) -> str:
 def context(results: list[HookResult]) -> str:
     """stdout of successful hooks (context to add to the message)."""
     return "\n".join(r.stdout for r in results if r.code == 0 and r.stdout)
+
+
+def sample(event: str) -> tuple[dict[str, Any], str]:
+    """A made-up event to try a hook with: (payload, tool)."""
+    base: dict[str, Any] = {"args": {"path": "ornek.py"}, "result": "", "prompt": "deneme"}
+    extra = {"TaskEnd": {"kind": "command", "name": "pytest -q", "ok": True, "code": 0, "secs": 90, "result": "3 passed"},
+             "SubagentStop": {"id": "a1", "name": "review", "status": "done", "secs": 90, "result": "no bugs found"},
+             "PermissionRequest": {"summary": "ornek.py", "risk": "write"}, "SessionEnd": {"messages": 4}}
+    tells_tool = event not in TELLS or event == "PermissionRequest"
+    return {**base, **extra[event]} if event in extra else base, "edit_file" if tells_tool else ""
+
+
+def tell(ctx: Any, event: str, payload: Callable[[], dict[str, Any]], tool: str = "") -> None:
+    """Start the hooks of an event that is only told, for the chat of this context; payload is made only if there are any.
+    Never raises: the event itself (a command that ended, a question) must go on."""
+    hooks = getattr(ctx.state.get("agent"), "hooks", None)
+    try:
+        if isinstance(hooks, Hooks) and hooks.has(event):
+            hooks.run(event, payload(), tool)
+    except Exception:  # noqa: BLE001
+        log.warning("the %s hooks could not be started", event, exc_info=True)
