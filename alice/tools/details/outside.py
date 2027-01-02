@@ -536,7 +536,8 @@ Say in one sentence what you understood before you call it; the user confirms it
 chat reports), message (a feed brings something: feeds tool; its quiet hours don't count here), file (appears or changes, and \
 is no longer being written), time (cron), program_starts, program_ends, measure (a measurement of the core passes a limit and, \
 after that, once more only when it was back), pr (all checks of a pull request are through, for each commit once, or it is \
-merged or closed; through the GitHub connection, every two minutes).
+merged or closed; through the GitHub connection, every two minutes), hook (a moment the hooks tool knows too, which target names; \
+match is then the tool, and a tool used in a turn the wake began does not count).
 - target: which one. Empty for command, task and watch: any of this chat. For file a path, a folder or a pattern, for time \
 a cron with 5 fields, for a program its name ('blender'), for measure its key ('pc.gpu.temp', 'pc.disk.*.free_gb'; a wrong one \
 is answered with those there are), for pr 'owner/repo#12' or, in a folder of that repository, '#12', for message the feed's name.
@@ -554,7 +555,8 @@ pull request passed or merged is ok, failed or closed is fail.
 while a game of its list runs (DCS, War Thunder), so '!flight' is 'not in such a game'.
 - question: one yes/no question about the event for the fast model, for what no pattern can say. Asked last.
 then: chat (go on here; if you are busy, it waits for the end of the turn), new_chat (a task in its own chat, which reports \
-here), notify (only tell the user, no model at all; it comes at night and in a game too, unless hours or modes say otherwise). task is what you read then: write it so that it is clear weeks later.
+here), notify (only tell the user, no model at all; it comes at night and in a game too, unless hours or modes say otherwise), command (runs the shell command in task, as a hook does: in the chat's folder, outside \
+the sandbox, with the event as JSON on stdin; if it fails, the user is told). task is what you read then: write it so that it is clear weeks later.
 It works once and ends, unless every=true. Then events within `pause` minutes become one, and more than `per_hour` wake-ups \
 in an hour, or four times as many in a day, pause it: what you do may be what wakes you. Don't let a wake on commands start such a command itself. \
 A task it started (new_chat) does not wake it again.
@@ -562,6 +564,7 @@ Examples:
 - on=file target='C:/Users/ada/Downloads/*.zip' task='Unpack the new archive next to it and say what is inside'
 - on=command match='pytest' result=fail task='Look at why the tests failed and propose a fix'
 - on=pr target='#12' result=fail task='Look at why the checks failed'; and a second one with result=ok then=notify
+- on=hook target='PostToolUse' match='edit_file|write_file' every=true then=command task='ruff check .'
 - on=message target='mail' match='school' modes=['!flight'] every=true task='Sum it up'
 - on=watch target='3' result=ok number={"pattern": "final score ([\\d.]+)", "better": "higher"} task='Start the speed test'
 

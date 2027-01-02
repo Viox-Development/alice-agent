@@ -212,6 +212,7 @@ def test_the_tool_says_at_once_that_there_is_nothing_to_look_at(ctx, world, tmp_
     with pytest.raises(ToolError, match=r"nothing named pc.gpu.heat was measured.*pc.gpu.temp"):
         t.run(ctx, "add", target="pc.gpu.heat", **limit)
     assert "pc.gpu.temp is above 80" in t.run(ctx, "add", target="pc.gpu.temp", **limit).text
+    monkeypatch.setattr("alice.core.notify.ACTIVE", None)  # an earlier test may have started a core
     with pytest.raises(ToolError, match="runs without it"):
         t.run(ctx, "add", on="message", target="post", task="x")
     monkeypatch.setattr("alice.core.notify.ACTIVE", SimpleNamespace())

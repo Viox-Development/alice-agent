@@ -40,13 +40,15 @@ class WakeTool(Tool):
     parameters = obj({
         "action": {"type": "string", "enum": ["add", "test", "list", "pause", "resume", "remove"], "description": "What to do."},
         "id": {"type": "string", "description": "pause, resume, remove, test: which one (from list)."},
-        "on": {"type": "string", "enum": ["command", "task", "watch", "message", "file", "time", "program_starts", "program_ends", "measure", "pr"],
+        "on": {"type": "string", "enum": ["command", "task", "watch", "message", "file", "time", "program_starts", "program_ends", "measure", "pr", "hook"],
                "description": "A background command or a task of this chat ends, a monitor watch reports, a feed brings a message, a file appears "
-                              "or changes, a time comes, a program starts or ends, a measurement passes a limit, a pull request's checks end."},
+                              "or changes, a time comes, a program starts or ends, a measurement passes a limit, a pull request's checks end, "
+                              "a moment hooks know comes."},
         "target": {"type": "string", "description": "file: path, folder or pattern ('C:/x/*.zip'). time: cron with 5 fields. program_*: 'blender'. "
                                                     "measure: 'pc.gpu.temp'. pr: 'owner/repo#12' or '#12'. command: pid, task: its chat, "
-                                                    "watch: its number, message: the feed; these may be empty: any."},
-        "match": {"type": "string", "description": "Regular expression for the command line, title, sender or file name."},
+                                                    "watch: its number, message: the feed; these may be empty: any. hook: PostToolUse, PreToolUse, "
+                                                    "Stop, UserPromptSubmit, SessionStart, SubagentStop, PermissionRequest, SessionEnd."},
+        "match": {"type": "string", "description": "Regular expression for the command line, title, sender, file name or (hook) tool."},
         "result": {"type": "string", "enum": ["ok", "fail"], "description": "Only if it ended well, or failed."},
         "contains": {"type": "string", "description": "Only if this regular expression is in the result."},
         "number": {"type": "object", "description": "Only if the last number found in the result fits. measure: its limit, below or above.", "properties": {
@@ -60,9 +62,10 @@ class WakeTool(Tool):
                                                                                "quiet (night). '!flight': not in a game."},
         "wait": {"type": "boolean", "description": "Outside hours or modes: do it when they come (default), or not at all."},
         "question": {"type": "string", "description": "A yes/no question about the event for the fast model, asked last."},
-        "then": {"type": "string", "enum": ["chat", "new_chat", "notify"],
-                 "description": "Go on in this chat (default), start a task in its own chat, or only tell the user."},
-        "task": {"type": "string", "description": "What to do then, complete in itself; for notify, the words."},
+        "then": {"type": "string", "enum": ["chat", "new_chat", "notify", "command"],
+                 "description": "Go on in this chat (default), start a task in its own chat, only tell the user, or run a shell "
+                                "command as a hook does."},
+        "task": {"type": "string", "description": "What to do then, complete in itself; for notify, the words; for command, its command line."},
         "every": {"type": "boolean", "description": "Each time, not only once (default false)."},
         "pause": {"type": "number", "description": "every: minutes between two wake-ups. Default 5."},
         "per_hour": {"type": "integer", "description": "every: more often than this and it pauses itself. Default 6."},
@@ -128,6 +131,8 @@ class WakeTool(Tool):
             return ToolResult(wakes.test(w, Happening(w.on, "", sample, w.sid, w.target.lstrip("#"),
                                                       sample_code == 0 if w.on in ENDS else None,
                                                       sample_code if w.on == "command" else None)))
+        if w.then == "command" and (why := _no_shell(ctx)):
+            raise ToolError(why)
         if gone := (_gone(ctx, w, w.target.lstrip("#")) if w.target else "") or unknown(wakes, w):
             raise ToolError(gone)
         if w.on == "file":
@@ -146,6 +151,15 @@ def _pr(ctx: ToolContext, args: dict[str, Any]) -> dict[str, Any]:
     from alice.tools.github import origin_repo
 
     return {**args, "target": f"{origin_repo(ctx.cwd) or ''}#{str(args['target']).lstrip('#')}"}
+
+
+def _no_shell(ctx: ToolContext) -> str:
+    """A command of a wake runs outside the sandbox, like a hook: not from a chat that is kept inside one."""
+    from alice import hosts
+
+    if hosts.place() == hosts.WEB or getattr(ctx.state.get("agent"), "cloud", False) or ctx.state.get("workspace_root") is not None:
+        return "a wake can't run a command from this chat; use then=chat or new_chat"
+    return ""
 
 
 def _gone(ctx: ToolContext, w: Wake, target: str) -> str:

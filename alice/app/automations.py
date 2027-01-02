@@ -74,7 +74,8 @@ def wake_view(w: Any) -> dict[str, Any]:
         nxt = w.next_time(now) if w.enabled else None
     except ValueError:
         nxt = None
-    then = {"chat": _("goes on in the chat"), "new_chat": _("starts a task"), "notify": _("sends a notification")}[w.then]
+    then = {"chat": _("goes on in the chat"), "new_chat": _("starts a task"), "notify": _("sends a notification"),
+            "command": _("runs a command")}[w.then]
     return {"id": w.id, "text": w.description or w.describe(), "when": w.when(), "only_if": "; ".join(w.only_if()), "then": then,
             "task": w.task, "notify": w.then == "notify", "every": w.every, "enabled": w.enabled, "status": w.status(),
             "on": w.on, "last": _when(w.state.get("last_run")), "event": _when(last.get("at")), "why": last.get("why") or "",

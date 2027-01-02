@@ -3,10 +3,10 @@
 One kind of trigger with three parts:
 
   when      a background command or a task of the chat ends, a watch reports, a feed brings a message, a file appears or
-            changes, a time comes, a program starts or ends, a measurement passes a limit, the checks of a pull request end
+            changes, a moment hooks know comes (alice/hooks.py), a time comes, a program starts or ends, a measurement passes a limit, the checks of a pull request end
   only if   checks that need no model: how it ended, words or a number in the result, the hours, the mode of the
             computer, something else that happened shortly before. And, if it is set, one yes/no question for the fast model, asked only when all others are true.
-  then      go on in the same chat, start a task in a chat of its own, or send a notification
+  then      go on in the same chat, start a task in a chat of its own, send a notification, or run a command as a hook does
 
 What keeps it harmless:
 
@@ -43,10 +43,11 @@ from alice.i18n import _
 from alice.owner import Owner
 
 CHAT = ("command", "task", "watch")  # of the wake's own chat
-TOLD = (*CHAT, "message")  # somebody tells these (alice/happened.py); the others are looked for (alice/core/wake_eyes.py)
+TOLD = (*CHAT, "message", "hook")  # somebody tells these (alice/happened.py); the others are looked for (alice/core/wake_eyes.py)
+HOOKS = ("PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit", "SessionStart", "SubagentStop", "PermissionRequest", "SessionEnd")
 ON = (*TOLD, "file", "time", "program_starts", "program_ends", "measure", "pr")
-ENDS = (*CHAT, "pr")  # of these it can be said whether they ended well
-THEN = ("chat", "new_chat", "notify")
+ENDS = (*CHAT, "pr", "hook")  # of these it can be said whether they ended well
+THEN = ("chat", "new_chat", "notify", "command")
 LOOK = 5.0  # s between two looks at files and the clock
 GATHER = 3.0  # s without a further event before they go out together
 GATHER_MOST = 30.0  # and the longest the first of them waits for more
@@ -69,9 +70,9 @@ log = logging.getLogger(__name__)
 @dataclass
 class Wake:
     on: str
-    task: str = ""  # what ALICE does then; for a notification, what it says
+    task: str = ""  # what ALICE does then; for a notification, what it says; for a command, its command line
     then: str = "chat"
-    # command: pid, task: its chat, watch: its number, message: the feed ("": any); file: path or pattern, time: cron,
+    # command: pid, task: its chat, watch: its number, message: the feed ("": any); hook: the event; file: path or pattern, time: cron,
     # program_*: its name, measure: the key of the measurement (pc.gpu.temp, pc.disk.*.percent), pr: owner/repo#12
     target: str = ""
     match: str = ""  # regular expression for the command line, the title, the file's name
@@ -120,6 +121,8 @@ class Wake:
             raise ValueError(_("a file trigger needs a path"))
         if self.on.startswith("program_") and not self.target.strip():
             raise ValueError(_("say which program, like blender"))
+        if self.on == "hook" and self.target not in HOOKS:
+            raise ValueError(_("unknown hook event: {event}. There are: {events}", event=self.target, events=", ".join(HOOKS)))
         if self.on == "pr" and not eyes.PR_RX.fullmatch(self.target):
             raise ValueError(_("a pull request looks like owner/repo#12"))
         if self.on == "measure" and (not self.target.strip() or (self.number.get("below") is None and self.number.get("above") is None)):
@@ -173,6 +176,8 @@ class Wake:
             return _("{program} ends", program=self.target)
         if self.on == "pr":
             return _("the checks of {pr} are through, or it is merged or closed", pr=self.target)
+        if self.on == "hook":
+            return self._moment() + name
         if self.on == "message":
             return (_("the feed {name} brings something", name=self.target) if self.target else _("a feed brings something")) + name
         if self.on == "measure":
@@ -185,6 +190,11 @@ class Wake:
                 "watch": _("watch #{id} reports something", id=self.target) if self.target else
                 _("a watch of this chat reports something") if self.sid else _("a watch reports something")}
         return what[self.on] + name
+
+    def _moment(self) -> str:
+        return {"PostToolUse": _("ALICE has used a tool"), "PreToolUse": _("ALICE is about to use a tool"), "Stop": _("ALICE ends her answer"),
+                "UserPromptSubmit": _("you send a message"), "SessionStart": _("a chat begins"), "SubagentStop": _("a subagent has ended"),
+                "PermissionRequest": _("ALICE asks for permission"), "SessionEnd": _("a chat is closed")}[self.target]
 
     def _limit(self) -> str:
         n = self.number
@@ -216,7 +226,8 @@ class Wake:
         return out
 
     def describe(self) -> str:
-        then = {"chat": _("ALICE goes on in this chat"), "new_chat": _("ALICE starts a task"), "notify": _("you get a notification")}[self.then]
+        then = {"chat": _("ALICE goes on in this chat"), "new_chat": _("ALICE starts a task"), "notify": _("you get a notification"),
+                "command": _("this command runs")}[self.then]
         checks = self.only_if()
         return (_("When {when}", when=self.when()) + (_(", only if {checks}", checks="; ".join(checks)) if checks else "")
                 + f": {then}: {self.task}" + f" ({_('every time') if self.every else _('once')})")
@@ -249,12 +260,19 @@ def number_in(pattern: str, text: str) -> float | None:
 
 def about(w: Wake, h: Happening) -> bool:
     """Is it this kind of event, and the one the wake waits for?"""
-    if h.kind != w.on or (h.kind in CHAT and w.sid and h.sid != w.sid):
+    if h.kind != w.on or (h.kind in (*CHAT, "hook") and w.sid and h.sid != w.sid):
         return False
     if h.kind in TOLD and w.target and w.target.lstrip("#") != h.key:
         return False
     name = Path(h.name).name if h.kind == "file" else h.name
     return not w.match or bool(re.search(w.match, name, re.I))
+
+
+def own(w: Wake, h: Happening) -> bool:
+    """Something the wake did itself: the end of a task it started, a tool used in the turn it began."""
+    if h.kind not in ("task", "hook"):
+        return False
+    return h.by == w.id or (h.key if h.kind == "task" else h.sid) in (w.state.get("started") or [])
 
 
 def checks(w: Wake, h: Happening) -> str:
@@ -448,7 +466,7 @@ class Wakes:
                     continue
                 if w.after and self._happened_before(w, h):
                     hit = True
-                if not about(w, h) or h.kind == "task" and h.key in (w.state.get("started") or []):  # its own work is no news for it
+                if not about(w, h) or own(w, h):
                     continue
                 if late := too_late(w, self.clock()):
                     self._too_early(w, h)

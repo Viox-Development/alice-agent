@@ -261,7 +261,21 @@ def remove_hook(index: int) -> Hook:
     return gone
 
 
+# Who else wants to hear of an event, hooks or not (the wakes, alice/app/wake_host.py): (wants it?, gets it). They only hear
+# of it: nothing they do changes the turn.
+_ears: list[tuple[Callable[[str], bool], Callable[[Any, str, dict[str, Any], str], Any]]] = []
+
+
+def listen(wants: Callable[[str], bool], fn: Callable[[Any, str, dict[str, Any], str], Any]) -> Callable[[], None]:
+    """fn(the chat's ctx, event, payload, tool). Returns what takes the listener off again."""
+    ear = (wants, fn)
+    _ears.append(ear)
+    return lambda: _ears.remove(ear) if ear in _ears else None
+
+
 class Hooks:
+    ctx: Any = None  # of the chat these belong to
+
     def __init__(self, hooks: list[Hook], cwd: Path | None = None, cfg: Any = None):
         self.cfg = cfg  # [agent] http_hooks is read from it at each event and again before sending
         self.hooks = hooks
@@ -288,7 +302,7 @@ class Hooks:
 
     def has(self, event: str) -> bool:
         self._reload()  # A hook added from the UI or chat takes effect right away in the open chat too
-        return any(h.event == event and (not h.url or self.http_on) for h in self.hooks)
+        return any(h.event == event and (not h.url or self.http_on) for h in self.hooks) or any(wants(event) for wants, _fn in _ears)
 
     def waits(self, event: str) -> bool:
         """Is there a hook for it that ALICE waits for?"""
@@ -310,6 +324,12 @@ class Hooks:
             out.append(self._run_noted(h, payload, tool))
             if out[-1].blocked and event in ("PreToolUse", "UserPromptSubmit"):
                 break  # Blocked: no need to run the next hooks
+        for wants, fn in list(_ears):
+            try:
+                if wants(event):
+                    fn(self.ctx, event, payload, tool)
+            except Exception:  # noqa: BLE001 - whoever only listens must not stop the turn
+                log.warning("a listener failed at %s", event, exc_info=True)
         return out
 
     def _run_noted(self, h: Hook, payload: dict[str, Any], tool: str) -> HookResult:

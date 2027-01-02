@@ -99,11 +99,12 @@ ALICE can wait for something and then go on by herself. While she waits no model
    - a file appears or changes, or a time comes,
    - a program starts or ends, or a measurement such as the temperature of the graphics card passes a limit,
    - the checks of a pull request pass or fail, or it is merged,
-   - a [feed](feeds.md) brings a message.
+   - a [feed](feeds.md) brings a message,
+   - a moment [hooks](customize.md#hooks) know comes: ALICE used a tool, ends her answer or asks for permission.
 2. **Only if:** it ended well or failed, the result has certain words or a number past a limit, it is between certain
    hours, you are not in DCS or War Thunder, or something else happened shortly before. She can also ask the fast model one
    yes/no question about it.
-3. **Then:** she goes on in the same chat, starts a task of its own, or only sends you a notification.
+3. **Then:** she goes on in the same chat, starts a task of its own, only sends you a notification, or runs a command of yours.
 
 She shows you what she understood and asks before she saves it. It works once, unless you say "every time", and waits for
 30 days; if nothing came by then, she tells you.

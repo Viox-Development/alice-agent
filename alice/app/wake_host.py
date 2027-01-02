@@ -3,15 +3,19 @@ a chat, a task or a notification."""
 
 from __future__ import annotations
 
+import json
 import threading
+from pathlib import Path
 from typing import Any
 
-from alice import happened
+from alice import happened, hooks
 from alice.core.wakes import Wake, Wakes
 from alice.happened import Happening
 from alice.i18n import _
 from alice.tools import monitor
 from alice.watch_rules import END, PROBLEM
+
+COMMAND_TIME = 600.0  # s a command may take
 
 
 def mode() -> str:
@@ -32,6 +36,19 @@ def of_report(r: monitor.Report) -> Happening:
     return Happening("watch", r.note or r.target, r.text, r.sid, str(r.watch), ok)
 
 
+def of_hook(event: str, payload: dict[str, Any], tool: str, sid: str, by: str) -> Happening:
+    """A hook event as an event: the tool is its name, the rest of it the text."""
+    ok = None
+    if "is_error" in payload:
+        ok = not payload["is_error"]
+    elif event == "SubagentStop":
+        ok = payload.get("status") == "done"
+    said = {k: v for k, v in payload.items() if k not in ("is_error", "result", "reply", "prompt")}
+    text = [json.dumps(said, ensure_ascii=False, default=str)[:1000]] if said else []
+    text += [str(payload[k])[-2000:] for k in ("prompt", "reply", "result") if payload.get(k)]
+    return Happening("hook", tool or str(payload.get("name") or event), "\n".join(text), sid, event, ok, by=by)
+
+
 class WakeHost:
     def __init__(self, state: Any):
         self.state = state
@@ -42,7 +59,8 @@ class WakeHost:
     def start(self) -> None:
         """Only in the real app, like the saved watches."""
         if not self._off:
-            self._off = [happened.listen(self.wakes.offer), monitor.observe(lambda r: self.wakes.offer(of_report(r)))]
+            self._off = [happened.listen(self.wakes.offer), monitor.observe(lambda r: self.wakes.offer(of_report(r))),
+                         hooks.listen(self.wants, self.hook)]
             self.wakes.start()
 
     def stop(self) -> None:
@@ -51,10 +69,25 @@ class WakeHost:
         self._off = []
         self.wakes.stop()
 
+    # ---- hook events
+    def wants(self, event: str) -> bool:
+        """Asked at every tool: does a wake wait for it?"""
+        return any(w.enabled and ((w.on == "hook" and w.target == event) or (w.after.get("on") == "hook" and w.after.get("target") == event))
+                   for w in self.wakes.rows)
+
+    def hook(self, ctx: Any, event: str, payload: dict[str, Any], tool: str) -> None:
+        if tool == "wake":
+            return  # the one that was just set up, or looked at
+        state = getattr(ctx, "state", None) or {}
+        self.wakes.offer(of_hook(event, payload, tool, str(state.get("session_id") or ""), str(state.get("woken_by") or "")))
+
     # ---- what a wake does
     def act(self, w: Wake, events: list[Happening], text: str) -> str:
         if w.then == "notify":
             self.notify(w.description or w.task, "\n".join([w.task, *(h.name for h in events)]), w.sid, "info")
+            return ""
+        if w.then == "command":
+            self._command(w, events)
             return ""
         sid = w.sid or self.main()
         if self._gone(sid):
@@ -71,6 +104,22 @@ class WakeHost:
         if task:
             self.wakes.started(w, task)
         return "" if task else why or "the task could not be started"
+
+    def _command(self, w: Wake, events: list[Happening]) -> None:
+        """Runs it the way a hook runs: the event comes on stdin, never in the command line. Once: one that failed is told, not
+        tried again."""
+        from alice import session as sess
+
+        chat = self.state.find_chat(w.sid) if w.sid else None
+        cwd = Path(chat.ctx.cwd if chat is not None else (sess.load_cwd(w.sid) if w.sid else "") or self.state.ctx.cwd)
+        payload = {"wake": w.id, "events": [{k: v for k, v in h.row().items() if k not in ("key", "by")} for h in events]}
+
+        def run() -> None:
+            for r in hooks.Hooks([hooks.Hook("Wake", w.task, timeout=COMMAND_TIME)], cwd if cwd.is_dir() else None).run("Wake", payload):
+                if r.code:
+                    self.notify(_("A command failed"), f"{w.description or w.task}: {r.stderr or r.stdout or r.code}", w.sid, "warn")
+
+        threading.Thread(target=run, daemon=True, name=f"alice-wake-command-{w.id}").start()
 
     def _gone(self, sid: str) -> bool:
         return sid in self.state.deleted_sids or self.state._gone(sid)

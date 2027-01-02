@@ -22,6 +22,7 @@ class Happening:
     key: str = ""  # which one: the pid, the task's chat, the number of the watch
     ok: bool | None = None  # did it end well? None: that can't be said of it
     code: int | None = None  # a command's exit code
+    by: str = ""  # a hook event: the wake that began the turn it happened in
 
     def row(self) -> dict[str, Any]:
         return asdict(self)

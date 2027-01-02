@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 import subprocess
 import sys
 import time
@@ -207,3 +208,68 @@ def test_one_made_in_settings_goes_to_the_main_chat_or_the_one_in_front(state, m
 
 def test_each_chat_can_reach_the_wakes(state):
     assert state.ctx.state["wakes"] is state.wakes.wakes
+
+
+# ------------------------------------------------------------------ hook events and commands
+def chat_ctx(state, **more):
+    return SimpleNamespace(state={"session_id": state.sid, **more})
+
+
+def test_a_hook_event_wakes_alice_without_any_hook(state):
+    from alice.hooks import Hooks
+
+    mine = Hooks([], state.ctx.cwd)
+    mine.ctx = chat_ctx(state)
+    assert not mine.has("PostToolUse")
+    w = state.wakes.wakes.add(Wake("hook", "Look at the tests", target="PostToolUse", match="edit_file", result="ok", every=True, sid=state.sid))
+    assert mine.has("PostToolUse") and not mine.has("Stop") and not mine.waits("PostToolUse")  # tools still run side by side
+    mine.run("PostToolUse", {"args": {"path": "b.py"}, "result": "no such text", "is_error": True}, "edit_file")
+    mine.run("PostToolUse", {"args": {"path": "x"}, "result": "x", "is_error": False}, "read_file")
+    mine.run("PostToolUse", {"args": {"action": "add"}, "result": "x", "is_error": False}, "wake")
+    assert mine.run("PostToolUse", {"args": {"path": "a.py"}, "result": "saved", "is_error": False}, "edit_file") == []
+    until(lambda: state.sent)
+    (_sid, text), = state.sent
+    assert "a.py" in text and "saved" in text and "b.py" not in text and guard.carried(text) == "event"
+    mine.ctx = chat_ctx(state, woken_by=w.id)  # the turn it began: what it does there is no news
+    mine.run("PostToolUse", {"args": {"path": "c.py"}, "is_error": False}, "edit_file")
+    assert not w.state.get("waiting")
+    state.wakes.wakes.remove(w.id)
+    assert not mine.has("PostToolUse")
+
+
+def test_the_turn_a_wake_begins_is_known_as_its_own(app):  # noqa: F811
+    state, _srv, _client, prov = app
+    prov.script = lambda *a, **k: "done"
+    state.agent.run_turn("[Wake #ab12cd] What you were to wait for has happened.\nJob: x")
+    assert state.ctx.state["woken_by"] == "ab12cd"
+    state.agent.run_turn("hello")
+    assert state.ctx.state["woken_by"] == ""
+
+
+def test_then_a_command_runs_with_the_event_on_stdin(state):
+    (state.ctx.cwd / "c.py").write_text("import sys, pathlib; pathlib.Path('got.json').write_text(sys.stdin.read(), encoding='utf-8')\n"
+                                        "sys.exit(3 if 'boom' in sys.argv else 0)", encoding="utf-8")
+    told = []
+    state.wakes.notify = lambda *a: told.append(a)
+    exe = f'"{sys.executable}" c.py'
+    w = Wake("command", exe, then="command", sid=state.sid)
+    assert state.wakes.act(w, [Happening("command", "make $(x) & y", "done", state.sid, "9", True, 0)], "x") == ""
+    until(lambda: (state.ctx.cwd / "got.json").exists() and (state.ctx.cwd / "got.json").stat().st_size)
+    got = json.loads((state.ctx.cwd / "got.json").read_text(encoding="utf-8"))
+    assert got["wake"] == w.id and got["events"][0]["name"] == "make $(x) & y" and got["events"][0]["code"] == 0 and told == []
+    state.wakes.act(Wake("command", exe + " boom", then="command", sid=state.sid), [Happening("command", "x")], "x")
+    until(lambda: told)
+    assert told[0][0] == "A command failed"
+
+
+def test_a_command_is_set_up_only_where_hooks_run(state, monkeypatch):
+    from alice.tools.base import DANGER, ToolError
+    from alice.tools.wake import WakeTool
+
+    t, args = WakeTool(), {"action": "add", "on": "hook", "target": "Stop", "then": "command", "task": "ruff check ."}
+    assert t.risk_for(args) == DANGER and "this command runs: ruff check ." in t.summary_for(state.ctx, args)
+    monkeypatch.setitem(state.ctx.state, "workspace_root", state.ctx.cwd)
+    with pytest.raises(ToolError, match="can't run a command from this chat"):
+        t.run(state.ctx, **args)
+    with pytest.raises(ToolError, match="unknown hook event: TaskEnd"):
+        t.run(state.ctx, "add", on="hook", target="TaskEnd", task="x")

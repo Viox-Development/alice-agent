@@ -99,11 +99,12 @@ ALICE bir şeyi bekleyip sonra kendi başına devam edebilir. Beklerken hiçbir 
    - bir dosya gelir ya da değişir, belli bir saat gelir,
    - bir program açılır ya da kapanır, ekran kartının sıcaklığı gibi bir ölçüm sınırı geçer,
    - bir pull request'in kontrolleri geçer ya da kırılır, ya da birleştirilir,
-   - bir [akıştan](feeds.md) mesaj gelir.
+   - bir [akıştan](feeds.md) mesaj gelir,
+   - [hook'ların](customize.md#hooklar) bildiği bir an gelir: ALICE bir araç kullandı, cevabını bitirdi ya da izin istedi.
 2. **Hangi şartla:** iyi bitti ya da hata verdi, sonuçta belli sözler ya da sınırı geçen bir sayı var, saat belli bir
    aralıkta, DCS ya da War Thunder açık değil ya da az önce başka bir şey oldu. İstersen hızlı modele tek bir evet/hayır
    sorusu da sorar.
-3. **Ne yapsın:** aynı sohbette devam eder, ayrı bir görev başlatır ya da yalnız bildirim gönderir.
+3. **Ne yapsın:** aynı sohbette devam eder, ayrı bir görev başlatır, yalnız bildirim gönderir ya da senin bir komutunu çalıştırır.
 
 Ne anladığını gösterir, kaydetmeden önce sorar. "Her seferinde" demezsen bir kez çalışır ve 30 gün bekler; o zamana kadar
 bir şey olmazsa söyler.

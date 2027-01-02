@@ -206,7 +206,7 @@ function sxWakes(page, rows, call, after) {
 }
 // A sample event: what came, and how it ended where that can be said.
 function sxWakeTry(out, w, call) {
-  const ends = ["command", "task", "watch", "pr"].includes(w.on), says = el("div");
+  const ends = ["command", "task", "watch", "pr", "hook"].includes(w.on), says = el("div");
   const bare = ["time", "program_starts", "program_ends", "measure"].includes(w.on);  // nothing about it can be written
   const what = sxField(w.on === "file" ? _("Name of a file that arrives") : w.on === "message" ? _("What the message says") : _("What the result says"), "");
   const run = (fine) => async () => {
