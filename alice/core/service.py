@@ -503,6 +503,8 @@ class Core:
         for key in ("quiet_hours", "desktop_notifications", "task_permission_mode"):
             if key in c:
                 mine[key] = c[key]
+        if "http_hooks" in (fresh.get("agent") or {}):  # switched off in Settings, nothing may go out from here either
+            self.cfg.data.setdefault("agent", {})["http_hooks"] = fresh["agent"]["http_hooks"]
         self.modes.quiet_hours = parse_hours(str(c.get("quiet_hours", "")))
         n = self.notifier
         on = bool(c.get("desktop_notifications", True))

@@ -778,9 +778,17 @@ it can't replace a hook. For how you should behave or write use standing_rule, f
 - UserPromptSubmit: on every message of the user. stdout is added to the message; exit code 2 blocks it.
 - SessionStart: on the first message. stdout is added to the context.
 
+These only tell the hook something. Nobody waits for it and what it prints is not used, so they can't block:
+- TaskEnd: a background command, a standing task or a task in its own chat has ended. stdin has kind, name, ok, result.
+- SubagentStop: a subagent has ended. stdin has id, name, status and result.
+- Watch: a watch you started with monitor reports something. stdin has name, level (problem, progress, seen or end), ended \
+and result.
+- PermissionRequest: the user gets a permission question, a subagent's too. stdin has tool, summary and risk.
+- SessionEnd: a chat is closed, also when ALICE quits. It can open again later and end again. Your own jobs don't count.
+
 ### Writing one
 - matcher is a regex on the tool's name, e.g. 'edit_file|write_file|multi_edit'. Empty means every tool. It counts only \
-for PreToolUse and PostToolUse.
+for PreToolUse, PostToolUse and PermissionRequest.
 - The command runs in the shell, in the working folder. It can use $ALICE_TOOL_PATH (the tool's path argument), \
 $ALICE_TOOL and $ALICE_CWD, and gets the whole event as JSON on stdin. Put the path in quotes, since it can hold spaces.
 - Write it for the shell of this computer (cmd.exe on Windows). The $ALICE_ names are written the same on every system. \
@@ -790,15 +798,19 @@ use a script that reads stdin or the environment. A PreToolUse hook whose values
 secrets.
 - timeout is 30 seconds by default and 600 at most. A hook on every tool or message slows everything down: keep it fast \
 and the matcher narrow.
+- background=true for a PostToolUse or SessionStart hook that only logs or notifies: it costs no time, and its output and \
+exit code are not used. Not for a formatter: you could read the file before it is done.
 - on_failure says what happens when the hook itself breaks, by timing out or not starting. ignore, the default, goes on; \
 block counts it as a refusal. Use 'block' for a PreToolUse hook that guards something.
+- A hook can also send an event to a web address (Discord, ntfy). You can't add one: the user does it in Settings, ALICE, \
+Tools, where it is off by default. list shows only the host, never the address, which is often a secret.
 - A Stop hook that can never succeed keeps you working for nothing: make sure its check can pass.
 
 ### Actions
-- list: the hooks with their numbers. Those shown with '-' stand in config.toml and can't be removed here.
-- add: event and command, plus matcher, timeout and on_failure as needed. A hook is permanent and runs in every \
+- list: the hooks with their numbers and how their last run went, with the error if it failed. Those shown with '-' stand in config.toml and can't be removed here.
+- add: event and command, plus matcher, timeout, on_failure and background as needed. A hook is permanent and runs in every \
 conversation, open ones included, so tell the user what it will do before you add it. It asks for approval.
-- test: runs the hook with index once on a sample event (edit_file on a made-up path) and shows the exit code and output. \
+- test: runs the hook with index once on a made-up event (for a tool: edit_file on a made-up path) and shows the exit code and output. \
 Do this after adding one. The command really runs, side effects included.
 - remove: deletes the hook with index. The numbers move up afterwards, so look at list again before the next one.
 

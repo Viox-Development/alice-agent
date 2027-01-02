@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
-from alice import __version__, guard, hosts, moves, places, todos, traces
+from alice import __version__, guard, hooks, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app import chat_pictures, once
@@ -317,6 +317,7 @@ class AppUI:
         return self._ask_user(name, summary, risk, cancelled)
 
     def _ask_user(self, name: str, summary: str, risk: str, cancelled: Any = None) -> str:
+        hooks.asking(self, name, summary, risk)
         pid = secrets.token_hex(6)
         ev = threading.Event()
         self._events[pid] = ev
@@ -2541,8 +2542,15 @@ class AppState:
         shown = {c.sid for c in chats}
         for sid in {s for s, _text in list(self._on_the_way)} - shown:
             self._keep_for_closed(sid)
-        for c in chats:
-            c.close(wait=10 if c is self.chat else 2)
+        from alice import tools
+        from alice.hook_runs import later
+
+        later.until = time.monotonic() + tools.HOOKS_WAIT  # for all chats together, not for each
+        try:
+            for c in chats:
+                c.close(wait=10 if c is self.chat else 2)
+        finally:
+            later.until = None
         from alice.mcp import close_all
 
         close_all(self._mcp_servers)
@@ -3176,6 +3184,7 @@ class AppState:
         ("agent", "sandbox"): ("off", "auto", "on"),
         ("agent", "taint_guard"): (True, False),
         ("agent", "confirm_outward"): (True, False),
+        ("agent", "http_hooks"): (True, False),
         ("agent", "search_grounding"): (True, False),
         ("agent", "turn_token_budget"): (0, 200_000, 500_000, 1_000_000, 2_000_000),
         ("agent", "max_steps"): (80, 150, 300, 500),
@@ -4960,6 +4969,10 @@ class AppState:
             how += f" ({chat.last_error[:300]})"
         if waits:
             how += " (its helpers still work; one report follows when they are done)"
+        else:
+            hooks.tell(chat.ctx, "TaskEnd", lambda: {
+                "kind": "task", "name": str(chat.ctx.state.get("report_title") or chat.sid), "ok": outcome == "done",
+                "result": hooks.part(final or chat.last_final or "", 3000)})
         self._tell_parent(chat, final or chat.last_final, how)
         return True
 

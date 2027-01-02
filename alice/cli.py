@@ -131,6 +131,7 @@ class RichUI:
     def __init__(self, verbose: bool = False, model_label=lambda: ""):
         self.verbose = verbose
         self.model_label = model_label
+        self.agent = None  # the chat this is the screen of, for its PermissionRequest hooks
         self._live = None
         self._spin = None
         self._buf = ""
@@ -226,6 +227,9 @@ class RichUI:
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
         self._spin_stop()
         self._live_stop()
+        from alice import hooks
+
+        hooks.asking(self, name, summary, risk)
         color = "red" if risk == "danger" else ("magenta" if risk == "send" else "yellow")
         console.print(f"[{termui.GOLD}]{termui.LIGHT}[/] [{color}]" + _("Permission needed") + f"[/] [bold]{name}[/] ({risk})\n  {escape(summary)}")
         _drop_typed()
@@ -359,9 +363,13 @@ def build(cfg: Config, cwd: Path, mode: str, verbose: bool = False) -> tuple[Age
     decider = Decider.from_config(cfg, router, on_event=lambda s: console.print(f"[dim]  ↪ {s}[/]"))
     ctx = ToolContext(cwd=cwd, config=cfg, router=router, decider=decider,
                       emit=lambda s: console.print(f"[dim]  {s}[/]"))
-    agent = Agent(cfg, router, all_tools(cfg, ctx.emit), ctx, Permissions(mode), ui, decider)
+    agent = ui.agent = Agent(cfg, router, all_tools(cfg, ctx.emit), ctx, Permissions(mode), ui, decider)
     kasa.attach(agent, "yazı")
     attach_mcp(agent, ctx, emit=lambda s: console.print(f"[dim]  {s}[/]"))
+    from alice import hooks
+    from alice.tools import monitor
+
+    ctx.state["watch_hooks_off"] = monitor.observe(lambda r: None if r.sid else hooks.watched(r, ctx))  # cleanup() ends it
     return agent, router, ctx
 
 
