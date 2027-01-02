@@ -51,13 +51,14 @@ def wait_idle(chat, timeout=10.0):
 def test_the_bar_runs_in_lives_own_chat_not_the_one_in_front(app):
     state, client, prov = app
     front = state.chat
-    r = client.post("/api/send", json={"text": "open YouTube", "sid": sess.LIVE_SID}).json()
+    # not "open YouTube": that needs no model, and it opened the computer's own browser (#1967)
+    r = client.post("/api/send", json={"text": "tell me a joke", "sid": sess.LIVE_SID}).json()
     assert r["ok"], r
     chat = state.live
     assert chat is not None and chat is not front and chat.sid == sess.LIVE_SID
     wait_idle(chat)
     assert not [m for m in front.agent.messages[1:] if m.get("role") == "user"]  # nothing landed in front (#1546)
-    assert any("open YouTube" in str(m.get("content")) for m in chat.agent.messages if m.get("role") == "user")
+    assert any("tell me a joke" in str(m.get("content")) for m in chat.agent.messages if m.get("role") == "user")
     assert state.find_chat(sess.LIVE_SID) is chat and state.chat_for(sess.LIVE_SID) is chat
     # it stays open between turns, unlike a background chat
     assert state.live is chat and sess.LIVE_SID not in state.background

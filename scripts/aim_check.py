@@ -23,7 +23,6 @@ import random
 import statistics
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -31,7 +30,12 @@ from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
-sys.path.insert(0, os.environ.get("ALICE_FROM") or str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+
+from tests.temp_folders import script_folder  # noqa: E402
+
+if os.environ.get("ALICE_FROM"):  # another ALICE, which may be from before tests/temp_folders.py
+    sys.path.insert(0, os.environ["ALICE_FROM"])
 
 NAMES = ("Mart özeti", "Ders programı", "Uçuş bilgisi", "Kargo takibi", "Doğum günü", "Tamir randevusu", "Kitap listesi", "Kira", "Yedek parça",
          "Fotoğraflar", "Bilet", "Sigorta", "Alışveriş", "Toplantı")
@@ -208,7 +212,7 @@ class Browser(App):
         threading.Thread(target=site.serve_forever, daemon=True).start()
         exe = next(p for v in ("ProgramFiles", "ProgramFiles(x86)") for q in (("Google", "Chrome", "Application", "chrome.exe"), ("Microsoft", "Edge", "Application", "msedge.exe"))
                    if (p := Path(os.environ.get(v, "C:/"), *q)).exists())
-        self.p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{site.server_port}/", f"--user-data-dir={tempfile.mkdtemp()}", "--no-first-run",
+        self.p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{site.server_port}/", f"--user-data-dir={script_folder('alice-check-')}", "--no-first-run",
                                    "--no-default-browser-check", "--window-position=60,30", "--window-size=940,680"])
         self.until("up", 40)
         time.sleep(2)
@@ -233,7 +237,7 @@ def pointer(out: Path, count: int) -> dict[str, Any]:
     pg, found = _pyautogui(), {}
     hand = own.hand_for(context(True))
     hand.borrow = None  # nothing may fall back to the real mouse here
-    ps = Path(tempfile.mkdtemp()) / "form.ps1"
+    ps = script_folder("alice-check-") / "form.ps1"
     ps.write_text(FORMS, encoding="utf-8-sig")
 
     def run(name: str, app: App, fresh: bool, moves: bool, start: Any = None) -> App:
@@ -456,7 +460,7 @@ def slide(out: Path, count: int) -> dict[str, Any]:
 def main() -> int:
     out = Path(sys.argv[1] if len(sys.argv) > 1 else "aim")
     out.mkdir(parents=True, exist_ok=True)
-    os.environ.setdefault("ALICE_HOME", tempfile.mkdtemp())
+    os.environ.setdefault("ALICE_HOME", str(script_folder("alice-check-")))
     what, count = sys.argv[2] if len(sys.argv) > 2 else "pointer", int(sys.argv[3]) if len(sys.argv) > 3 else 40
     import alice
     from alice.tools.computer import _dpi_aware

@@ -22,7 +22,6 @@ import os
 import statistics
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -34,6 +33,7 @@ sys.path[:0] = [str(Path(__file__).resolve().parent)]
 import skydive_check  # noqa: E402  (sets ALICE_HOME to a folder of its own before anything of ALICE is loaded)
 
 from alice.voice import one_model  # noqa: E402
+from tests.temp_folders import clear, script_folder  # noqa: E402
 from tests.test_one_model import Service, says  # noqa: E402
 
 DROP = object()  # the connection breaks here
@@ -184,7 +184,7 @@ class Page:
             raise SystemExit("no Chrome or Edge here")
         self.site = ThreadingHTTPServer(("127.0.0.1", 0), Site)
         threading.Thread(target=self.site.serve_forever, daemon=True).start()
-        self.p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{self.site.server_port}/", f"--user-data-dir={tempfile.mkdtemp()}",
+        self.p = subprocess.Popen([str(exe), f"--app=http://127.0.0.1:{self.site.server_port}/", f"--user-data-dir={script_folder('alice-check-')}",
                                    "--no-first-run", "--no-default-browser-check", "--window-position=40,30", "--window-size=900,640"])
         if not self.got("up", wait=40):
             raise SystemExit("the page did not open")
@@ -500,4 +500,5 @@ def paint(live: Messy, check: Any, screen: Any, shot: Any, times: Any) -> None:
 if __name__ == "__main__":
     code = main(Path(sys.argv[1] if len(sys.argv) > 1 else "jobs"))
     sys.stdout.flush()
+    clear()
     os._exit(code)
