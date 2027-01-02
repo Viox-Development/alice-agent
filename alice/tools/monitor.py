@@ -19,6 +19,7 @@ import logging
 import os
 import re
 import subprocess
+import tempfile
 import threading
 import time
 from collections import Counter, defaultdict
@@ -351,8 +352,7 @@ class Monitor(Tool):
                 return "", False
             last[0] = time.monotonic()
             try:
-                r = subprocess.run(argv, cwd=cwd, env=env, capture_output=True, timeout=min(120, w.every * 4),
-                                   creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+                r = _run(argv, cwd=cwd, env=env, timeout=min(120, w.every * 4))
             except OSError as e:
                 w.problem = f"the command could not be started: {e}"
                 return "", False
@@ -375,6 +375,26 @@ class Monitor(Tool):
             return fresh, False
 
         return run_cmd
+
+
+def _run(argv: list[str], *, cwd: str, env: dict[str, str], timeout: float) -> subprocess.CompletedProcess[bytes]:
+    """Runs a command and really comes back after `timeout`, with nothing of it left. subprocess.run stops only the shell and
+    then waits for the pipes, which a program the shell started keeps open for as long as it lives (#1974). Files have no
+    such end to wait for."""
+    from alice.tools.shell import _reap, kill_tree
+
+    with tempfile.TemporaryFile() as out, tempfile.TemporaryFile() as err:
+        p = subprocess.Popen(argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=out, stderr=err,
+                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        try:
+            code = p.wait(timeout)
+        except subprocess.TimeoutExpired:
+            kill_tree(p.pid)
+            _reap(p)
+            raise
+        out.seek(0)
+        err.seek(0)
+        return subprocess.CompletedProcess(argv, code, out.read(), err.read())
 
 
 def _tail(path: Path, pos: list[int]) -> str:

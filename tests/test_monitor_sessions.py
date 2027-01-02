@@ -113,7 +113,7 @@ def test_a_command_that_never_runs_is_reported_once(workdir, monkeypatch, error,
             return subprocess.CompletedProcess(argv, 127, b"", b"nope: not found\n")
         raise subprocess.TimeoutExpired(argv, kw["timeout"]) if error == "timeout" else error
 
-    monkeypatch.setattr(monitor.subprocess, "run", run)
+    monkeypatch.setattr(monitor, "_run", run)
     clock = iter(range(1000, 100_000, 100))  # each look is long after the last one
     monkeypatch.setattr(monitor.time, "monotonic", lambda: float(next(clock)))
     monkeypatch.setattr(threading.Event, "wait", lambda self, t=None, wait=threading.Event.wait: wait(self, 0.01 if t == 1.0 else t))
