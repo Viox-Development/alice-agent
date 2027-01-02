@@ -1152,6 +1152,7 @@ function sxHooks(page, d) {
   const hooks = sxSection(page, _("Hooks ({n})", { n: (d.hooks || []).length }), _("PostToolUse: after a tool (exit 2 = the error goes to ALICE) · ")
     + _("PreToolUse: before (2 = block) · Stop: when the answer ends (2 = keep going) · UserPromptSubmit / SessionStart: the output ")
     + _("is added to the context. File: ") + (d.hooks_path || ""));
+  for (const text of d.hook_problems || []) hooks.appendChild(sxNote(text, "bad"));
   hooks.appendChild(sxNote(_("TaskEnd: a background job has ended · SubagentStop: a subagent has ended · Watch: a watch reports something · PermissionRequest: ALICE asks for permission · SessionEnd: a chat is closed. ALICE doesn't wait for these.")));
   // Sending an event out of the computer: a switch of its own, and only the fields typed here go (alice/hook_http.py).
   const WEB = _("Send events to web addresses");

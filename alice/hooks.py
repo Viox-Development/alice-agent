@@ -36,6 +36,8 @@ If a PreToolUse hook exits 0 and writes JSON to stdout (as in Claude Code), it c
 A PostToolUse hook that writes {"updatedToolOutput": "..."} replaces the tool's output
 sent to the model with it (e.g. hiding secrets).
 
+A hook that is written wrong is left out and named, the others work (alice/hook_file.py); so is a file that can't be read.
+
 If the hook itself breaks (timeout, could not be run, exit code other than 0 or 2), it is ignored by default.
 For a checking hook, set `on_failure = "block"`: when it breaks, it counts as a block,
 so the tool does not pass unchecked.
@@ -59,15 +61,17 @@ import os
 import re
 import subprocess
 import sys
+import threading
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from time import monotonic
+from time import monotonic, sleep
 from typing import Any
 
-from alice import hook_http, hook_programs, hook_runs
+from alice import hook_file, hook_http, hook_programs, hook_runs
+from alice.hook_file import Problem
 from alice.hook_shell import for_cmd
-from alice.i18n import _
+from alice.i18n import _, english
 
 log = logging.getLogger(__name__)
 CAN_BLOCK = ("UserPromptSubmit", "PreToolUse", "Stop")
@@ -141,65 +145,207 @@ class HookResult:
                 or (self.refused and self.hook.event == "PreToolUse"))
 
 
-def _read_hooks_file() -> dict[str, Any]:
-    from alice.config import alice_home
-
-    path = alice_home() / "hooks.toml"
-    if not path.is_file():
-        return {}
-    try:
-        import tomllib
-
-        data = tomllib.loads(path.read_text(encoding="utf-8-sig"))
-    except Exception:  # noqa: BLE001 - a broken file must not stop ALICE
-        return {}
-    return data.get("hooks", data) if isinstance(data, dict) else {}
-
-
 def hooks_path() -> Path:
     from alice.config import alice_home
 
     return alice_home() / "hooks.toml"
 
 
-def _stamp() -> tuple[float, int]:
+@dataclass(frozen=True)
+class Source:
+    """The hooks of one file, and what is wrong in it."""
+    hooks: tuple[Hook, ...] = ()
+    problems: tuple[Problem, ...] = ()
+    broken: bool = False  # the file can't be read: hooks are the ones it had when it last could be
+    stamp: tuple[int, int] = (0, 0)
+
+    def text(self) -> str:
+        """What is wrong, in the language of the user; "" when all is well."""
+        if not self.problems:
+            return ""
+        found = [p.text() for p in self.problems]
+        if not self.broken:
+            return _("Not everything in your hooks can be used as it is written:") + "".join(f"\n- {t}" for t in found)
+        if self.hooks:
+            return _("Your hooks file can't be read. The hooks it had before ({n}) stay on until ALICE restarts. Correct it: {problem}",
+                     n=len(self.hooks), problem=found[0])
+        return _("Your hooks file can't be read, so no hook in it is on, also none that checks what ALICE does. Correct it: {problem}",
+                 problem=found[0])
+
+
+_reading = threading.Lock()
+_files: dict[str, Source] = {}  # by path: what was read last
+_told: set[Any] = set()  # which problems the user has heard of in this process
+
+
+def read_file() -> Source:
+    """~/.alice/hooks.toml as it is now. While it can't be read, the hooks it had before stay: a typo must not switch off
+    a hook that checks what ALICE does. After a start there is no "before", and holding back every tool would also stop
+    ALICE from repairing the file, so the user is told that no hook is on."""
+    path = hooks_path()
+    with _reading:
+        try:
+            st = path.stat()
+        except FileNotFoundError:
+            _files.pop(str(path), None)
+            return Source()
+        except OSError:
+            st = None
+        stamp = (st.st_mtime_ns, st.st_size) if st else (0, 0)
+        old = _files.get(str(path), Source())
+        if st and old.stamp == stamp:
+            return old
+        try:
+            try:
+                data, text = hook_file.load(path)
+            except hook_file.Unreadable:  # an editor may be in the middle of writing it
+                sleep(0.05)
+                data, text = hook_file.load(path)
+        except FileNotFoundError:
+            _files.pop(str(path), None)
+            return Source()
+        except hook_file.Unreadable as e:
+            new = Source(old.hooks, (e.problem,), True, stamp)
+            if e.unopened:  # it can open again without a change of the file
+                return new
+        else:
+            problems: list[Problem] = []
+            table = data.get("hooks", data)
+            if "hooks" in data:
+                problems += [Problem(path.name, hook_file.line_of(text, e, 0, 1), lambda e=e: _(
+                    "{name} is not used, write [[hooks.{name}]]", name=e)) for e in EVENTS if e in data]
+            new = Source(tuple(_parse(table, problems, path.name, text)), tuple(problems), False, stamp)
+        _files[str(path)] = new
+        return new
+
+
+def config_hooks(cfg: Any) -> Source:
+    """The hooks in config.toml, as this config was loaded."""
+    from alice import config
+
+    path = getattr(cfg, "path", None)
+    data = (getattr(cfg, "data", None) or {}).get("hooks")
+    problems: list[Problem] = []
+    hooks = _parse(data or {}, problems, "config.toml", "")
     try:
-        st = hooks_path().stat()
-        return st.st_mtime, st.st_size
-    except OSError:
-        return 0.0, 0
+        if problems and path:  # once more with the text, for the lines
+            text = Path(path).read_text(encoding="utf-8-sig")
+            problems = []
+            _parse(data, problems, "config.toml", text)
+        elif config.load_problem and path == config.alice_home() / "config.toml":
+            text = Path(path).read_text(encoding="utf-8-sig")
+            if re.search(r"^\s*\[\[?\s*hooks\b", text, re.M):
+                return Source((), (hook_file.toml_problem("config.toml", text, config.load_problem),), True)
+    except (OSError, UnicodeDecodeError):
+        pass  # the lines are only a help
+    return Source(tuple(hooks), tuple(problems))
 
 
-def _parse(data: Any) -> list[Hook]:
+_OPTIONS = ("command", "matcher", "timeout", "on_failure", "background", "type", "url", "fields", "format")
+
+
+def _parse(data: Any, problems: list[Problem] | None = None, file: str = "", text: str = "") -> list[Hook]:
+    """The hooks that can be used. What is wrong goes into problems: one bad hook doesn't take the others with it."""
     hooks: list[Hook] = []
+    found = problems if problems is not None else []
+
+    def wrong(line: int, what: Callable[[], str]) -> None:
+        found.append(Problem(file, line, what))
+
     if not isinstance(data, dict):  # hooks = 5 in hooks.toml raised on every tool call
+        wrong(0, lambda: _("hooks are written as [[hooks.PreToolUse]]"))
         return hooks
+    for name, rows in data.items():
+        if name not in EVENTS and isinstance(rows, (dict, list)):
+            near = hook_file.like(name, EVENTS)
+            wrong(hook_file.line_of(text, name, 0, max(1, len(rows) if isinstance(rows, list) else 1)), lambda name=name, near=near: (
+                _("there is no event {name}, did you mean {near}?", name=name, near=near) if near
+                else _("there is no event {name}", name=name)))
     for event in EVENTS:
         rows = data.get(event) or []
         if isinstance(rows, dict):  # [hooks.Stop] written as one table instead of [[hooks.Stop]]
             rows = [rows]
         if not isinstance(rows, list):  # Stop = 3: skip it, the other events still work
+            wrong(0, lambda event=event: _("hooks are written as [[hooks.{event}]]", event=event))
             continue
-        for h in rows:
-            http = isinstance(h, dict) and h.get("type") == "http"
-            if isinstance(h, dict) and str(h.get("url" if http else "command", "")).strip():
-                on_failure = "block" if str(h.get("on_failure", "")).lower() == "block" else "ignore"
-                try:  # A value like timeout = "30s" must not crash all hooks (and every tool call)
-                    timeout = float(h.get("timeout", 30))
-                except (TypeError, ValueError):
-                    timeout = 30.0
-                fields = h.get("fields")
-                how = {"url": str(h["url"]).strip(), "format": str(h.get("format") or "json"),
-                       "fields": tuple(map(str, fields if isinstance(fields, list) else [fields] if fields else []))
-                       } if http else {}
-                hooks.append(Hook(event, "" if http else str(h["command"]), str(h.get("matcher", "") or ""), timeout, on_failure,
-                                  h.get("background") is True and event not in CAN_BLOCK, **how))
+        for i, h in enumerate(rows):
+            line = hook_file.line_of(text, event, i, len(rows))
+            notes: list[Callable[[], str]] = []
+            hook = _entry(event, h, notes)
+            if hook is not None:
+                hooks.append(hook)
+            for what in notes:
+                wrong(line, lambda event=event, what=what, off=hook is None: (
+                    _("this {event} hook is off: {what}", event=event, what=what()) if off
+                    else _("{event} hook: {what}", event=event, what=what())))
     return hooks
+
+
+def _entry(event: str, h: Any, notes: list[Callable[[], str]]) -> Hook | None:
+    """One hook of a file. None: it can't be used, and notes says why. Otherwise notes says what is not as the user meant."""
+    if not isinstance(h, dict):
+        notes.append(lambda: _("it has no command"))
+        return None
+    for key in h:
+        if key not in _OPTIONS and (near := hook_file.like(key, _OPTIONS)):  # onfailure = "block" would do nothing
+            notes.append(lambda key=key, near=near: _("{name} is not known, did you mean {near}?", name=key, near=near))
+    kind = h.get("type") or "command"
+    http = kind == "http"
+    need = "url" if http else "command"
+    if kind not in ("command", "http") and not h.get("command"):
+        notes.append(lambda: _("its type is not known (command or http)"))
+        return None
+    for key in (need, "matcher"):
+        if h.get(key) is not None and not isinstance(h[key], str):
+            notes.append(lambda key=key: _("{name} must be text in quotes", name=key))
+            return None
+    if not (h.get(need) or "").strip():
+        notes.append(lambda: _("it has no {name}", name=need))
+        return None
+    matcher = h.get("matcher") or ""
+    try:
+        re.compile(matcher)
+    except re.error:
+        notes.append(lambda: _("matcher is not a valid pattern, so it only fits a tool with exactly that name"))
+    on_failure = str(h.get("on_failure") or "ignore").lower()
+    if on_failure not in ("ignore", "block"):
+        notes.append(lambda: _('on_failure can be "ignore" or "block"; "ignore" is used'))
+    try:  # A value like timeout = "30s" must not crash all hooks (and every tool call)
+        timeout = float(h.get("timeout", 30))
+    except (TypeError, ValueError):
+        timeout = 30.0
+        notes.append(lambda: _("timeout must be a number of seconds; 30 is used"))
+    if not isinstance(h.get("background", False), bool):
+        notes.append(lambda: _("background can be true or false; false is used"))
+    how: dict[str, Any] = {}
+    if http:
+        fields = h.get("fields")
+        how = {"url": h["url"].strip(), "format": str(h.get("format") or "json"),
+               "fields": tuple(map(str, fields if isinstance(fields, list) else [fields] if fields else []))}
+    return Hook(event, "" if http else h["command"], matcher, timeout, "block" if on_failure == "block" else "ignore",
+                h.get("background") is True and event not in CAN_BLOCK, **how)
 
 
 def file_hooks() -> list[Hook]:
     """Only the hooks in ~/.alice/hooks.toml (the ones that can be added or removed from the UI or chat)."""
-    return _parse(_read_hooks_file())
+    return list(read_file().hooks)
+
+
+class NotSaved(ValueError):
+    """hooks.toml holds something that ALICE can't use. Saving writes the whole file anew, so that would be gone."""
+
+    def __init__(self, source: Source):
+        say = lambda: _("Nothing was changed. {problem}", problem=source.text())  # noqa: E731
+        super().__init__(say())
+        self.english = english(say)
+
+
+def saveable() -> list[Hook]:
+    """The hooks to save a changed list from. Raises NotSaved."""
+    source = read_file()
+    if source.problems:
+        raise NotSaved(source)
+    return list(source.hooks)
 
 
 def _q(s: str) -> str:
@@ -250,14 +396,14 @@ def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0,
     h = Hook(event, command.strip(), matcher.strip(), max(1.0, min(float(timeout), 600.0)),
              "block" if on_failure == "block" else "ignore", background,
              url.strip(), tuple(fields), format if url else "json")
-    rows = file_hooks()
+    rows = saveable()
     i = len(rows) if at is None else max(0, min(int(at), len(rows)))
     _save(rows[:i] + [h] + rows[i:])
     return h
 
 
 def remove_hook(index: int) -> Hook:
-    rows = file_hooks()
+    rows = saveable()
     if not 0 <= index < len(rows):
         raise ValueError(f"no such hook: {index}")
     gone = rows.pop(index)
@@ -292,25 +438,38 @@ class Hooks:
         self.cfg = cfg  # [agent] http_hooks is read from it at each event and again before sending
         self.hooks = hooks
         self.cwd = cwd
-        self._cfg_hooks: list[Hook] | None = None  # Set up via from_config: refreshed when hooks.toml changes
-        self._stamp = (0.0, 0)
+        self._cfg_hooks: Source | None = None  # Set up via from_config: refreshed when hooks.toml changes
         self.tell: Callable[[str], Any] | None = None  # says something to the user in this chat
 
     @classmethod
     def from_config(cls, cfg, cwd: Path | None = None) -> "Hooks":
         self = cls([], cwd, cfg)
-        self._cfg_hooks = _parse((getattr(cfg, "data", None) or {}).get("hooks") or {})
+        self._cfg_hooks = config_hooks(cfg)
         self._reload()
         return self
 
     def _reload(self) -> None:
         if self._cfg_hooks is None:
             return
-        stamp = _stamp()
-        if stamp == self._stamp and self.hooks:
-            return
-        self._stamp = stamp
-        self.hooks = self._cfg_hooks + file_hooks()
+        source = read_file()
+        self.hooks = [*self._cfg_hooks.hooks, *source.hooks]
+        if self.tell is not None:
+            for s in (self._cfg_hooks, source):
+                if s.problems:
+                    self._say_once(s)
+
+    def _say_once(self, source: Source) -> None:
+        """A file with mistakes is told in the first chat that is used after each change of the file, not at each tool."""
+        key = (source.stamp, source.broken, tuple(english(p.text) for p in source.problems))
+        with _reading:
+            if key in _told:
+                return
+            _told.add(key)
+        try:
+            if self.tell is not None:
+                self.tell(source.text())
+        except Exception:  # noqa: BLE001 - a chat that was closed
+            log.warning("a problem in the hooks could not be told", exc_info=True)
 
     def has(self, event: str) -> bool:
         self._reload()  # A hook added from the UI or chat takes effect right away in the open chat too

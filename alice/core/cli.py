@@ -85,6 +85,7 @@ def core_cmd(argv: list[str]) -> int:
         if config.wrong_sections:
             tell(core, _("Settings"), _("These settings in config.toml are not written as a section, so ALICE uses the defaults for them: {names}",
                                         names=", ".join(config.wrong_sections)))
+        tell_hooks(core, cfg)
         voice = _start_voice(cfg, core) if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv else None
         core.greeter.voice = voice  # allow answering after greeting without saying "Hey Alice"
         if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv:
@@ -341,6 +342,15 @@ def tell(core, title: str, text: str) -> None:
     from alice.core.notify import Notification
 
     core.notifier.send(Notification(title=title, body=text, severity="warn", topic="pc", spoken=False))
+
+
+def tell_hooks(core, cfg) -> None:
+    """A mistake in the hooks, when ALICE starts: after that the chats say it (alice/hooks.py)."""
+    from alice import hooks
+
+    for source in (hooks.read_file(), hooks.config_hooks(cfg)):
+        if text := source.text():
+            tell(core, _("Hooks"), text)
 
 
 def _start_quick(cfg, state=None, tell=lambda text: None):

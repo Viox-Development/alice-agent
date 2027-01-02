@@ -194,6 +194,18 @@ Ayarlar → ALICE → Araçlar her hook'un son çalışmasını, ne kadar sürd�
 Bozulan hook atlanır, `on_failure = "block"` yazmadıysan. Üst üste üç kez bozulursa ALICE bunu sohbette söyler, en çok
 günde bir kez. Klonladığın bir depodaki hook'lar asla çalışmaz.
 
+### Dosyada hata olunca
+
+ALICE bunu satırı ve nedeniyle birlikte sohbette söyler, dosya her değiştiğinde bir kez. Ayarlar → ALICE → Araçlar ve
+`alice doctor` hatayı düzeltilene kadar gösterir.
+
+- **Tek bir hook yanlış yazılmışsa**, örneğin olay bilinmiyorsa ya da komut yoksa: o hook kapalıdır, diğerleri çalışır.
+- **Dosyanın tamamı okunamıyorsa:** önceki hook'lar ALICE yeniden başlayana kadar açık kalır. Yeniden başladıktan sonra
+  içindeki hiçbir hook açık değildir, ALICE'in yaptıklarını denetleyenler de. ALICE çalışmayı sürdürür, böylece dosyayı
+  düzeltmene yardım edebilir.
+
+O zamana kadar Ayarlar'dan ya da ALICE ile hook eklenemez ve silinemez, çünkü kaydetmek okunamayan kısmı silerdi.
+
 ## MCP sunucuları
 
 Ayarlar → ALICE → Araçlar → MCP sunucuları bir formla ekler, başlatır, araçlarını gösterir. Ya da `config.toml` içine:

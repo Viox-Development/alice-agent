@@ -270,13 +270,15 @@ def check_greeting(cfg) -> Check:
 
 def check_rules(cfg, cwd=None) -> Check:
     name = _("Rules, hooks, skills")
-    from alice.hooks import Hooks
+    from alice import hooks as hk
     from alice.permissions import Permissions
     from alice.skills import load_agents, load_skills
 
     ctx = type("C", (), {"config": cfg, "cwd": cwd})()
     rules = Permissions("auto").rules_for(ctx)
-    hooks = Hooks.from_config(cfg, cwd)
+    hooks = hk.Hooks.from_config(cfg, cwd)
+    if wrong := [text for s in (hk.read_file(), hk.config_hooks(cfg)) if (text := s.text())]:
+        return Check(name, "warn", "\n".join(wrong), str(hk.hooks_path()))
     return Check(name, "ok", _("permission rules {rules} (allow {allow}, deny {deny}), hooks {hooks}, skills {skills}, "
                                "subagents {agents}", rules=sum(len(v) for v in rules.values()),
                                allow=len(rules["allow"]), deny=len(rules["deny"]), hooks=len(hooks.hooks),
