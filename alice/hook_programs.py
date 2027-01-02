@@ -148,7 +148,7 @@ class _Reader:
             try:
                 self.folders += [d for d in sorted(self.folders[0].iterdir())[:500] if d.is_dir()]
             except OSError:
-                pass
+                pass  # the folder is gone or can't be read: no program in it can run either
             return folder
         self.folders.append(Path(os.path.normpath(folder / to)))
         return self.folders[-1]
@@ -237,7 +237,7 @@ def _find(folder: Path, name: str, ends: tuple[str, ...]) -> Path | None:
             if (folder / file).is_file():
                 return folder / file
         except (OSError, ValueError):
-            pass
+            pass  # not a name a file can have, or a folder that can't be read: nothing runs from there
     return None
 
 
