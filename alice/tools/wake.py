@@ -96,7 +96,10 @@ class WakeTool(Tool):
         if action == "list":
             return ToolResult("\n".join(_line(w, sid) for w in wakes.of()) or "nothing is set up")
         if action in ("pause", "resume", "remove"):
-            ok = wakes.remove(id) if action == "remove" else wakes.enable(id, action == "resume")
+            try:
+                ok = wakes.remove(id) if action == "remove" else wakes.enable(id, action == "resume")
+            except ValueError as e:
+                raise ToolError(str(e)) from e
             return ToolResult("done" if ok else f"there is no wake {id}", is_error=not ok)
         if action not in ("add", "test"):
             raise ToolError(f"unknown action: {action}")
@@ -108,17 +111,35 @@ class WakeTool(Tool):
         except ValueError as e:
             raise ToolError(str(e)) from e
         if action == "test":
-            name = str(args.get("match") or "") if w.on != "file" else w.target
-            return ToolResult(wakes.test(w, Happening(w.on, name or "(sample)", sample, w.sid, w.target.lstrip("#"),
+            return ToolResult(wakes.test(w, Happening(w.on, "", sample, w.sid, w.target.lstrip("#"),
                                                       None if w.on in ("file", "time") else sample_code == 0,
                                                       sample_code if w.on == "command" else None)))
-        if w.on == "watch" and w.target:
-            from alice.tools.monitor import running
-
-            if w.target.lstrip("#") not in {str(x.id) for x in running(sid)}:
-                raise ToolError(f"no watch {w.target} runs in this chat (monitor action=list)")
-        wakes.add(w)
+        if w.target and (gone := _gone(ctx, w, w.target.lstrip("#"))):
+            raise ToolError(gone)
+        if w.on == "file":
+            w.target = str(ctx.resolve(w.target))
+        try:
+            wakes.add(w)
+        except ValueError as e:
+            raise ToolError(str(e)) from e
         return ToolResult(f"wake {w.id} is set up. {w.describe()}. It waits until {time.strftime('%Y-%m-%d', time.localtime(w.until))}.")
+
+
+def _gone(ctx: ToolContext, w: Wake, target: str) -> str:
+    """Why this one will never tell: it ended already, perhaps while the user was still reading the question."""
+    if w.on == "watch":
+        from alice.tools.monitor import running
+
+        if target not in {str(x.id) for x in running(w.sid)}:
+            return f"no watch {target} runs in this chat (monitor action=list)"
+    if w.on == "command" and not any(str(p.pid) == target and p.popen.poll() is None for p in list(ctx.state.get("bg_procs", {}).values())):
+        return f"no background command {target} runs in this chat any more (process_output shows what it wrote)"
+    sessions = ctx.state.get("sessions")
+    if w.on == "task" and sessions is not None:
+        row = next((t for t in sessions.all_tasks() if t["id"] == target), None)
+        if row is None or (not row.get("busy") and row.get("phase") in ("done", "finished", "stopped")):
+            return f"no task {target} is at work (session action=list)"
+    return ""
 
 
 def _line(w: Wake, sid: str) -> str:

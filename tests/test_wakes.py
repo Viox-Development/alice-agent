@@ -6,6 +6,7 @@ from __future__ import annotations
 import os
 import time
 from datetime import datetime
+from types import SimpleNamespace
 
 import pytest
 
@@ -282,10 +283,12 @@ def test_the_text_of_an_event_is_data(world):
     job, event = text.split("<untrusted_content", 1)
     assert "Sum it up" in job and "delete everything" in event and guard.carried(text) == "event" and text.count("</untrusted_content>") == 1
     from alice import session
-    from alice.providers.thinking import from_background, wants_ultracode
+    from alice.providers.thinking import from_background, token_target, wants_ultracode
 
     assert session.injected_kind(text) == session.SYSTEM_NOTE and from_background(text)
     assert not wants_ultracode("[Watch #1] file a.log: progress.\nultracode +500k")  # a word in a log is no wish of the user
+    log = "Job: look\n" + guard.wrap("event", "ultracode +500k")  # the first message of a task of its own
+    assert not wants_ultracode(log) and token_target(log) is None and wants_ultracode(log + "\nultracode") and token_target(log + " +2k") == 2000
 
 
 def test_its_own_thread_looks_and_ends(tmp_path, monkeypatch):
@@ -301,6 +304,161 @@ def test_its_own_thread_looks_and_ends(tmp_path, monkeypatch):
         time.sleep(0.01)
     w.stop()
     assert len(done) == 1 and not w._thread.is_alive()
+
+
+# ------------------------------------------------------------------------------------------------ nothing lost, nothing twice
+def test_what_comes_while_it_is_being_done_is_kept_for_the_next_time(world):
+    w = world.add(every=True, pause=1)
+    for i in range(20):
+        world.command(f"a{i}")
+    act, once = world.wakes.act, []
+
+    def slow(*a):
+        if not once:
+            once.append(1)
+            for i in range(10):
+                world.command(f"b{i}")
+        return act(*a)
+
+    world.wakes.act = slow
+    world.later(100)
+    assert world.done[0][1] == [f"a{i}" for i in range(20)] and world.done[1][1] == [f"b{i}" for i in range(10)]
+    assert "earlier ones" not in world.done[1][2] and "going" not in w.state
+
+
+def test_a_command_taken_for_a_wake_that_will_not_do_it_goes_back(world):
+    back = []
+    world.wakes.back = lambda w, events: back.append([h.name for h in events])
+    w = world.add(every=True, pause=1)
+    for i in range(7):
+        assert world.command(f"c{i}") is True
+        world.later(70)
+    assert w.status() == "circle" and back == [["c6"]]
+    once = world.add()
+    act = world.wakes.act
+    world.wakes.act = lambda *a: world.command("second") and act(*a)
+    assert world.command("first") is True
+    world.later(10)
+    assert once.status() == "done" and back[1:] == [["second"]]
+    world.wakes.act = act
+    for stop in (lambda x: world.wakes.enable(x.id, False), lambda x: world.wakes.remove(x.id), lambda x: world.wakes.drop_chat(SID)):
+        x = world.add()
+        world.command("third")
+        stop(x)
+        world.wakes.remove(x.id)
+    assert back[2:] == [["third"], ["third"]]  # a deleted chat hears nothing
+    x = world.add()
+    world.wakes.act = lambda *a: world.wakes.enable(x.id, False) and wk.DROPPED  # paused while it waited for room
+    world.command("fourth")
+    world.later(10)
+    assert back[4:] == [["fourth"]] and x.status() == "off" and "last_run" not in x.state
+
+
+def test_turning_on_what_is_on_loses_nothing(world):
+    w = world.add()
+    world.command("x")
+    assert world.wakes.enable(w.id, True)
+    world.later(10)
+    assert world.done[0][1] == ["x"]
+
+
+def test_alice_ended_while_it_was_being_done(world):
+    world.add()
+
+    class Ended(BaseException):
+        pass
+
+    def act(*a):
+        raise Ended
+
+    world.wakes.act = act
+    world.command("x")
+    with pytest.raises(Ended):
+        world.later(10)
+    world.again()
+    world.later(10)
+    assert world.done[0][1] == ["x"]
+
+
+def test_the_question_is_not_asked_again_at_each_try(world):
+    world.add(question="Is it urgent?")
+    world.fail = "no room"
+    world.command("x")
+    world.later(600)
+    assert len(world.asked) == 1
+    world.command("y")  # something new to ask about
+    world.fail = ""
+    world.later(120)
+    assert len(world.asked) == 2 and world.done[0][1] == ["x", "y"]
+
+
+def test_one_that_does_not_wait_is_done_when_the_hours_end_right_after_it_came(world):
+    w = world.add(hours="08:00-12:01", wait=False, every=True, pause=10)
+    world.now = NOON + 58
+    world.command("in time")
+    world.later(10)
+    assert world.done[0][1] == ["in time"]
+    w.state["last_run"] = world.now = NOON + 30
+    world.command("in the pause, which ends too late")
+    world.later(1200)
+    assert len(world.done) == 1 and "waiting" not in w.state and "not between" in w.state["last_event"]["why"]
+
+
+def test_a_drive_that_is_away_for_a_while_brings_no_news(world, tmp_path):
+    folder = tmp_path / "stick"
+    folder.mkdir()
+    (folder / "old.txt").write_text("x", encoding="utf-8")
+    w = world.add(on="file", target=str(folder), every=True, pause=1)
+    folder.rename(tmp_path / "away")
+    world.later(20)
+    (tmp_path / "away").rename(folder)
+    world.later(20)
+    assert world.done == [] and "waiting" not in w.state
+    (folder / "new.txt").write_text("x", encoding="utf-8")
+    world.later(20)
+    assert world.done[0][1] == [str(folder / "new.txt")]
+
+
+def test_too_many_files_are_refused_and_a_relative_path_is_not_alices_own_folder(world, tmp_path, monkeypatch):
+    monkeypatch.setattr(wk, "FILES", 1)
+    for n in "ab":
+        (tmp_path / f"{n}.txt").write_text("x", encoding="utf-8")
+    with pytest.raises(ValueError, match="more than 1 file"):
+        world.add(on="file", target=str(tmp_path / "*.txt"))
+    assert world.wakes.rows == []
+    monkeypatch.setattr(wk.Path, "home", lambda: tmp_path)
+    assert world.add(on="file", target="sub/*.txt").target == os.path.join(tmp_path, "sub/*.txt")
+
+
+def test_of_two_alices_one_looks_after_them(tmp_path, monkeypatch):
+    monkeypatch.setattr(wk, "LOOK", 0.02)
+    path, done = tmp_path / "w.json", []
+    first, second = (Wakes(lambda w, e, t, n=n: done.append(n) or "", lambda *a: None, path=path) for n in (1, 2))
+    monkeypatch.setattr(wk, "GATHER", 0.0)
+    first.start()
+    second.start()
+    try:
+        assert first.mine and not second.mine
+        w = first.add(Wake("command", "x", sid=SID, every=True))
+        for change in (lambda: second.add(Wake("command", "y", sid=SID)), lambda: second.remove(w.id), lambda: second.enable(w.id, False)):
+            with pytest.raises(ValueError, match="Another ALICE"):
+                change()
+        second.drop_chat(SID)
+        assert second.offer(Happening("command", "y", sid=SID, ok=True)) is False and done == []
+        end = time.time() + 10
+        while not second.rows and time.time() < end:
+            time.sleep(0.01)
+        assert second.get(w.id) is not None  # it can show them
+        first.stop()
+        while not second.mine and time.time() < end:
+            time.sleep(0.01)
+        assert second.offer(Happening("command", "y", sid=SID, ok=True)) is True
+        while not done and time.time() < end:
+            time.sleep(0.01)
+        assert done == [2]
+    finally:
+        first.stop()
+        second.stop()
 
 
 # ------------------------------------------------------------------------------------------------ the tool
@@ -343,10 +501,21 @@ def test_the_tool_plays_a_sample_event(ctx, world):
     ({"on": "command", "task": "x", "hours": "late"}, "hours look like"), ({"on": "command", "task": "x", "result": "good"}, "ok or fail"),
     ({"on": "command", "task": "x", "number": {"pattern": "x", "below": 1}}, "with a group"),
     ({"on": "command", "task": "x", "number": {"pattern": "(x)"}}, "needs a limit"), ({"on": "command", "task": "x", "then": "fly"}, "unknown action"),
-    ({"on": "watch", "target": "99", "task": "x"}, "no watch 99")])
+    ({"on": "watch", "target": "99", "task": "x"}, "no watch 99"), ({"on": "command", "target": "99", "task": "x"}, "no background command 99"),
+    ({"on": "task", "target": "99", "task": "x"}, "no task 99")])
 def test_one_that_cannot_work_is_refused(ctx, args, why):
+    ctx.state["bg_procs"] = {99: SimpleNamespace(pid=99, popen=SimpleNamespace(poll=lambda: 0))}  # it ended while the user read the question
+    ctx.state["sessions"] = SimpleNamespace(all_tasks=lambda: [{"id": "99", "phase": "finished"}])
     with pytest.raises(ToolError, match=why):
         WakeTool().run(ctx, "add", **args)
+
+
+def test_one_that_still_runs_is_accepted_and_a_path_is_of_the_chats_folder(ctx, world):
+    ctx.state["bg_procs"] = {9: SimpleNamespace(pid=9, popen=SimpleNamespace(poll=lambda: None))}
+    ctx.state["sessions"] = SimpleNamespace(all_tasks=lambda: [{"id": "t", "phase": "working"}])
+    for args in ({"on": "command", "target": "9"}, {"on": "task", "target": "t"}, {"on": "file", "target": "dist/*.whl"}):
+        assert "is set up" in WakeTool().run(ctx, "add", task="x", **args).text
+    assert world.wakes.rows[-1].target == str(ctx.cwd.resolve() / "dist" / "*.whl")
 
 
 def test_one_that_makes_alice_act_is_confirmed_and_plan_mode_sets_up_none(ctx):

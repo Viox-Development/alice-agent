@@ -27,7 +27,7 @@ def state(app, monkeypatch):  # noqa: F811
     monkeypatch.setattr(wk, "LOOK", 0.02)
     prov.script = lambda *a, **k: "done"
     state.sent = []
-    monkeypatch.setattr(state, "deliver", lambda sid, text, tries=30: state.sent.append((sid, text)) or "")
+    monkeypatch.setattr(state, "deliver", lambda sid, text, tries=30, still=None: state.sent.append((sid, text)) or "")
     state.ctx.state["deliver_to"] = state.deliver
     state.wakes.start()
     state.wakes.start()  # twice is one listener
@@ -101,6 +101,41 @@ def test_a_task_that_ends_is_told_once_its_helpers_are_done(state, monkeypatch):
     assert got == [Happening("task", "Tidy up", "All tidy", state.sid, "t1", True)]
 
 
+@pytest.mark.parametrize("outcome", ["limit", "needs_user"])
+def test_a_task_that_pauses_or_asks_has_not_ended(state, monkeypatch, outcome):
+    got = []
+    off = happened.listen(got.append)
+    monkeypatch.setattr(state, "_helpers", lambda c: [])
+    state._tell_parent(SimpleNamespace(sid="t1", outcome=outcome, ctx=SimpleNamespace(state={"report_to": state.sid})), "x")
+    off()
+    assert got == []
+
+
+def test_a_command_the_wake_lets_go_of_is_reported_as_always(state):
+    w = state.wakes.wakes.add(Wake("command", "x", sid=state.sid, hours=""))
+    state.wakes.wakes.working.add(w.id)  # it is being woken for an earlier one
+    assert happened.tell(Happening("command", "pytest -q", "9 passed", state.sid, "77", True, 0))
+    state.wakes.wakes.remove(w.id)
+    until(lambda: state.sent)
+    assert state.sent == [(state.sid, "[Command pid=77 finished: exit code 0]\npytest -q\n--- end of output ---\n9 passed")]
+
+
+def test_one_that_waits_for_room_is_dropped_when_it_is_paused_and_kept_by_the_wake_when_alice_closes(app, monkeypatch):  # noqa: F811
+    state, *_rest = app
+    w = Wake("command", "x", sid=state.sid)
+    tried = []
+    monkeypatch.setattr(state, "send", lambda text, **k: tried.append(text) or (False, "the limit of {n} background chats is reached; "
+                                                                                "try again when one finishes".format(n=state.MAX_BACKGROUND)))
+
+    def sleep(_s):
+        assert state._on_the_way and state._unheard() == []  # wakes.json has it: not in the chat's next message too
+        w.enabled = False
+
+    monkeypatch.setattr("alice.app.server.time.sleep", sleep)
+    assert state.wakes.act(w, [], "[Wake #1] x") == wk.DROPPED and len(tried) == 1
+    assert state.wakes.act(w, [], "[Wake #1] x") == wk.DROPPED and len(tried) == 1
+
+
 def test_a_new_task_gets_the_job_and_reports_to_the_chat(state):
     w = Wake("command", "Say what is inside", then="new_chat", description="after the download", sid=state.sid)
     state.chat.save()
@@ -130,10 +165,13 @@ def test_the_question_goes_to_the_decider_and_the_mode_comes_from_the_core(state
     asked = []
     monkeypatch.setattr(state, "decider", SimpleNamespace(decide=lambda text, q: asked.append((text, q)) or {"yes": SimpleNamespace(value=0.7)}))
     assert state.wakes.ask("Is it urgent?", "mail") is True and asked[0][1]["yes"].instructions == "Is it urgent?"
-    from alice.core import service
+    from alice.core import notify, service
 
-    monkeypatch.setattr(service, "read_state", lambda: {"mode": "flight"})
+    monkeypatch.setattr(notify, "ACTIVE", None)  # the core runs in another process
+    monkeypatch.setattr(service, "read_state", lambda: {"mode": "flight", "running": True})
     assert wake_host.mode() == "flight"
+    monkeypatch.setattr(service, "read_state", lambda: {"mode": "flight", "running": False})  # it ended during a game
+    assert wake_host.mode() == "normal"
 
 
 def test_each_chat_can_reach_the_wakes(state):

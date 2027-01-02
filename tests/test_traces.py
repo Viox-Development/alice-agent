@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from types import SimpleNamespace
 
 import pytest
 
@@ -426,6 +427,7 @@ def test_deleting_a_chat_in_the_app_deletes_its_trace():
 
     AppState.delete_session(type("Fake", (), {"deleted_sids": set(), "find_chat": lambda self, sid: None,
                                              "bus": type("B", (), {"publish": lambda self, ev: None})(),
+                                             "wakes": SimpleNamespace(wakes=SimpleNamespace(drop_chat=lambda sid: None)),
                                              "resumer": type("R", (), {"cancel": lambda self, sid: None})()})(), SID)
     assert not traces.trace_path(SID).exists()
 

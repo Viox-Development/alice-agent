@@ -16,8 +16,9 @@ What keeps it harmless:
   * Events that arrive together become one wake-up, there is a pause between two, and one that runs too often in an hour is
     paused and the user is told: what ALICE does may be what wakes her.
 
-They live in ~/.alice/wakes.json with what they have seen so far, so they go on after a restart. The engine here knows
-nothing of chats: alice/app/wake_host.py gives it the hands.
+They live in ~/.alice/wakes.json with what they have seen so far, so they go on after a restart. Of several ALICE that run
+with the same home, one looks after them (alice/owner.py); the others only show them. The engine here knows nothing of chats:
+alice/app/wake_host.py gives it the hands.
 """
 
 from __future__ import annotations
@@ -29,7 +30,7 @@ import re
 import threading
 import time
 import uuid
-from dataclasses import asdict, dataclass, field
+from dataclasses import asdict, dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
@@ -38,6 +39,7 @@ from alice import guard
 from alice.config import alice_home
 from alice.happened import Happening
 from alice.i18n import _
+from alice.owner import Owner
 
 ON = ("command", "task", "watch", "file", "time")
 THEN = ("chat", "new_chat", "notify")
@@ -52,7 +54,8 @@ TRIES = 360  # times, before the user is told that it could not be done
 KEPT = 7 * 86400.0  # s an ended one stays in the list
 MOST_EVENTS = 20  # in one wake-up; of more, the last
 TEXT = 3000  # characters of one event's text
-FILES = 5000  # files a pattern may cover
+FILES = 5000  # files a pattern may cover when it is set up
+DROPPED = "dropped"  # what act() answers when the wake was paused or removed before it could be done
 UNFINISHED = (".crdownload", ".part", ".partial", ".tmp", ".download")
 
 log = logging.getLogger(__name__)
@@ -203,7 +206,8 @@ def about(w: Wake, h: Happening) -> bool:
         return False
     if h.kind in ("command", "task", "watch") and w.target and w.target.lstrip("#") != h.key:
         return False
-    return not w.match or bool(re.search(w.match, h.name, re.I))
+    name = Path(h.name).name if h.kind == "file" else h.name
+    return not w.match or bool(re.search(w.match, name, re.I))
 
 
 def checks(w: Wake, h: Happening) -> str:
@@ -251,13 +255,24 @@ def message(w: Wake, events: list[Happening], left_out: int = 0) -> str:
 
 
 # ------------------------------------------------------------------------------------------- the engine
+class Elsewhere(ValueError):
+    """Another ALICE with the same home looks after the wakes."""
+
+    def __init__(self) -> None:
+        super().__init__(_("Another ALICE that is running looks after these. Change them there, or close it first."))
+
+
 class Wakes:
-    """act(wake, events, text) does it and returns "" or why it could not now (then it is tried again)."""
+    """act(wake, events, text) does it and returns "", DROPPED, or why it could not now (then it is tried again). back(wake,
+    events): these were taken for the wake (offer said True) and it won't do them after all, so they are reported as usual.
+
+    What a wake saw waits in state["waiting"]; while it is being done it is in state["going"]."""
 
     def __init__(self, act: Callable[[Wake, list[Happening], str], str], notify: Callable[[str, str, str], Any],
                  mode: Callable[[], str] = lambda: "normal", ask: Callable[[str, str], bool] | None = None,
                  path: Path | None = None, clock: Callable[[], float] = time.time):
         self.act, self.notify, self.mode, self.ask, self.clock = act, notify, mode, ask, clock
+        self.back: Callable[[Wake, list[Happening]], Any] = lambda w, events: None
         self.path = path or alice_home() / "wakes.json"
         self.lock = threading.RLock()
         self.sync = False  # tests: act in the same thread
@@ -265,6 +280,8 @@ class Wakes:
         self._news = threading.Event()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
+        self.owner = Owner(self.path.with_suffix(".lock"))
+        self.mine = True  # until start() finds that another ALICE looks after them
         self.rows: list[Wake] = self._load()
 
     # ---- the list
@@ -274,7 +291,9 @@ class Wakes:
         out = []
         for d in (read_json_list(self.path) if self.path.exists() else None) or []:
             try:
-                out.append(Wake.from_dict(d))
+                w = Wake.from_dict(d)
+                _again(w)  # ALICE ended while it was being done
+                out.append(w)
             except (TypeError, ValueError, AttributeError, KeyError):
                 log.warning("a saved wake can't be read and was left out")
         return out
@@ -282,7 +301,12 @@ class Wakes:
     def _save(self) -> None:
         from alice.core.schedule import write_json_atomic
 
-        write_json_atomic(self.path, [asdict(w) for w in self.rows])
+        if self.mine:
+            write_json_atomic(self.path, [asdict(w) for w in self.rows])
+
+    def _change(self) -> None:
+        if not self.mine:
+            raise Elsewhere
 
     def get(self, wid: str) -> Wake | None:
         return next((w for w in self.rows if w.id == str(wid).lstrip("#")), None)
@@ -291,42 +315,57 @@ class Wakes:
         return [w for w in self.rows if not sid or w.sid == sid]
 
     def add(self, w: Wake) -> Wake:
+        self._change()
+        if w.on == "file":
+            w.target = os.path.join(Path.home(), os.path.expanduser(w.target))  # a relative one would hang on ALICE's own folder
+            w.state["files"] = look_at(w.target)  # what is there now is no news
+            if len(w.state["files"]) > FILES:
+                raise ValueError(_("that covers more than {n} files; name fewer, for example with a pattern like *.zip", n=FILES))
         with self.lock:
-            if w.on == "file":
-                w.state["files"] = look_at(w.target)  # what is there now is no news
             self.rows = [*(x for x in self.rows if x.id != w.id), w]
             self._save()
         self._news.set()
         return w
 
-    def remove(self, wid: str) -> bool:
+    def remove(self, wid: str, tell: bool = True) -> bool:
+        """tell=False: its chat is gone, so what it was to bring there is no news for anybody."""
+        self._change()
         with self.lock:
             w = self.get(wid)
             if w is None:
                 return False
             self.rows = [x for x in self.rows if x is not w]
             w.enabled = False  # a wake-up that is on its way sees it
+            dropped = self._drop(w)
             self._save()
+        if tell:
+            self._back(w, dropped)
         return True
 
     def drop_chat(self, sid: str) -> None:
-        for w in self.of(sid) if sid else []:
-            self.remove(w.id)
+        for w in self.of(sid) if sid and self.mine else []:
+            self.remove(w.id, tell=False)
 
     def enable(self, wid: str, on: bool) -> bool:
+        self._change()
+        w = self.get(wid)
+        if w is None:
+            return False
+        files = look_at(w.target) if on and w.on == "file" else {}  # a slow disk holds up nobody else
+        dropped: list[dict[str, Any]] = []
         with self.lock:
-            w = self.get(wid)
-            if w is None:
-                return False
-            w.enabled = on
-            if on:
+            if on and not w.enabled:
                 now = self.clock()
-                w.state = {k: v for k, v in w.state.items() if k in ("number", "last_run", "last_event")} | {"looked": now}
+                w.state = {k: v for k, v in w.state.items() if k in ("number", "last_run", "last_event", "going")} | {"looked": now}
                 if w.until <= now:
                     w.until = now + DAYS * 86400
                 if w.on == "file":
-                    w.state["files"] = look_at(w.target)
+                    w.state["files"] = files
+            elif not on:
+                dropped = self._drop(w)
+            w.enabled = on
             self._save()
+        self._back(w, dropped)
         self._news.set()
         return True
 
@@ -334,13 +373,16 @@ class Wakes:
     def offer(self, h: Happening) -> bool:
         """Something happened. True: it goes to its own chat for sure, so nobody else needs to report it there."""
         taken = False
+        if not self.mine:
+            return False
+        mode = self.mode()
         with self.lock:
             hit = False
             for w in self.rows:
                 if not w.enabled or not about(w, h):
                     continue
                 why = checks(w, h)
-                moment = not_now(w, self.mode(), self.clock())
+                moment = not_now(w, mode, self.clock())
                 if not why and moment and not w.wait:
                     why = moment
                 if w.number and (value := number_in(str(w.number["pattern"]), h.text)) is not None:
@@ -349,19 +391,31 @@ class Wakes:
                 hit = True
                 if why:
                     continue
-                self._wait_for(w, h)
-                taken = taken or (w.then == "chat" and w.sid == h.sid and not moment and not w.question and not self._pausing(w))
+                # Only a command's end: a task's and a watch's report comes anyway, and the wake adds what is to be done.
+                takes = h.kind == "command" and w.then == "chat" and not moment and not w.question and not self._pausing(w) and not taken
+                self._wait_for(w, h, takes)
+                taken = taken or takes
             if hit:
                 self._save()
         self._news.set()
         return taken
 
-    def _wait_for(self, w: Wake, h: Happening) -> None:
-        rows = w.state.setdefault("waiting", [])
-        rows.append({"at": self.clock(), **h.row(), "text": h.text[-TEXT:], "name": h.name[:500]})
-        if len(rows) > MOST_EVENTS:
-            w.state["left_out"] = int(w.state.get("left_out") or 0) + len(rows) - MOST_EVENTS
-            del rows[:-MOST_EVENTS]
+    def _wait_for(self, w: Wake, h: Happening, taken: bool = False) -> None:
+        w.state.setdefault("waiting", []).append({"at": self.clock(), **h.row(), "text": h.text[-TEXT:], "name": h.name[:500], "taken": taken})
+        _trim(w)
+
+    def _drop(self, w: Wake) -> list[dict[str, Any]]:
+        """What waits won't be done. What is being done right now is up to _go."""
+        w.state.pop("left_out", None)
+        return w.state.pop("waiting", None) or []
+
+    def _back(self, w: Wake, rows: list[dict[str, Any]]) -> None:
+        events = [Happening.from_row(r) for r in rows if r.get("taken")]
+        if events:
+            try:
+                self.back(w, events)
+            except Exception:  # noqa: BLE001
+                log.exception("what wake %s let go of could not be reported", w.id)
 
     def _pausing(self, w: Wake) -> bool:
         return w.every and self.clock() - float(w.state.get("last_run") or 0) < w.pause * 60
@@ -369,6 +423,12 @@ class Wakes:
     def look(self) -> None:
         """One round: files and the clock, then what is due."""
         now = self.clock()
+        if not self.mine:
+            mine = self.owner.take()
+            with self.lock:
+                self.mine, self.rows = mine, self._load()  # the other ALICE ended, or what it wrote down meanwhile
+            if not mine:
+                return
         for w in list(self.rows):
             if w.enabled:
                 try:
@@ -395,6 +455,8 @@ class Wakes:
         elif w.on == "file":
             new = look_at(w.target)
             old, settling = w.state.get("files") or {}, w.state.get("settling") or {}
+            if old and not new and not os.path.isdir(os.path.dirname(next(iter(old)))):
+                return  # the drive or the share is away: when it is back, its old files are no news
             changed = {p: sig for p, sig in new.items() if old.get(p) != sig}
             ready = [p for p, sig in changed.items() if settling.get(p) == sig]  # the same at two looks: written to the end
             if not changed and not settling and new == old:
@@ -411,7 +473,7 @@ class Wakes:
         with self.lock:
             if not w.enabled:
                 return
-            if w.match and not re.search(w.match, Path(h.name).name if h.kind == "file" else h.name, re.I):
+            if not about(w, h):
                 return
             why = checks(w, h)
             if not why and not w.wait:
@@ -436,7 +498,11 @@ class Wakes:
             first, last = float(rows[0]["at"]), float(rows[-1]["at"])
             if (now - last < GATHER and now - first < GATHER_MOST) or now < float(w.state.get("again") or 0) or self._pausing(w):
                 return
-            if not_now(w, self.mode(), now):
+            if (moment := not_now(w, self.mode(), now)) and (w.wait or now - last > GATHER_MOST):
+                if not w.wait:  # it came in time but could not be done in time
+                    w.state["last_event"] = {**(w.state.get("last_event") or {}), "why": moment}
+                    self._back(w, self._drop(w))
+                    self._save()
                 return
             runs = [t for t in w.state.get("runs") or [] if now - t < 3600]
             if len(runs) >= w.per_hour:
@@ -445,29 +511,37 @@ class Wakes:
                            _("{n} times in an hour. What she does may be what wakes her. You can turn it on again.", n=len(runs)))
                 return
             self.working.add(w.id)
+            w.state["going"], w.state["going_left"] = w.state.pop("waiting"), w.state.pop("left_out", 0)
         if self.sync:
-            self._go(w, [dict(r) for r in rows])
+            self._go(w, rows)
         else:
-            threading.Thread(target=self._go, args=(w, [dict(r) for r in rows]), daemon=True, name=f"alice-wake-{w.id}").start()
+            threading.Thread(target=self._go, args=(w, rows), daemon=True, name=f"alice-wake-{w.id}").start()
 
     def _go(self, w: Wake, rows: list[dict[str, Any]]) -> None:
         events = [Happening.from_row(r) for r in rows]
-        why, asked = "", True
+        why, asked, about_these = "", True, [len(rows), rows[-1]["at"]]
         try:
-            if w.question and self.ask is not None:
+            if w.question and self.ask is not None and w.state.get("yes") != about_these:  # not again at each try
                 try:
                     asked = self.ask(w.question, guard.wrap("event", "\n\n".join(f"{h.name}\n{h.text}" for h in events)))
                 except Exception:  # noqa: BLE001 - no model for the question: the other checks decide alone
                     log.warning("wake %s: its question could not be asked", w.id, exc_info=True)
-            if asked and w.enabled:
-                why = self.act(w, events, message(w, events, int(w.state.get("left_out") or 0)))
+                w.state["yes"] = about_these
+            if asked:
+                why = self.act(w, events, message(w, events, int(w.state.get("going_left") or 0))) if w.enabled else DROPPED
         except Exception as e:  # noqa: BLE001 - it is tried again, and given up with a word to the user
             log.exception("wake %s failed", w.id)
             why = str(e) or type(e).__name__
         now = self.clock()
         with self.lock:
             self.working.discard(w.id)
+            if why == DROPPED or (why and not w.enabled):
+                w.state.pop("going", None)
+                self._back(w, rows)
+                self._save()
+                return
             if why:
+                _again(w)
                 w.state.update(again=now + AGAIN, tries=int(w.state.get("tries") or 0) + 1)
                 if w.state["tries"] >= TRIES:
                     self._end(w, "lost", now)
@@ -475,8 +549,7 @@ class Wakes:
                 elif w in self.rows:
                     self._save()
                 return
-            w.state["waiting"] = (w.state.get("waiting") or [])[len(rows):]  # what came meanwhile is the next time
-            for k in ("left_out", "again", "tries"):
+            for k in ("going", "going_left", "again", "tries", "yes"):
                 w.state.pop(k, None)
             if not asked:
                 w.state["last_event"] = {**(w.state.get("last_event") or {}), "why": _("the answer to the question was no")}
@@ -491,20 +564,27 @@ class Wakes:
     def _end(self, w: Wake, how: str, now: float) -> None:
         w.enabled = False
         w.state.update(ended=how, ended_at=now)
-        w.state.pop("waiting", None)
+        self._back(w, self._drop(w))
         if w in self.rows:
             self._save()
 
     def _tell(self, title: str, w: Wake, text: str) -> None:
-        try:
-            self.notify(title, f"{w.description or w.task}: {text}"[:500], w.sid)
-        except Exception:  # noqa: BLE001
-            log.exception("the word about wake %s could not be sent", w.id)
+        def run() -> None:
+            try:
+                self.notify(title, f"{w.description or w.task}: {text}"[:500], w.sid)
+            except Exception:  # noqa: BLE001
+                log.exception("the word about wake %s could not be sent", w.id)
+
+        if self.sync:
+            run()
+        else:  # a slow notification must not hold up what happens meanwhile
+            threading.Thread(target=run, daemon=True, name="alice-wake-word").start()
 
     # ---- try it out
     def test(self, w: Wake, h: Happening) -> str:
-        """Would this event wake ALICE, and what would she do? Changes nothing and asks no model."""
-        if not about(w, h):
+        """Would this event wake ALICE, and what would she do? Changes nothing and asks no model. An event without a name is
+        one of the right name."""
+        if not about(w if h.name else replace(w, match=""), h):
             return _("No: this is not the event it waits for ({when}).", when=w.when())
         if why := checks(w, h):
             return _("No: {why}.", why=why)
@@ -520,6 +600,7 @@ class Wakes:
     # ---- its own clock
     def start(self) -> None:
         self._stop.clear()
+        self.mine = self.owner.take()
         self._thread = threading.Thread(target=self._run, daemon=True, name="alice-wakes")
         self._thread.start()
 
@@ -528,6 +609,7 @@ class Wakes:
         self._news.set()
         if self._thread is not None:
             self._thread.join(2)
+        self.owner.leave()
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -536,9 +618,24 @@ class Wakes:
             except Exception:  # noqa: BLE001 - the next round looks again
                 log.exception("the wakes could not be looked at")
             # Nothing to wait for: sleep until somebody sets one up. Else every few seconds.
-            self._news.wait(LOOK if any(w.enabled for w in self.rows) else None)
+            self._news.wait(LOOK if not self.mine or any(w.enabled for w in self.rows) else None)
             self._news.clear()
             self._stop.wait(0.2)
+
+
+def _trim(w: Wake) -> None:
+    rows = w.state.get("waiting") or []
+    if len(rows) > MOST_EVENTS:
+        w.state["left_out"] = int(w.state.get("left_out") or 0) + len(rows) - MOST_EVENTS
+        del rows[:-MOST_EVENTS]
+
+
+def _again(w: Wake) -> None:
+    """What was being done and wasn't waits again, before what came since."""
+    if going := w.state.pop("going", None):
+        w.state["waiting"] = [*going, *(w.state.get("waiting") or [])]
+        w.state["left_out"] = int(w.state.get("left_out") or 0) + int(w.state.pop("going_left", 0) or 0)
+        _trim(w)
 
 
 def look_at(pattern: str) -> dict[str, list[float]]:
@@ -546,7 +643,7 @@ def look_at(pattern: str) -> dict[str, list[float]]:
     path = os.path.expanduser(pattern)
     names = glob.glob(os.path.join(glob.escape(path), "*")) if os.path.isdir(path) else glob.glob(path)
     out: dict[str, list[float]] = {}
-    for name in sorted(names)[:FILES]:
+    for name in sorted(names):
         if name.lower().endswith(UNFINISHED) or os.path.basename(name).startswith("~$"):
             continue
         try:

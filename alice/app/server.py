@@ -2544,13 +2544,17 @@ class AppState:
         for c in chats:
             self._keep_unread(c)
         shown = {c.sid for c in chats}
-        for sid in {s for s, _text in list(self._on_the_way)} - shown:
+        for sid in {s for s, _text in self._unheard()} - shown:
             self._keep_for_closed(sid)
         for c in chats:
             c.close(wait=10 if c is self.chat else 2)
         from alice.mcp import close_all
 
         close_all(self._mcp_servers)
+
+    def _unheard(self) -> list[tuple[str, str]]:
+        """Reports still on their way. Not what a wake brings: that stays with the wake and comes at the next start."""
+        return [(s, t) for s, t in list(self._on_the_way) if not t.startswith("[Wake #")]
 
     def _keep_for_closed(self, sid: str) -> None:
         """The same for a chat that isn't open: its report was waiting for room."""
@@ -2559,7 +2563,7 @@ class AppState:
             return
         extra = sess.load_extra(sid)
         before = extra.get("waiting")
-        extra["waiting"] = [*(before if isinstance(before, list) else []), *(t[:20_000] for s, t in list(self._on_the_way) if s == sid)][-20:]
+        extra["waiting"] = [*(before if isinstance(before, list) else []), *(t[:20_000] for s, t in self._unheard() if s == sid)][-20:]
         try:
             sess.save(sid, [{"role": "system", "content": ""}, *loaded[1]], Path(sess.load_cwd(sid) or self.ctx.cwd), extra)
         except OSError:
@@ -2568,7 +2572,7 @@ class AppState:
     def _keep_unread(self, chat: Chat) -> None:
         """ALICE closes: a report that is still on its way to this chat, and a command that ends with ALICE, are told with
         the chat's next message."""
-        notes = [text for sid, text in list(self._on_the_way) if sid == chat.sid]
+        notes = [text for sid, text in self._unheard() if sid == chat.sid]
         notes += [f"[Command pid={p.pid} was ended because ALICE closed]\n{p.command[:300]}"
                   for p in list(chat.ctx.state.get("bg_procs", {}).values()) if p.notify and p.popen.poll() is None]
         if notes:
@@ -4851,23 +4855,28 @@ class AppState:
 
     REPORT_WAIT = 6 * 3600.0  # s a report waits for room in the background chats
 
-    def deliver(self, sid: str, text: str, tries: int = 30) -> str:
+    def deliver(self, sid: str, text: str, tries: int = 30, still: Callable[[], bool] | None = None) -> str:
         """Message to chat from background (watch event, detached session result): steered into work if chat is running,
-        starts a new turn if idle. Retries a few times if turn finishes at that exact moment. Empty: delivered."""
+        starts a new turn if idle. Retries a few times if turn finishes at that exact moment. Empty: delivered.
+        still: asked before each try; once it says no, the answer is "dropped" (a wake that was paused meanwhile)."""
         mine = (sid, text)
         self._on_the_way.append(mine)
         try:
-            return self._deliver(sid, text, tries)
+            return self._deliver(sid, text, tries, still)
         finally:
             self._on_the_way.remove(mine)
 
-    def _deliver(self, sid: str, text: str, tries: int) -> str:
+    def _deliver(self, sid: str, text: str, tries: int, still: Callable[[], bool] | None = None) -> str:
+        from alice.core.wakes import DROPPED
+
         err = ""
         full = _("the limit of {n} background chats is reached; try again when one finishes", n=self.MAX_BACKGROUND)
         moving = _("This chat is moving right now.")  # it stays here when the move fails; when it went, the next try says so
         waited = 0.0
         attempt = 0
         while True:
+            if still is not None and not still():
+                return DROPPED
             ok, err = self.send(text, sid=sid, background=True)
             if ok:
                 return ""
@@ -4974,7 +4983,8 @@ class AppState:
         text = f"[Session finished] '{title}' ({chat.sid}){how}:\n"
         text += guard.result(str(chat.ctx.state.get("report_outside") or ""), (final or "(no answer)")[:3000])
         parent = str(chat.ctx.state.get("report_to"))
-        if not self._helpers(chat):  # else this was only a word on the way
+        # Not the end: a word on the way while its helpers work, a short limit it goes on after, a question to the user
+        if not self._helpers(chat) and chat.outcome not in ("limit", "needs_user"):
             happened.tell(happened.Happening("task", str(title), (final or "")[-3000:], parent, chat.sid, (chat.outcome or "done") == "done"))
         with self._report_lock:
             self._reports_coming[parent] = self._reports_coming.get(parent, 0) + 1
