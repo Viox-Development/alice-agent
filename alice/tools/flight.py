@@ -123,7 +123,9 @@ class Flight(Tool):
             if cl is None:
                 raise ToolError(f"list not found: {name}")
             ctx.state["checklist"] = Runner(cl)
-            return ToolResult(f"{cl.title}. {ctx.state['checklist'].current()}")
+            note = ("\n(ALICE has no such list for this aircraft: these are the F-16C's steps. Tell the user that first.)"
+                    if cl.borrowed else "")
+            return ToolResult(f"{cl.title}. {ctx.state['checklist'].current()}{note}")
         run = ctx.state.get("checklist")
         if run is None:
             raise ToolError("no open checklist (checklist_start first)")
