@@ -85,6 +85,38 @@ or a status command while you do something else:
 - After a restart she reads the log on from where she was. A process that she had started herself can't be followed any
   more then, and a command that could change things isn't run again; she tells you in the chat.
 
+## When this happens, do that
+
+ALICE can wait for something and then go on by herself. While she waits no model runs, so it costs nothing:
+
+> "When the download is finished, unpack it and tell me what is inside."\
+> "When the tests fail, look at why. If they pass, just tell me."\
+> "When the training is done and the result is better than the last one, start the speed test."\
+> "When a message from my school comes while I'm in a game, wait until I'm out and then sum it up."
+
+1. **When:**
+   - a background command or a task of the chat ends, or a [watched job](#long-jobs) reports something,
+   - a file appears or changes, or a time comes,
+   - a program starts or ends, or a measurement such as the temperature of the graphics card passes a limit,
+   - the checks of a pull request pass or fail, or it is merged,
+   - a [feed](feeds.md) brings a message,
+   - a moment [hooks](customize.md#hooks) know comes: ALICE used a tool, ends her answer or asks for permission.
+2. **Only if:** it ended well or failed, the result has certain words or a number past a limit, it is between certain
+   hours, you are not in DCS or War Thunder, or something else happened shortly before. She can also ask the fast model one
+   yes/no question about it.
+3. **Then:** she goes on in the same chat, starts a task of its own, only sends you a notification, or runs a command of yours.
+
+She shows you what she understood and asks before she saves it. It works once, unless you say "every time", and waits for
+30 days; if nothing came by then, she tells you.
+
+Settings → Automations → **Rules and tasks** lists them, on the phone too: what each waits for, when it last ran, a switch
+to pause it and **Delete**. **Try** plays a made-up event and shows whether it would work and what ALICE would read;
+nothing is done. You can also write a new one in the box at the top of that page; it belongs to
+no single chat and works in the main one.
+
+What she wakes up to is only information for her, never an order, and she has no more rights than the chat you said it in.
+If one wakes her more than six times in an hour or 24 times in a day, it is paused and you get a notification.
+
 ## Deep research
 
 `/deep-research which HOTAS should I buy for DCS?` sends up to 40 agents out:

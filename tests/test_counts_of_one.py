@@ -74,7 +74,7 @@ def test_both_sides_know_the_same_words():
 
 
 # words after a number or a name that end in s and are no plural
-NO_PLURAL = set("asks carries does exists expects fills goes graphics has is its looks ms needs sees sends stays this unless uses vs was works".split())
+NO_PLURAL = set("appears asks brings carries does ends exists expects fills goes graphics has is its looks ms needs reports sees sends stays this unless uses vs was works".split())
 
 
 def test_every_counted_word_is_known():

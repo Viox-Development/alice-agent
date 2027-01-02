@@ -336,6 +336,8 @@ function openAutomations() {
       const r = await call(action, { id, on });
       if (!r || r.ok === false) { toast((r && r.error) || _("failed")); return false; }
     };
+    const wakeLines = (w) => [[_("When"), w.when], [_("Only if"), w.only_if], [_("ALICE"), w.then], [w.notify ? _("Message") : _("What to do"), w.task],
+      [_("How often"), w.every ? _("every time") : _("once")], [_("Waits until"), w.until]];
     // the row being changed, { kind, id }: its sentence goes back in the box and Save replaces it, as on the computer
     let target = null;
     const draw = async () => {
@@ -348,14 +350,14 @@ function openAutomations() {
         mxNote(body, _("The core isn't running. Rules and tasks run while the core runs."), go);
       }
       const inp = mxEntry(body, _("What should I tell you about? Or: every morning at 9…"), async (text) => {
-        // The server decides whether the sentence is a task (at a time) or a rule (when something happens), in any
-        // language (#1120).
+        // The server decides whether the sentence is a task (at a time), a rule (tell me when something happens) or a
+        // wake (do something when it happens, #1970), in any language (#1120).
         const r = await call("parse", { text });
         if (!r || !r.ok) { toast((r && r.error) || _("I didn't understand")); return false; }
-        const isTask = r.kind === "task";
+        const isTask = r.kind === "task", isWake = r.kind === "wake";
         // the readable view, as on the computer: the raw rule has no condition line and the raw task only a cron
         const v = r.view || {};
-        const lines = isTask ? [[_("When"), v.when], [_("First run"), v.next], [_("What to do"), v.prompt]]
+        const lines = isWake ? wakeLines(v) : isTask ? [[_("When"), v.when], [_("First run"), v.next], [_("What to do"), v.prompt]]
           : [[_("Condition"), v.condition], [_("Message"), v.message]];
         const ok = await openSheet((c) => {
           c.append(el("h3", "", _("What I understood")));
@@ -365,8 +367,8 @@ function openAutomations() {
           c.appendChild(row);
         });
         if (!ok) return false;
-        const s = await call(isTask ? "task_add" : "rule_add", Object.assign(isTask ? { task: r.task } : { rule: r.rule },
-          target ? { replace: target } : {}));
+        const s = await call(isWake ? "wake_add" : isTask ? "task_add" : "rule_add",
+          Object.assign(isWake ? { wake: r.wake } : isTask ? { task: r.task } : { rule: r.rule }, target ? { replace: target } : {}));
         if (!s || !s.ok) { toast((s && s.error) || _("could not save")); return false; }
         target = null;
         toast(_("Saved"));
@@ -400,7 +402,15 @@ function openAutomations() {
             () => call("task_rm", { id: t.id }), _("task deleted"), draw, "", change(t, true)),
         });
       }
-      if ((d.rules || []).length || (d.tasks || []).length) body.appendChild(el("p", "mx-foot", _("Tap a rule or a task to see, change or delete it.")));
+      const ws = mxSec(body, _("When this happens, do that"), (d.wakes || []).length ? "" : _("None. Write something like “when a zip arrives in Downloads, unpack it” above."));
+      for (const w of d.wakes || []) {
+        mxItem(ws, w.text, [w.when, w.only_if && _("only if: {checks}", { checks: w.only_if }), sxWakeState(w)].filter(Boolean).join(" · "), {
+          off: !w.enabled,
+          sw: mxSwitch(w.enabled, w.text, flip("wake_enable", w.id)),
+          onOpen: () => mxOpenItem(w.text, [...wakeLines(w), [_("State"), sxWakeState(w)]], () => call("wake_rm", { id: w.id }), _("deleted"), draw),
+        });
+      }
+      if ([d.rules, d.tasks, d.wakes].some((x) => (x || []).length)) body.appendChild(el("p", "mx-foot", _("Tap one to see, change or delete it.")));
     };
     entry.refresh = draw;
     draw();

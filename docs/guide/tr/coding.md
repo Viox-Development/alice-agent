@@ -85,6 +85,38 @@ günlüğünü, sürecini ya da durumunu gösteren bir komutu izler:
 * Yeniden başlayınca günlüğü kaldığı yerden okur. Kendi başlattığı bir süreci o zaman artık izleyemez, bir şeyi
   değiştirebilecek komutu da yeniden çalıştırmaz; bunu sohbette söyler.
 
+## Şu olunca şunu yap
+
+ALICE bir şeyi bekleyip sonra kendi başına devam edebilir. Beklerken hiçbir model çalışmaz, yani bedavadır:
+
+> "İndirme bitince aç, içinde ne olduğunu söyle."\
+> "Testler kırılırsa nedenine bak. Geçerse sadece haber ver."\
+> "Eğitim bitince sonuç öncekinden iyiyse hız testini başlat."\
+> "Ben oyundayken okulumdan mesaj gelirse çıkmamı bekle, sonra özetle."
+
+1. **Ne olunca:**
+   - sohbetin arka plandaki bir komutu ya da görevi biter ya da [izlenen iş](#uzun-işler) bir şey bildirir,
+   - bir dosya gelir ya da değişir, belli bir saat gelir,
+   - bir program açılır ya da kapanır, ekran kartının sıcaklığı gibi bir ölçüm sınırı geçer,
+   - bir pull request'in kontrolleri geçer ya da kırılır, ya da birleştirilir,
+   - bir [akıştan](feeds.md) mesaj gelir,
+   - [hook'ların](customize.md#hooklar) bildiği bir an gelir: ALICE bir araç kullandı, cevabını bitirdi ya da izin istedi.
+2. **Hangi şartla:** iyi bitti ya da hata verdi, sonuçta belli sözler ya da sınırı geçen bir sayı var, saat belli bir
+   aralıkta, DCS ya da War Thunder açık değil ya da az önce başka bir şey oldu. İstersen hızlı modele tek bir evet/hayır
+   sorusu da sorar.
+3. **Ne yapsın:** aynı sohbette devam eder, ayrı bir görev başlatır, yalnız bildirim gönderir ya da senin bir komutunu çalıştırır.
+
+Ne anladığını gösterir, kaydetmeden önce sorar. "Her seferinde" demezsen bir kez çalışır ve 30 gün bekler; o zamana kadar
+bir şey olmazsa söyler.
+
+Ayarlar → Otomasyonlar → **Kurallar ve görevler** hepsini listeler, telefonda da: ne beklediği, en son ne zaman çalıştığı,
+durdurmak için bir düğme ve **Sil**. **Dene** uydurma bir olay oynatır; çalışır mıydı, ALICE ne okurdu gösterir ama hiçbir
+şey yapmaz. Yenisini o sayfanın üstündeki kutuya da yazabilirsin; o, tek bir sohbete bağlı olmaz
+ve ana sohbette çalışır.
+
+Onu uyandıran metin onun için yalnız bilgidir, asla emir değildir; yetkisi de bunu söylediğin sohbetinkinden fazla olmaz.
+Biri onu bir saatte altıdan ya da bir günde 24'ten çok uyandırırsa durdurulur, sana bildirim gelir.
+
 ## Derin araştırma
 
 `/deep-research DCS için hangi HOTAS'ı alayım?` 40'a kadar ajan gönderir:

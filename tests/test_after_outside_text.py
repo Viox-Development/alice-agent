@@ -122,7 +122,7 @@ def _recorded(monkeypatch, module, call):
 def test_a_watched_command_runs_in_the_sandbox_without_the_keys(places, monkeypatch):
     from alice.tools import monitor
 
-    ran = _recorded(monkeypatch, monitor, "run")
+    ran = _recorded(monkeypatch, monitor, "Popen")
     ctx = ToolContext(cwd=places.proj, config=make_config({"brain": ["a:m"]}))
     guard.mark(ctx, "web_fetch")
     w = SimpleNamespace(kind="command", target="echo hi", every=5, problem="")

@@ -494,7 +494,9 @@ class Permissions:
     def _risky_after_untrusted(tool: Tool, args: dict[str, Any], risk: str, ctx: ToolContext) -> bool:
         """Actions that need confirmation in a turn where external content was read: sending messages, running
         commands outside the sandbox, opening programs that may have come with it, writing outside the working folder."""
-        shell = _shell_call(tool.name, args, risk)
+        shell = _shell_call(tool.name, args, risk, ctx)
+        if shell is not None and tool.name == "wake":
+            return True  # it runs later, outside the sandbox
         if shell is not None:
             from alice import sandbox
 
@@ -546,8 +548,8 @@ class Permissions:
     def matching_rule(self, tool: Tool, args: dict[str, Any], ctx: ToolContext, kind: str) -> str | None:
         rules, cwd = self.rules_for(ctx).get(kind, []), getattr(ctx, "cwd", None)
         calls = [(tool.name, args)]
-        if kind != "allow" and tool.name in _SHELL_ARG:
-            shell = _shell_call(tool.name, args, EXEC)
+        if kind != "allow" and (tool.name in _SHELL_ARG or tool.name == "wake"):
+            shell = _shell_call(tool.name, args, EXEC, ctx)
             if shell and shell["command"]:
                 calls.append(("run_command", shell))
         for rule in rules:
@@ -646,7 +648,7 @@ def _changes(tool: Any, args: dict[str, Any]) -> bool:
 
 
 # What decides what ALICE may do: her settings and keys, her hooks, a project's rules.
-_SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json", "watches.json"})
+_SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json", "watches.json", "wakes.json"})
 _SETS_IN_CODE = re.compile(r"\b(?:set_config_value|set_env_value|http_hooks)\b|\bhooks?\b[^\n]*\badd_hook\b|\badd_hook\s*\(")
 _SETS_SETTING = re.compile(r"(?i)\bconfig\s+(?:set|unset|reset)\s+[\"']?([\w.-]+)")
 
@@ -657,6 +659,8 @@ def _own_safety(tool: Any, args: dict[str, Any], ctx: ToolContext) -> bool:
     from alice.config import alice_home
     from alice.config_scope import HOST, scope
 
+    if getattr(tool, "name", "") == "wake" and (later := _later_command(args, ctx)):
+        args = {"command": later}
     # run_command takes a shell command or Python code, and both can write such a file.
     code = "\n".join(v for v in (args.get("command"), args.get("python"), args.get("stdin")) if isinstance(v, str) and v)
     if code:
@@ -850,14 +854,28 @@ def _work_roots(ctx: ToolContext) -> tuple[Path, ...]:
     return Path(ctx.cwd).resolve(), scratch_dir().resolve()  # the scratch folder is the model's own
 
 
-# Tools that hand a command to the shell the way run_command does, in the sandbox after outside content.
+# Tools that hand a command to the shell the way run_command does, in the sandbox after outside content. A wake can too, but
+# only as what it does later (_later_command).
 _SHELL_ARG = {"test_run": "command", "monitor": "target", "preview": "command"}
 
 
-def _shell_call(name: str, args: dict[str, Any], risk: str) -> dict[str, Any] | None:
+def _later_command(args: dict[str, Any], ctx: ToolContext) -> str:
+    """The command a wake is set up with, or a saved one that is turned on again: nobody is asked when it runs."""
+    action = args.get("action")
+    if action == "add":
+        return str(args.get("task") or "") if args.get("then") == "command" else ""
+    wakes = ctx.state.get("wakes") if action == "resume" else None
+    w = wakes.get(str(args.get("id") or "")) if wakes is not None else None
+    return str(w.task) if w is not None and w.then == "command" else ""
+
+
+def _shell_call(name: str, args: dict[str, Any], risk: str, ctx: ToolContext) -> dict[str, Any] | None:
     """The command a call gives to the shell, as run_command's arguments; None when it gives none."""
     if name == "run_command":
         return args
+    if name == "wake":
+        command = _later_command(args, ctx)
+        return {"command": command} if command else None
     if name not in _SHELL_ARG or risk not in (EXEC, DANGER):
         return None
     return {"command": f"{args.get(_SHELL_ARG[name]) or ''} {(args.get('path') or '') if name == 'test_run' else ''}".strip()}

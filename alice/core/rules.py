@@ -257,6 +257,24 @@ class Firing:
     text: str
 
 
+def holds(store: Store, rule: Rule, key: str, now: float) -> float | None:
+    """Return the last value if the condition holds, or None if it does not."""
+    cmp = OPS[rule.op]
+    if rule.duration <= 0:
+        last = store.last(key)
+        if not last or last[1] is None or now - last[0] > FRESH:
+            return None
+        return last[1] if cmp(last[1], rule.threshold) else None
+    pts = store.series(key, since=now - rule.duration, until=now)
+    if not pts or any(not cmp(v, rule.threshold) for _ts, v in pts):
+        return None
+    # If the measurements don't cover most of the window (service just started, data gap),
+    # the condition is not yet counted as held for "a long time"; the last measurement must also be fresh.
+    if pts[0][0] > now - rule.duration * 0.8 or now - pts[-1][0] > FRESH:
+        return None
+    return pts[-1][1]
+
+
 class RuleEngine:
     """Evaluates rules against the data in the store and reports the ones that fire."""
 
@@ -272,21 +290,7 @@ class RuleEngine:
         self.last_fired: dict[tuple[str, str], float] = {}
 
     def check(self, rule: Rule, key: str, now: float) -> float | None:
-        """Return the last value if the condition holds, or None if it does not."""
-        cmp = OPS[rule.op]
-        if rule.duration <= 0:
-            last = self.store.last(key)
-            if not last or last[1] is None or now - last[0] > FRESH:
-                return None
-            return last[1] if cmp(last[1], rule.threshold) else None
-        pts = self.store.series(key, since=now - rule.duration, until=now)
-        if not pts or any(not cmp(v, rule.threshold) for _ts, v in pts):
-            return None
-        # If the measurements don't cover most of the window (service just started, data gap),
-        # the condition is not yet counted as held for "a long time"; the last measurement must also be fresh.
-        if pts[0][0] > now - rule.duration * 0.8 or now - pts[-1][0] > FRESH:
-            return None
-        return pts[-1][1]
+        return holds(self.store, rule, key, now)
 
     def evaluate(self, now: float | None = None) -> list[Firing]:
         now = time.time() if now is None else now

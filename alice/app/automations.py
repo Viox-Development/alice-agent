@@ -67,6 +67,21 @@ def task_view(t: ScheduledTask) -> dict[str, Any]:
             "catch_up": t.catch_up, "once": t.once, "enabled": t.enabled, "pending": t.pending}
 
 
+def wake_view(w: Any) -> dict[str, Any]:
+    """A wake as its row shows it, and as the form shows it before it is saved."""
+    last, now = w.state.get("last_event") or {}, datetime.now().timestamp()
+    try:
+        nxt = w.next_time(now) if w.enabled else None
+    except ValueError:
+        nxt = None
+    then = {"chat": _("goes on in the chat"), "new_chat": _("starts a task"), "notify": _("sends a notification"),
+            "command": _("runs a command")}[w.then]
+    return {"id": w.id, "text": w.description or w.describe(), "when": w.when(), "only_if": "; ".join(w.only_if()), "then": then,
+            "task": w.task, "notify": w.then == "notify", "command": w.then == "command", "every": w.every, "enabled": w.enabled, "status": w.status(),
+            "on": w.on, "last": _when(w.state.get("last_run")), "event": _when(last.get("at")), "why": last.get("why") or "",
+            "next": _when(nxt), "until": _when(w.until), "waiting": len(w.state.get("waiting") or [])}
+
+
 def open_file(path: Path) -> None:
     if hosts.place() == hosts.WEB:
         return  # nobody sits here: the page shows the file itself (alice/app/own_files.py)
@@ -78,16 +93,38 @@ def open_file(path: Path) -> None:
 
 
 
-KIND_PROMPT = """A desktop assistant keeps two kinds of standing requests.
+KIND_PROMPT = """A desktop assistant keeps three kinds of standing requests.
 task: do something at a given time or on a schedule ("every morning at 9 summarize my mail", "remind me tomorrow at 10").
 rule: watch for something and tell the user when it happens ("tell me when the build fails", "let me know if the price drops").
-The request may be in any language. Reply with one word, task or rule, for this request: {text}"""
+  Also everything about a measurement (temperature, disk, memory, heart rate), whatever is to be done then.
+wake: do a job, not only tell, when something happens ("when a zip arrives in Downloads, unpack it", "when the report file changes, sum it up").
+The request may be in any language. Reply with one word, task or rule or wake, for this request: {text}"""
+
+
+WAKE_PROMPT = """Convert the user's request into a trigger for a desktop assistant (ALICE): when something happens, and only if
+a condition holds, she does a job. Now: {now}. The user's home folder: {home}.
+Reply ONLY with JSON; leave out what the request does not say:
+{{"on": "file" (a file appears or changes) | "time" | "task" (one of her tasks ends) | "command" (a background command ends)
+    | "program_starts" | "program_ends" | "pr" (the checks of a pull request end, or it is merged or closed)
+    | "message" (one of the feeds brings something: {feeds}),
+  "target": "<file: absolute path, folder or pattern like {home}/Downloads/*.zip; time: 5-field cron; program_*: its name, like blender;
+    pr: owner/repo#12; message: the feed's name>",
+  "match": "<regular expression for the file's name, the task's title or the sender of a message>",
+  "result": "ok" | "fail", "contains": "<regular expression in the result>",
+  "hours": "<only then, like 08:00-22:00>", "modes": ["!flight"] (not while DCS or War Thunder runs),
+  "question": "<a yes/no question about the event, only if no pattern can decide it>",
+  "then": "new_chat" (she does the job) | "notify" (only tell the user), "every": <true if it is meant each time>,
+  "days": <how long to wait, if the request says so>,
+  "task": "<complete, self-contained instruction in the user's language; for notify, the words to tell them>"}}
+User request: {text}"""
 
 
 def sentence_kind(text: str, router) -> str:
-    """task or rule for one typed sentence, decided by the fast model in whatever language the sentence is in."""
+    """task, rule or wake for one typed sentence, decided by the fast model in whatever language the sentence is in."""
     res = router.chat("fast", [{"role": "user", "content": KIND_PROMPT.format(text=text)}], temperature=0, max_tokens=5)
-    return "task" if "task" in (res.text or "").strip().lower() else "rule"
+    word = (res.text or "").strip().lower()
+    return "task" if "task" in word else "wake" if "wake" in word else "rule"
+
 
 
 def _fields(value: Any) -> tuple[str, ...]:
@@ -97,8 +134,10 @@ def _fields(value: Any) -> tuple[str, ...]:
 
 
 class Automations:
-    def __init__(self, router: Any, cfg: Any = None, rules_path: Path | None = None, tasks_path: Path | None = None):
+    def __init__(self, router: Any, cfg: Any = None, rules_path: Path | None = None, tasks_path: Path | None = None,
+                 wakes: Any = None):
         self.router, self.cfg = router, cfg
+        self.wakes = wakes  # alice/core/wakes.py
         self.rules_path, self.tasks_path = rules_path, tasks_path
 
     def view(self) -> dict[str, Any]:
@@ -111,7 +150,76 @@ class Automations:
                 "feeds": [{"name": f.name, "describe": f.describe(), "enabled": f.enabled, "agent": f.agent}
                           for f in feeds],
                 "feed_errors": errors, "feeds_path": str(feeds_path()), "feeds_file": feeds_path().exists(),
-                "core_running": bool(read_state().get("running")), **self._hooks_view()}
+                "core_running": bool(read_state().get("running")), **self._hooks_view(),
+                "wakes": [wake_view(w) for w in reversed(self.wakes.rows)] if self.wakes is not None else []}
+
+    # ------------------------------------------------------------------ wakes: when this happens, do that (#1970)
+    def _wake_parse(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Like a rule: the user sees what was understood before it is saved."""
+        from alice.decider import extract_json
+        from alice.providers.router import AllProvidersFailed
+        from alice.tools.wake import built, unknown
+
+        text = str(d.get("text", "")).strip()
+        if not text:
+            return {"ok": False, "error": _("empty")}
+        from alice.core.feeds import load_feeds
+
+        feeds = ", ".join(f.name for f in load_feeds()[0] if f.enabled) or "none"
+        ask = WAKE_PROMPT.format(feeds=feeds, now=datetime.now().strftime("%Y-%m-%d %A %H:%M"), home=Path.home().as_posix(), text=text)
+        try:
+            res = self.router.chat("fast", [{"role": "user", "content": ask}], temperature=0, max_tokens=800)
+            data = extract_json(res.text)
+        except AllProvidersFailed as e:
+            return {"ok": False, "error": _failed(e)}
+        except Exception as e:  # noqa: BLE001 - see _unreadable
+            return _unreadable(_("a job for when something happens"), e)
+        if not isinstance(data, dict):
+            return _unreadable(_("a job for when something happens"), ValueError(str(res.text)[:200]))
+        w = built({"then": "new_chat", **data, "description": text})
+        if unknown(self.wakes, w):
+            return {"ok": False, "error": _("{name} can't be looked at. Check its name and the connection.", name=w.target or _("a feed"))}
+        return {"ok": True, "wake": asdict(w), "view": wake_view(w)}
+
+    def _wake_add(self, d: dict[str, Any]) -> dict[str, Any]:
+        from alice.core.wakes import Wake
+
+        w = Wake.from_dict(dict(d.get("wake") or {}))
+        for k in ("waiting", "left_out", "going", "going_left", "again", "tries", "yes"):
+            w.state.pop(k, None)  # one put back by Undo starts anew
+        old = dict(d.get("replace") or {})  # a rule or a task that was edited until it became one of these
+        self.wakes.add(w)
+        if old.get("kind") == "rule":
+            RuleSet(self.rules_path).remove(str(old.get("id", "")))
+        elif old.get("kind") == "task":
+            TaskStore(self.tasks_path).remove(str(old.get("id", "")))
+        return {"ok": True}
+
+    def _wake_rm(self, d: dict[str, Any]) -> dict[str, Any]:
+        w = self.wakes.get(str(d.get("id", "")))
+        if w is None:
+            return {"ok": False, "error": _("this one is gone already")}
+        gone = asdict(w)
+        self.wakes.remove(w.id)
+        return {"ok": True, "undo": {"action": "wake_add", "wake": gone}}
+
+    def _wake_enable(self, d: dict[str, Any]) -> dict[str, Any]:
+        ok = self.wakes.enable(str(d.get("id", "")), bool(d.get("on")))
+        return {"ok": True} if ok else {"ok": False, "error": _("this one is gone already")}
+
+    def _wake_test(self, d: dict[str, Any]) -> dict[str, Any]:
+        """Plays one sample event: would it fire, and what would ALICE read? Nothing is done and no model is asked."""
+        from alice.core.wakes import ENDS
+        from alice.happened import Happening
+
+        w = self.wakes.get(str(d.get("id", "")))
+        if w is None:
+            return {"ok": False, "error": _("this one is gone already")}
+        ok = bool(d.get("fine", True))
+        h = Happening(w.on, str(d.get("name") or ""), str(d.get("sample") or ""), w.sid, w.target.lstrip("#"),
+                      ok if w.on in ENDS else None)
+        says, _sep, reads = self.wakes.test(w, h).partition("\n")
+        return {"ok": True, "says": says, "reads": reads if w.then != "notify" else w.task}
 
     # ------------------------------------------------------------------ hooks
     def _hooks_view(self) -> dict[str, Any]:
@@ -202,7 +310,9 @@ class Automations:
             return {"ok": False, "error": _failed(e)}
         except Exception as e:  # noqa: BLE001 - see _unreadable
             return _unreadable(_("a rule or a task"), e)
-        out = self._task_parse(d) if kind == "task" else self._rule_parse(d)
+        if kind == "wake" and self.wakes is None:
+            kind = "rule"  # the core without the app has no chats to wake
+        out = self._task_parse(d) if kind == "task" else self._wake_parse(d) if kind == "wake" else self._rule_parse(d)
         return {**out, "kind": kind}
 
     # ------------------------------------------------------------------ rules

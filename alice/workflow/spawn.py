@@ -28,7 +28,7 @@ if TYPE_CHECKING:
 # A workflow's agent starts nothing of its own (the script decides who runs), does not wait for the user, and does not
 # change the mode of the chat it works for.
 BLOCKED = frozenset({"workflow", "task", "subagents", "team", "council", "run_plan", "task_control", "session",
-                     "code_review", "monitor", "schedule", "enter_plan_mode", "exit_plan_mode", "ask_user",
+                     "code_review", "monitor", "schedule", "wake", "enter_plan_mode", "exit_plan_mode", "ask_user",
                      "next_step"})
 EFFORTS = ("off", "low", "medium", "high", "xhigh", "max")
 GENERAL = ("", "general", "general-purpose")

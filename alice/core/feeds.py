@@ -56,6 +56,7 @@ from typing import Any, Callable
 
 import tomllib
 
+from alice import happened
 from alice.i18n import _
 from alice.config import alice_home
 from alice.core.conditions import Condition, check, haystack, parse_condition
@@ -430,6 +431,8 @@ class FeedMonitor:
                                  for v in (self.judge(feed, it) for it in fresh) if v.ok]
                         if feed.metric:
                             rows.append((feed.metric, float(len(notes)), None))
+                        for n in notes:  # a wake may wait for one (alice/core/wakes.py); its own hours count there
+                            happened.tell(happened.Happening("message", n.title, n.body, key=feed.name))
                         self._deliver(feed, row, notes, now)
             # A digest that is due (quiet hours over, cooldown passed) is sent even if it's not yet time to poll.
             if row.get("held") and self._flush_due(feed, row, now):

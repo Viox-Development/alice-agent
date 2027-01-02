@@ -23,24 +23,25 @@ function sxUnderstood(call) {
     go.textContent = target ? _("Update") : _("Add");
     out.replaceChildren();
     if (!r || !r.ok) { toast((r && r.error) || _("not understood")); return; }
-    const isTask = r.kind === "task";
+    const isTask = r.kind === "task", isWake = r.kind === "wake";
     const v = r.view || {};
-    const lines = isTask
+    const lines = isWake ? [[_("When"), v.when], [_("Only if"), v.only_if], [_("ALICE"), v.then], [v.notify ? _("Message") : _("What to do"), v.task],
+      [_("How often"), v.every ? _("every time") : _("once")], [_("Waits until"), v.until]] : isTask
       ? [[_("When"), v.when], [_("First run"), v.next], [_("What to do"), v.prompt], [_("If missed"), v.catch_up ? _("made up for on start") : _("skipped")]]
       : [[_("Condition"), v.condition], [_("Message"), v.message], [_("Severity"), v.severity], [_("Modes"), (v.modes || []).join(", ")],
         [_("Asks first"), v.confirm], [_("What ALICE does"), v.agent]];
     const card = el("div", "sx-understood");
-    card.appendChild(sxText("h3", "sx-sub-t", isTask ? _("What I understood: a scheduled task") : _("What I understood: a rule")));
-    if (target && target.kind !== r.kind) card.appendChild(sxNote(isTask ? _("This now reads as a task, so it moves from the rules to the tasks.") : _("This now reads as a rule, so it moves from the tasks to the rules.")));
+    card.appendChild(sxText("h3", "sx-sub-t", isWake ? _("What I understood: when this happens, do that") : isTask ? _("What I understood: a scheduled task") : _("What I understood: a rule")));
+    if (target && target.kind !== r.kind) card.appendChild(sxNote(isWake ? _("This now reads as a job for when something happens, so it moves there.") : isTask ? _("This now reads as a task, so it moves from the rules to the tasks.") : _("This now reads as a rule, so it moves from the tasks to the rules.")));
     const dl = el("dl", "sx-dl");
     for (const [k, val] of lines) if (val) dl.append(sxText("dt", "", k), sxText("dd", "", val));
-    const needs = isTask ? "" : sxRuleNeeds(v.condition);  // understood, but nothing here could ever tell it
+    const needs = isTask || isWake ? "" : sxRuleNeeds(v.condition);  // understood, but nothing here could ever tell it
     if (needs) card.appendChild(needsPc(needs));
     card.append(dl, sxActions(
       !needs && sxBtn(_("Save"), async () => {
-        const body = isTask ? { task: r.task } : { rule: r.rule };
+        const body = isWake ? { wake: r.wake } : isTask ? { task: r.task } : { rule: r.rule };
         if (target) body.replace = target;
-        const x = await call(isTask ? "task_add" : "rule_add", body);
+        const x = await call(isWake ? "wake_add" : isTask ? "task_add" : "rule_add", body);
         if (x && x.ok) { field.value = ""; out.replaceChildren(); stopEditing(); toast(_("saved")); sxRedraw(); }
         else toast((x && x.error) || _("didn't work"));
       }, "p"),
@@ -136,6 +137,8 @@ SX_DRAW.auto = async () => {
     ], { off: !t.enabled }));
   }
 
+  sxWakes(page, d.wakes || [], call, after);
+
   // config.toml [night] (#1158)
   sxSection(page, _("At night")).appendChild(sxLine(_("Night review"), _("Between 03:00 and 07:00 ALICE reads its own records (repeated errors, false wakes, broken tools) and in the morning asks once whether to fix what it found. It changes nothing by itself."),
     sxOnOff(v, "night", "enabled", _("Night review"))));
@@ -180,6 +183,47 @@ SX_DRAW.auto = async () => {
   }
   return page;
 };
+
+/* ================================================================== when this happens, do that (#1970) */
+const SX_WAKE_ENDED = { done: _("did its work"), over: _("its time is over, it did not happen"), circle: _("paused: it woke ALICE too often"), lost: _("could not be done") };
+function sxWakeState(w) {  // the phone's page says it in the same words (dm-more.js)
+  const now = w.enabled ? (w.next ? _("next: {when}", { when: w.next }) : _("waits until {when}", { when: w.until })) : SX_WAKE_ENDED[w.status] || _("off");
+  return [now, _("last run: {when}", { when: w.last || _("never") }), w.event && _("last event: {when}", { when: w.event }) + (w.why ? " (" + w.why + ")" : ""),
+    w.waiting ? _("{n} waiting", { n: w.waiting }) : ""].filter(Boolean).join(" · ");
+}
+function sxWakes(page, rows, call, after) {
+  const box = sxSection(page, _("When this happens, do that ({n})", { n: rows.length }), _("ALICE waits without using a model. Tell her in a chat, or write it above: \"when a zip arrives in Downloads, unpack it\"."));
+  for (const w of rows) {
+    const meta = el("div"), out = el("div", "sx-report");
+    meta.append(sxText("div", "sx-item-m", [w.when, w.only_if && _("only if: {checks}", { checks: w.only_if }), w.then, w.every ? _("every time") : _("once")].filter(Boolean).join(" · ")),
+      sxText("div", "sx-item-m", sxWakeState(w)));
+    if (w.command) meta.appendChild(sxCode(w.task));  // the title is only what it was called: this is what runs
+    meta.appendChild(out);
+    box.appendChild(sxItem(w.text, meta, [
+      sxBtn(_("Try"), () => (out.childElementCount ? out.replaceChildren() : sxWakeTry(out, w, call)), "q"),
+      sxSwitch(w.enabled, (on) => call("wake_enable", { id: w.id, on }).then(after()), _("{name} on or off", { name: w.text })),
+      sxBtn(_("Delete"), () => call("wake_rm", { id: w.id }).then((x) => { if (after()(x)) sxGone(_("deleted"), "/api/automations/action", x.undo); }), "d"),
+    ], { off: !w.enabled, dot: w.status === "circle" || w.status === "lost" ? "warn" : "" }));
+  }
+}
+// A sample event: what came, and how it ended where that can be said.
+function sxWakeTry(out, w, call) {
+  const ends = ["command", "task", "watch", "pr", "hook"].includes(w.on), says = el("div");
+  const bare = ["time", "program_starts", "program_ends", "measure"].includes(w.on);  // nothing about it can be written
+  const what = sxField(w.on === "file" ? _("Name of a file that arrives") : w.on === "message" ? _("What the message says") : _("What the result says"), "");
+  const run = (fine) => async () => {
+    const r = await call("wake_test", w.on === "file" ? { id: w.id, name: what.value, fine } : { id: w.id, sample: what.value, fine });
+    says.replaceChildren();
+    if (!r || !r.ok) { says.appendChild(sxNote((r && r.error) || _("didn't work"), "bad")); return; }
+    says.appendChild(sxText("p", "", r.says));
+    if (r.reads) says.appendChild(sxDisclose(w.notify ? _("What you would be told") : _("What ALICE would read"), (b) => b.appendChild(sxCode(r.reads))));
+  };
+  const acts = ends ? sxActions(sxBtn(_("It ended well"), run(true)), sxBtn(_("It failed"), run(false))) : sxActions(sxBtn(_("Play it"), run(true)));
+  const box = el("div", "sx-try");
+  box.append(sxText("p", "sx-hint", _("Plays a made-up event. Nothing is done and no model is asked.")), ...(bare ? [] : [what]), acts, says);
+  out.appendChild(box);
+  if (!bare) what.focus();
+}
 
 /* ================================================================== the reports */
 /* A report on a schedule (the morning summary, the weekly report): its time, weekdays only, set up or remove. */

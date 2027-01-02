@@ -506,6 +506,23 @@ def no_watches_left(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_project_left(monkeypatch):
+    """A project goes on in threads of its own. One that a test left running asked the next test's fake model (the doctor's
+    test counted its calls)."""
+    from alice.team import Team
+
+    started = []
+    start = Team.start
+    monkeypatch.setattr(Team, "start", lambda self, *a, **k: started.append(self) or start(self, *a, **k))
+    yield
+    for team in started:
+        team.stop()
+        for t in (team.lead_thread, *(m.thread for m in team.members.values())):
+            if t is not None and t.ident:
+                t.join(5)
+
+
+@pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
     leave_behind(home)

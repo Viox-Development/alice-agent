@@ -190,6 +190,14 @@ class ReplyNotifier:
         text = " ".join(text.split())[:PREVIEW]  # a line of a log: its marks are no markdown
         return self._show(Notification(title[:120], text, "warn", "task", kind="task", spoken=False), sid, where, True)
 
+    def news(self, *, sid: str, title: str, text: str, severity: str = "info") -> bool:
+        """What the user asked to be told (a wake, alice/core/wakes.py): also while they look at ALICE, since no chat says it, and
+        whatever the mode, like a reminder. One that must not come during a game or at night says so itself."""
+        from alice.core.notify import Notification
+
+        text = " ".join(text.split())[:PREVIEW]
+        return self._show(Notification(title[:120], text, severity, "task", kind="task", spoken=False, asked=True), sid, set(), True)
+
     def _show(self, n: Any, sid: str, where: set[str], task: bool) -> bool:
         if where:  # a phone has the page open, or closed it a moment ago: the app knows which
             if not self.may(n):

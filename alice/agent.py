@@ -611,6 +611,7 @@ class Agent:
             from alice.hooks import Hooks
 
             self.hooks = Hooks([], ctx.cwd)
+        self.hooks.ctx = ctx
         self.cancel = threading.Event()
         # If the stop request is also kept outside (team member): run_turn checks this after clearing the flag.
         # That way a Stop that lands between the check and the start of the turn is not lost.
@@ -1284,7 +1285,11 @@ class Agent:
             vault_context = self._kasa_context(user_text)
             if vault_context:
                 content_text += "\n\n" + vault_context
-        if self.hooks.hooks and not self.is_child:
+        if not self.is_child:  # whose work this turn is: a wake does not wake itself (alice/app/wake_host.py)
+            woke = re.match(r"\[Wake #(\w+)\]", user_text)
+            if woke or not thinking.from_background(user_text):  # a report that comes back belongs to the turn that asked for it
+                self.ctx.state["woken_by"] = woke[1] if woke else ""
+        if not self.is_child and (self.hooks.hooks or self.hooks.has("SessionStart") or self.hooks.has("UserPromptSubmit")):
             from alice.hooks import context, feedback
 
             extra = []

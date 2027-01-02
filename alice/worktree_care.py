@@ -404,7 +404,9 @@ def _consider(api: Any, path: Path, entry: dict[str, Any], now: float, idle: flo
     if admin is None or mark is None or mark["id"] != entry.get("id"):
         _forget(str(path))  # not the one ALICE opened
         return ""
-    if now - (admin / MARK).stat().st_mtime < idle:
+    # Without a time to wait nothing is compared: on Windows a file stamped in the same tick of the clock can read as a
+    # fraction of a microsecond later than now, and the worktree of a pull request merged just now stayed.
+    if idle > 0 and now - (admin / MARK).stat().st_mtime < idle:
         return ""
     if entry.get("head") == tree.head and now - float(entry.get("asked", 0)) < again:
         return ""

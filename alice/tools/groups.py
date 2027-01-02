@@ -120,8 +120,8 @@ GROUPS: dict[str, tuple[set[str], str, str]] = {
                     r"app_state|uygulama durumu|ajan durum|çalışıyor mu|ne yapıyor|durum raporu|servis|log(lar)?ı?|"
                     r"durduruldu|çalışmıyor|crash|çöktü|patladı|test(leri|lerimi)? (çalıştır|yap|koş)|pytest|unittest|"
                     r"birim test|entegrasyon test|teşhis|diagnos|hata ayıkla|teşhis et"),
-    "automation": ({"rules", "schedule", "feeds", "action_log"},
-                   "alert rules, scheduled tasks, service feeds and the log of what was sent",
+    "automation": ({"rules", "schedule", "wake", "feeds", "action_log"},
+                   "alert rules, scheduled tasks, a job for when something happens (wake), service feeds and the log of what was sent",
                    r"kural|uyar|hatırlat|zamanla|her gün|her sabah|her akşam|haftada|alarm|schedule|rule|cron|"
                    r"saat \d|otomatik|haber ver|söyle bana|gelirse|girince|olunca|bildir|takip et|izle|"
                    r"ne gönderdin|kime yazdın|ne yazdın|benim adıma|gönderdiklerin"),

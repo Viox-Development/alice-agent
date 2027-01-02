@@ -35,7 +35,7 @@ ANYWHERE_TOOLS: frozenset[str] = frozenset({
     "run_command", "process_output", "process_stop", "process_wait", "process_kill", "process_list", "system_info",
     "hooks", "monitor", "mcp_resources",
     # ALICE's own background work and data: tasks, rules, feeds, notes, the action log.
-    "action_log", "feeds", "metrics", "rules", "schedule", "notes",
+    "action_log", "feeds", "metrics", "rules", "schedule", "wake", "notes",
     # Companions, state and talking to the user.
     "app_state", "service_diagnose", "buddy", "kairos", "notify", "now", "permissions", "phone_call", "react", "usage",
 })

@@ -36,21 +36,26 @@ DEFAULTS = {"default": "low", "fast": "off", "voice": "off", "live-think": "medi
 
 _TARGET_RX = re.compile(r"(?<![\w.+])\+\s?(\d{1,6}(?:[.,]\d{1,3})?)\s?([km])\b", re.I)
 # Messages ALICE's own background work sends to the chat: their text is a result, not something the user typed.
-BACKGROUND_HEADS = ("[Workflow ", "[Subagent ", "[Session finished]", "[Command ")
+BACKGROUND_HEADS = ("[Workflow ", "[Subagent ", "[Session finished]", "[Command ", "[Watch #", "[Wake #")
 
 
 def from_background(text: str) -> bool:
     return (text or "").startswith(BACKGROUND_HEADS)
 
 
+def _own(text: str) -> str:
+    """Without the outside content it carries: a word in a log or a mail is no wish of the user."""
+    return re.sub(r"<untrusted_content.*?(</untrusted_content>|\Z)", "", text or "", flags=re.S)
+
+
 def wants_ultracode(text: str) -> bool:
     """The user wrote the word in this message."""
-    return not from_background(text) and bool(re.search(r"\bultracode\b", text or "", re.I))
+    return not from_background(text) and bool(re.search(r"\bultracode\b", _own(text), re.I))
 
 
 def token_target(text: str) -> int | None:
     """The "+500k" / "+2m" token target in the user's message (the budget of workflows started in that turn)."""
-    m = None if from_background(text) else _TARGET_RX.search(text or "")
+    m = None if from_background(text) else _TARGET_RX.search(_own(text))
     if m is None:
         return None
     return int(float(m.group(1).replace(",", ".")) * (1_000 if m.group(2).lower() == "k" else 1_000_000)) or None

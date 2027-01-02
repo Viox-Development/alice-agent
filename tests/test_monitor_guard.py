@@ -163,7 +163,7 @@ def test_an_end_line_without_a_line_break_is_seen(clock):
 
 def test_a_problem_that_goes_and_comes_back_is_told_again(workdir, monkeypatch, clock):
     answers = [b"DOWN\n", b"", b"DOWN\n"]
-    monkeypatch.setattr(mon.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, answers.pop(0) if answers else b"", b""))
+    monkeypatch.setattr(mon, "_run", lambda argv, **kw: subprocess.CompletedProcess(argv, 0, answers.pop(0) if answers else b"", b""))
     c, told = ctx(workdir), []
     w = Watcher(5, "command", "check", "", "", clock[0] + 200, every=31, guard=Guard(clock[0], problem="DOWN"))
     _guard_loop(w, Monitor._source(c, w), told.append)
@@ -348,7 +348,7 @@ def test_a_chat_with_a_watched_process_stays_open(workdir):
 
 
 def test_a_command_that_cannot_run_is_a_problem_once(clock, workdir, monkeypatch):
-    monkeypatch.setattr(mon.subprocess, "run", lambda argv, **kw: subprocess.CompletedProcess(argv, 127, b"", b"nope: not found"))
+    monkeypatch.setattr(mon, "_run", lambda argv, **kw: subprocess.CompletedProcess(argv, 127, b"", b"nope: not found"))
     c, told = ctx(workdir), []
     w = Watcher(5, "command", "nope", "", "", clock[0] + 600, every=30, guard=Guard(clock[0], progress="done"))
     _guard_loop(w, Monitor._source(c, w), told.append)

@@ -107,7 +107,7 @@ def test_the_same_answer_is_reported_once(ctx, monkeypatch):
     from alice.tools import monitor
 
     outs = iter([b"failed: a\n", b"failed: a\n", b"failed: a\nfailed: b\n"])
-    monkeypatch.setattr(monitor.subprocess, "run", lambda *a, **k: SimpleNamespace(stdout=next(outs), stderr=b"", returncode=0))
+    monkeypatch.setattr(monitor, "_run", lambda *a, **k: SimpleNamespace(stdout=next(outs), stderr=b"", returncode=0))
     w = monitor.Watcher(1, "command", "x", "failed", "", time.time() + 60, every=0.0, once=False)
     read = monitor.Monitor._source(ctx, w)
     assert [read()[0] for _ in range(3)] == ["failed: a\n", "", "failed: b\n"]
