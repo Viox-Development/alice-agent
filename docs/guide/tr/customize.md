@@ -137,6 +137,9 @@ Windows'ta hook'lar `cmd.exe` ile çalışır ve ALICE orada hiçbir değerin ko
   dosyası ver: `bash check.sh "$ALICE_TOOL_PATH"`.
 - Batch dosyası `%ALICE_TOOL_PATH%` yazmamalı. Yolu ona argüman olarak ver, içinde `"%~1"` kullan.
 
+Neye izin verileceğine karar veren bir `PreToolUse` hook'u olayı standart girdiden okumalı: içinde ne olursa olsun, değer
+orada olduğu gibidir.
+
 Olay standart girdiden JSON olarak gelir. `SessionStart` ve `UserPromptSubmit` ne yazarsa sohbete eklenir. Çıkış kodu 0
 olan bir `PreToolUse` hook'u Claude Code'daki gibi JSON yazabilir (`updatedInput`, `permissionDecision`,
 `additionalContext`).

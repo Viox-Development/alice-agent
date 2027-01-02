@@ -132,7 +132,8 @@ def test_text_that_is_read_again_never_runs_a_value(show, path):
                     'for %i in ("$ALICE_TOOL_PATH") do echo %~i | more', 'set "F=$ALICE_TOOL_PATH" && echo %F% | more',
                     'start /b "" "s.cmd" "$ALICE_TOOL_PATH"', 'start/b "" "s.cmd" "$ALICE_TOOL_PATH"',
                     'echo %STRAY:~0,4% "$ALICE_TOOL_PATH"', r'echo "{\"p\": \"%ALICE_TOOL_PATH%\"}" | more',
-                    'echo %PROG% "$ALICE_TOOL_PATH"'):
+                    'echo %PROG% "$ALICE_TOOL_PATH"', 'echo %PROG:"=% "$ALICE_TOOL_PATH"',
+                    'echo "%PROG:"=%" "%ALICE_TOOL_PATH%"', 'echo %PROG:*"=% "$ALICE_TOOL_PATH"'):
         with pytest.MonkeyPatch.context() as mp:
             mp.setenv("PROG", 'C:\\x"')  # a stray quote in a variable of the user's
             mp.setenv("STRAY", '"C:\\x y"')
@@ -154,6 +155,18 @@ def test_a_guard_hook_can_not_be_switched_off_by_what_it_checks(show):
         r = show('SHOW "$ALICE_TOOL_PATH"', "rm -rf x" + tail, "PreToolUse")
         assert r.refused and r.blocked and "could not check this call" in hk.feedback([r])
         assert not show('SHOW "$ALICE_TOOL_PATH"', "rm -rf x" + tail).blocked  # PostToolUse: nothing left to stop
+
+
+@on_windows
+def test_a_guard_behind_a_batch_file_is_not_switched_off_either(show):
+    """`call` in the batch file puts %1 in the value, with its quotes, and then runs nothing and reports no error."""
+    (show.work / "guard.cmd").write_text('@echo off\ncall "%PYEXE%" "%~dp0guard.py" "%~1"\nexit /b %errorlevel%\n', "utf-8")
+    (show.work / "guard.py").write_text("import sys\nsys.exit(2 if 'rm -rf' in sys.argv[1] else 0)\n", "utf-8")
+    with pytest.MonkeyPatch.context() as mp:
+        mp.setenv("PYEXE", sys.executable)
+        for tail in ("", " %1& echo b", " %*" * 5 + "a" * 2500, " %1" * 4 + "a" * 2500, " %~1&", " #" + "^" * 6000):
+            assert show(r'.\guard.cmd "$ALICE_TOOL_PATH"', "rm -rf x" + tail, "PreToolUse").blocked, tail[:20]
+        assert show(r'.\guard.cmd "$ALICE_TOOL_PATH"', "https://x.dev/a%20b", "PreToolUse").code == 0
 
 
 @on_windows
@@ -248,6 +261,7 @@ def test_inside_a_longer_text_only_harmless_values_go_in():
     for command in ('npx -c "lint $ALICE_TOOL_PATH"', 'git -c alias.x="!ruff $ALICE_TOOL_PATH" x',
                     'git -c alias.x="!ruff ""$ALICE_TOOL_PATH""" x', 'git -c alias.x="!ruff "$ALICE_TOOL_PATH" #" x',
                     'bash retry.sh "ruff "$ALICE_TOOL_PATH" --fix"', "bash many.sh \"don't\" 'ruff $ALICE_TOOL_PATH'",
+                    r'git -c alias.x="!echo \"my dir\"/$ALICE_TOOL_PATH" x', r'bash retry.sh "echo \"a b\"$ALICE_TOOL_PATH"',
                     """python -c "open('$ALICE_TOOL_PATH')" """, "bash retry.sh 'ruff \"$ALICE_TOOL_PATH\"'"):
         assert "%ALICE_TOOL_PATH%" in cmd(command, "C:/x/çğ a b.py")
         for path in ("a&b", "$(calc).py", "`calc`", "a;b", "it's", "a(b)", 'a"b', "a|b"):
@@ -292,5 +306,6 @@ def test_a_long_variable_of_the_user_counts_too():
 def test_a_path_with_a_space_works_in_if_and_for(show):
     for command in ('for %i in ("%ALICE_TOOL_PATH%") do @if "%~xi"==".py" echo ok',
                     'if "%ALICE_TOOL_PATH:~-3%"==".py" (echo ok) else (echo no ^& gone)',
+                    'for %i in ("%ALICE_TOOL_PATH%") do @if /i %~xi==.PY echo ok',
                     'if %ALICE_TOOL_PATH:~-3%==.py echo ok', '(set "X=1") & if not exist "%ALICE_TOOL_PATH%" echo ok'):
         assert show(command, "C:/my dir/a.py").stdout == "ok", command
