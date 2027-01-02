@@ -136,8 +136,8 @@ def test_a_run_leaves_nothing_and_clears_what_killed_ones_left(tmp_path, workers
     assert r.returncode == 0 and "2 passed" in r.stdout, r.stdout + r.stderr
     assert not any(f.exists() for f in left)
     assert other.is_dir()
-    # pytest's own parent folder may stay, with a link to the last run and nothing of a test in it. Without workers, Windows lets the file that the
-    # thread held open go only after the run.
+    # pytest's own parent folder may stay, with a link to the last run and nothing of a test in it. Without workers,
+    # Windows lets the file that the thread held open go only after the run.
     def rest():
         files = [Path(at, f) for at, _dirs, names in os.walk(temp) for f in names]
         return [f for f in files if other not in f.parents and f.name != "pytest-current"] + [
@@ -194,6 +194,11 @@ def test_a_test_that_opens_a_browser_fails_by_name(tmp_path):
     ("subprocess.Popen", (None, ["/x/playwright/driver/node", "/x/cli.js", "run-driver"], None, None), True),
     ("subprocess.Popen", (None, ["python", "-c", "a stand-in", "cli.js", "run-driver"], None, None), False),
     ("subprocess.Popen", (None, 'cmd /c start "" notepad', None, None), True),
+    ("subprocess.Popen", (None, ["cmd", "/d", "/s", "/c", "start", "", "https://a.example"], None, None), True),
+    ("subprocess.Popen", (None, r'C:\WINDOWS\system32\cmd.exe /c "start/b "" a.cmd"', None, None), True),
+    ("subprocess.Popen", (None, 'cmd.exe /c "cd x && @start a.html"', None, None), True),
+    ("subprocess.Popen", (None, 'cmd.exe /c "npm start -- a"', None, None), False),
+    ("subprocess.Popen", (None, 'cmd.exe /c "echo a & startup.cmd"', None, None), False),
     ("subprocess.Popen", (r"C:\WINDOWS\system32\cmd.exe", r'C:\WINDOWS\system32\cmd.exe /c "ver"', None, None), False),
     ("subprocess.Popen", (None, "git -C chrome status", None, None), False),
     ("subprocess.Popen", (None, ["node", "-e", "open('https://a.example')"], None, None), False),

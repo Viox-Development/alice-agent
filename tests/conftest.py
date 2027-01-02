@@ -223,6 +223,9 @@ _opened: list[str] = []
 _OPENERS = re.compile(r"(xdg-open|gtk-launch|explorer|chrome|google-chrome|chromium|chromium-browser|msedge|microsoft-edge|firefox|"
                       r"opera|brave|brave-browser|vivaldi|iexplore" + ("|open" if sys.platform == "darwin" else "") + r")(\.exe)?", re.I)
 
+# cmd.exe's own start, as the first command of the line or a later one
+_START = re.compile(r"""\s/[ck](?:.*[&|(])?[\s"@]*start(?:[\s/"]|$)""", re.I | re.S)
+
 
 def _starts_a_browser(event: str, args: tuple[Any, ...]) -> str:
     """What is about to be opened with a browser, or with whatever program the computer has for it. Else ""."""
@@ -233,10 +236,10 @@ def _starts_a_browser(event: str, args: tuple[Any, ...]) -> str:
     if event != "subprocess.Popen":
         return ""
     command = args[1] if isinstance(args[1], str) else subprocess.list2cmdline(os.fsdecode(a) for a in args[1])
-    if re.match(r'"?([^"]*[\\/])?cmd(\.exe)?"? /c "?start ', command, re.I):
-        return command[:200]
     program = re.match(r'\s*(?:"([^"]*)"|(\S*))', command)
     name = re.split(r"[\\/]", (program[1] or program[2]) if program else "")[-1]
+    if name.lower() in ("cmd", "cmd.exe") and _START.search(command):
+        return command[:200]
     if command.endswith(" run-driver") and name.lower() in ("node", "node.exe"):
         return "Playwright"  # which then starts a browser itself
     return command[:200] if _OPENERS.fullmatch(name) else ""
