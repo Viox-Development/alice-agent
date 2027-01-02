@@ -226,19 +226,15 @@ class Automations:
         from alice import hook_http
         from alice import hooks as hk
 
-        cfg_rows = self._config_hooks()
+        source, in_config = hk.read_file(), hk.config_hooks(self.cfg)
         row = lambda h, i: {"index": i, "event": h.event, "matcher": h.matcher, "command": h.label,  # noqa: E731
                             "timeout": h.timeout, "fixed": i < 0, "background": not h.waited, "last": h.last(),
                             "fields": list(h.fields), "http": bool(h.url)}
-        return {"hooks": [row(h, i) for i, h in enumerate(hk.file_hooks())] + [row(h, -1) for h in cfg_rows],
+        return {"hooks": [row(h, i) for i, h in enumerate(source.hooks)] + [row(h, -1) for h in in_config.hooks],
+                "hook_problems": [text for s in (source, in_config) if (text := s.text())],
                 "hook_http_on": hk.Hooks([], cfg=self.cfg).http_on, "hook_fields": list(hook_http.FIELDS),
                 "hook_events": list(hk.EVENTS), "hook_background": [e for e in hk.EVENTS if e not in (*hk.CAN_BLOCK, *hk.TELLS)],
                 "hooks_path": str(hk.hooks_path())}
-
-    def _config_hooks(self) -> list[Any]:
-        from alice import hooks as hk
-
-        return hk._parse(dict(((getattr(self.cfg, "data", None) or {}).get("hooks")) or {}))
 
     def _hook_add(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice import hook_http
@@ -255,11 +251,14 @@ class Automations:
             add("")
             return {"ok": True}
         hook_http.check(url, fields, form)
+        hk.saveable()  # before the address is put away
         with hook_http.saving():
             try:
                 add(hook_http.keep(url))
             finally:  # a hook that was refused, and the ones deleted before, leave no address behind
-                hook_http.forget_unused(h.url for h in hk.file_hooks() + self._config_hooks())
+                source, in_config = hk.read_file(), hk.config_hooks(self.cfg)
+                if not source.problems and not in_config.problems and not getattr(self.cfg, "problem", ""):  # a hook that can't be read may still use one
+                    hook_http.forget_unused(h.url for h in source.hooks + in_config.hooks)
         return {"ok": True}
 
     def _hook_rm(self, d: dict[str, Any]) -> dict[str, Any]:

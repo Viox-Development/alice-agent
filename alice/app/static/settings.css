@@ -227,7 +227,7 @@ textarea.sx-field { height: auto; min-height: 80px; padding: 8px 10px; resize: v
 
 .sx-note { margin: 12px 0 0; padding: 1px 0 1px 12px; border-inline-start: 2px solid var(--at-line); color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.5; }
 .sx-note.is-warn { border-color: var(--at-yellow); color: var(--at-text); }
-.sx-note.is-bad { border-color: var(--at-red); color: var(--at-text); }
+.sx-note.is-bad { border-color: var(--at-red); color: var(--at-text); white-space: pre-line; }
 .sx-head + .sx-note { margin-top: 20px; }
 .sx-empty { margin: 0; padding: 14px 0; border-bottom: 1px solid var(--at-line); color: var(--at-text-2); font-size: var(--at-fs-small); }
 .sx-hint { margin: 8px 0 0; color: var(--at-text-2); font-size: var(--at-fs-small); line-height: 1.45; }

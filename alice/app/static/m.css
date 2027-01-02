@@ -110,6 +110,7 @@ a { color: var(--accent); }
 @keyframes blink { 50% { opacity: .2; } }
 .note { font-size: 13px; color: var(--muted); text-align: center; }
 .note.err { color: var(--err); }
+.note.warn { white-space: pre-line; }
 .steps { border: 1px solid var(--line); background: var(--card); border-radius: 14px; overflow: hidden; }
 .steps-h { display: flex; align-items: center; gap: 8px; width: 100%; padding: 10px 12px; text-align: left; font-size: 13.5px; color: var(--muted); }
 .steps-h b { color: var(--text); font-weight: 500; }

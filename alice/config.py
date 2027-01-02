@@ -1340,6 +1340,7 @@ _warned_providers: set[str] = set()  # warning for provider without base_url sho
 class Config:
     data: dict[str, Any]
     path: Path | None = None
+    problem: str = ""  # why the file couldn't be read when this was loaded, so that data is the defaults
 
     @property
     def agent(self) -> dict[str, Any]:
@@ -1628,6 +1629,7 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
     load_env_file(home / ".env")
     data = default_config_dict()
     cfg_path = path or (home / "config.toml")
+    problem = ""
     global load_problem
     if path is None:
         load_problem = ""
@@ -1639,8 +1641,9 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
         except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
             # Prevent a single typo in manual edit from silently crashing core/app on launch: open with defaults.
             print(f"WARNING: could not read {cfg_path}, using the default settings: {e}", file=sys.stderr)
+            problem = str(e)
             if path is None:
-                load_problem = str(e)
+                load_problem = problem
             user = {}
         for name in [k for k, v in user.items() if isinstance(data.get(k), dict) and not isinstance(v, dict)]:
             # `voice = "off"` where [voice] belongs: every reader of the section would fail on it.
@@ -1653,7 +1656,7 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
         _drop_shipped_roles(user, data)
         # Role lists are not merged; the user's list takes precedence entirely.
         data = _deep_merge(data, user)
-    cfg = Config(data=data, path=cfg_path if cfg_path.is_file() else None)
+    cfg = Config(data=data, path=cfg_path if cfg_path.is_file() else None, problem=problem)
     from alice.safety import privacy
 
     privacy.configure(cfg)  # screen captures anywhere in the process honour the app exclusions (#1380)

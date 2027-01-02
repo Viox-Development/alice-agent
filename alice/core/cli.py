@@ -85,6 +85,7 @@ def core_cmd(argv: list[str]) -> int:
         if config.wrong_sections:
             tell(core, _("Settings"), _("These settings in config.toml are not written as a section, so ALICE uses the defaults for them: {names}",
                                         names=", ".join(config.wrong_sections)))
+        tell_hooks(core, cfg)
         voice = _start_voice(cfg, core) if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv else None
         core.greeter.voice = voice  # allow answering after greeting without saying "Hey Alice"
         if cfg.data.get("voice", {}).get("enabled") and "--once" not in argv:
@@ -343,6 +344,18 @@ def tell(core, title: str, text: str) -> None:
     core.notifier.send(Notification(title=title, body=text, severity="warn", topic="pc", spoken=False))
 
 
+def tell_hooks(core, cfg) -> None:
+    """A mistake in the hooks, when ALICE starts: after that the chats say it (alice/hooks.py)."""
+    from alice import hooks
+
+    try:
+        for source in (hooks.read_file(), hooks.config_hooks(cfg)):
+            if text := source.text():
+                tell(core, _("Hooks"), text)
+    except Exception as e:  # noqa: BLE001 - ALICE starts whatever is in that file
+        print(f"WARNING: could not check the hooks: {e}", file=sys.stderr)
+
+
 def _start_quick(cfg, state=None, tell=lambda text: None):
     """Start quick bar shortcuts alongside the core. On Wayland the quick bar keeps running without them, so a
     desktop shortcut bound to `alice quick --open` opens it; elsewhere it is skipped if shortcuts can't start."""
@@ -420,7 +433,7 @@ def _start_voice(cfg, core):
         if level == "live":  # why the live model can't go on (balance, limit)
             trouble(text)
 
-    agent, speaker, _ctx = build_voice_agent(cfg, inner_ui=SimpleNamespace(info=info))
+    agent, speaker, _ctx = build_voice_agent(cfg, inner_ui=SimpleNamespace(info=info, seen=lambda: False))
 
     def no_sound(text: str) -> None:
         voice_log(text)

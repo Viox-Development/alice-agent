@@ -26,6 +26,8 @@ import logging
 import os
 import re
 import threading
+from collections.abc import Callable
+from contextvars import ContextVar
 from functools import lru_cache
 from pathlib import Path
 from typing import Any
@@ -198,7 +200,19 @@ def _fill(text: str, out: str, values: dict[str, Any]) -> str:
 
 def _(text: str, /, **values: Any) -> str:
     """`text` in the user's language, with `values` filled in."""
-    return _fill(text, catalog(language()).get(text, text), values)
+    return _fill(text, text if _in_english.get() else catalog(language()).get(text, text), values)
+
+
+_in_english: ContextVar[bool] = ContextVar("in_english", default=False)
+
+
+def english(say: Callable[[], str]) -> str:
+    """What say() gives with every _() in it left in English: for a text that the user and the model both get."""
+    token = _in_english.set(True)
+    try:
+        return say()
+    finally:
+        _in_english.reset(token)
 
 
 # Speech: BCP-47 tags for the speech services and the free Edge voice used as the last fallback, per language, come

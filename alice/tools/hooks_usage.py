@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from typing import Any
 
+from alice.i18n import english
 from alice.tools.base import DANGER, EXEC, READ, Tool, ToolContext, ToolError, ToolResult, obj
 
 
@@ -75,7 +76,7 @@ class HooksTool(Tool):
                                   + (f"\nstdout: {r.stdout}" if r.stdout else "") + (f"\nstderr: {r.stderr}" if r.stderr
                                                                                      else ""))
         except ValueError as e:
-            raise ToolError(str(e)) from e
+            raise ToolError(getattr(e, "english", str(e))) from e
         return ToolResult(describe_hooks(ctx))
 
 
@@ -96,15 +97,15 @@ def _last_run(h: Any) -> str:
 def describe_hooks(ctx: ToolContext) -> str:
     from alice import hooks as hk
 
-    rows = hk.file_hooks()
-    cfg_rows = hk._parse(dict(((getattr(ctx.config, "data", None) or {}).get("hooks")) or {}))
+    source, in_config = hk.read_file(), hk.config_hooks(ctx.config)
     later = lambda h: "" if h.waited else ", in the background"  # noqa: E731
     out = [f"{i}. {h.event} [{h.matcher or 'every tool'}] {h.label} (timeout {h.timeout:g} s{later(h)}){_last_run(h)}"
-           for i, h in enumerate(rows)]
+           for i, h in enumerate(source.hooks)]
     out += [f"-. {h.event} [{h.matcher or 'every tool'}] {h.label} (in config.toml; it can't be removed from here{later(h)})"
             + _last_run(h)
-            for h in cfg_rows]
-    return "\n".join(out) if out else "no hooks"
+            for h in in_config.hooks]
+    wrong = [text for s in (source, in_config) if (text := english(s.text))]
+    return "\n".join([*wrong, *(out or ["no hooks"])])
 
 
 def _k(n: float) -> str:

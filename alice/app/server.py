@@ -191,6 +191,10 @@ class EventBus:
             if q in self._subs:
                 self._subs.remove(q)
 
+    def listening(self) -> bool:
+        with self._lock:
+            return bool(self._subs)
+
     def publish(self, event: dict[str, Any]) -> None:
         with self._lock:
             subs = list(self._subs)
@@ -417,6 +421,10 @@ class AppUI:
 
     def info(self, msg: str, level: str = "") -> None:
         self.publish({"type": "info", "text": str(msg), "level": level_of(msg, level)})
+
+    def seen(self) -> bool:
+        """Is a page open? What info() says is not kept for later."""
+        return self.bus.listening()
 
 
 def _summary(tools: dict[str, Any], name: str, raw: str) -> str:

@@ -193,6 +193,19 @@ Settings → ALICE → Tools shows the last run of each hook, how long it took, 
 A hook that breaks is ignored, unless it has `on_failure = "block"`. When it breaks three times in a row, ALICE says so
 in the chat, at most once a day. Hooks in a repository you cloned never run.
 
+### When the file has a mistake
+
+ALICE says so, with the line and what is wrong, once in each chat after each change of the file. Settings → ALICE → Tools
+and `alice doctor` show it until it is corrected.
+
+- **One hook is written wrong**, such as an unknown event or no command: that hook is off, the others work.
+- **The whole file can't be read:** the hooks it had before stay on until ALICE restarts. After a restart no hook in it is
+  on, also none that checks what ALICE does. She keeps working, so she can help you correct the file.
+
+Hooks in `config.toml` are read when ALICE starts, so a mistake there is told then.
+
+Until then hooks can't be added or deleted in Settings or by ALICE, since saving would remove what couldn't be read.
+
 ## MCP servers
 
 Settings → ALICE → Tools → MCP servers adds one from a form, starts it and shows its tools. Or in `config.toml`:
