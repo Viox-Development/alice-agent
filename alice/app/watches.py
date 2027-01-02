@@ -37,7 +37,8 @@ class Watches:
 
     def start(self) -> None:
         """When the real app starts, not in tests: nothing may go on there that an earlier test left behind."""
-        self._off = monitor.observe(self.reported)
+        if self._off is None:
+            self._off = monitor.observe(self.reported)
         monitor.resume_saved(self.state.cfg, self.state.deliver, self.state._gone)
 
     def stop(self) -> None:
