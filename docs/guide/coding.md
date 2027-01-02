@@ -79,6 +79,8 @@ or a status command while you do something else:
 - **Problems** come to the chat: the output stops, a number stays past a limit, an error shows up, the job ends too early.
   If no ALICE window is in front, you also get a notification.
 - **Progress**, such as a finished step, only comes to the chat. A healthy job says nothing else.
+- **A card** over the message box shows what she watches, the last output and the time left. **Stop watching** ends the
+  watch; the job goes on.
 - She stays until the job ends, for at most a week. Before she starts, she can try her rules on lines the log already has.
 - After a restart she reads the log on from where she was. A process that she had started herself can't be followed any
   more then, and a command that could change things isn't run again; she tells you in the chat.

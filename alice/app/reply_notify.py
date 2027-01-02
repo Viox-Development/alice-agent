@@ -187,7 +187,8 @@ class ReplyNotifier:
         where = self.presence.where()
         if not wanted(Settings.from_config(self.data), task=True, seconds=0, looking="desktop" in where):
             return False
-        return self._show(Notification(title[:120], preview(text), "warn", "task", kind="task", spoken=False), sid, where, True)
+        text = " ".join(text.split())[:PREVIEW]  # a line of a log: its marks are no markdown
+        return self._show(Notification(title[:120], text, "warn", "task", kind="task", spoken=False), sid, where, True)
 
     def _show(self, n: Any, sid: str, where: set[str], task: bool) -> bool:
         if where:  # a phone has the page open, or closed it a moment ago: the app knows which

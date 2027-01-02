@@ -123,7 +123,7 @@ id = "watches"
 name = "Watching long jobs"
 area = "Using ALICE"
 summary = "Watches a log, a process or a command until the job ends, and reports silence, slow numbers, errors and progress."
-code = ["alice/tools/monitor.py", "alice/watch_rules.py", "alice/watch_store.py", "alice/app/watches.py"]
+code = ["alice/tools/monitor.py", "alice/watch_rules.py", "alice/watch_store.py", "alice/app/watches.py", "alice/app/static/watches.js"]
 docs = ["docs/guide/coding.md#long-jobs"]
 
 [[feature]]

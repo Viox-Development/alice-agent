@@ -101,6 +101,15 @@ class Watcher:
     kept: float = 0.0
     paused: bool = False  # ALICE closes: the next start goes on with it
     thread: threading.Thread | None = None
+    last_line: str = ""  # for the card in the chat
+    last_at: float = 0.0
+    trouble: Event | None = None  # its last report was this problem
+
+    def output(self, text: str) -> None:
+        line = self.guard.last[-1] if self.guard is not None and self.guard.last else next(
+            (ln.strip() for ln in reversed(text.splitlines()) if ln.strip()), "")
+        self.last_line = line[:LINE] or self.last_line
+        self.last_at = self.guard.last_new if self.guard is not None else time.time()
 
     def give_back(self) -> None:
         done, self.gives_back = self.gives_back, None
@@ -117,6 +126,7 @@ class Watcher:
                f"{span(time.time() - self.guard.last_new)} ago{last}]"
 
     def tell(self, deliver: Callable[[str], Any], text: str, level: str = SEEN, events: tuple[Event, ...] = ()) -> None:
+        self.trouble = next((e for e in events if e.level == PROBLEM), None)
         report = Report(self.sid, self.id, self.kind, self.target, self.note, level, events, text, self.stop.is_set())
         for fn in list(_observers):
             try:
@@ -226,7 +236,7 @@ class Monitor(Tool):
             w = reg.get(int(id or 0))
             if w is None:
                 raise ToolError(f"no watch #{id}")
-            _stop(w)
+            stop_watch(w)
             return ToolResult(f"#{w.id} stopped")
         if action not in ("start", "test"):
             raise ToolError(f"unknown action: {action}")
@@ -384,6 +394,7 @@ def _loop(w: Watcher, read: Callable[[], tuple[str, bool]], rx: re.Pattern[str] 
     while not w.stop.is_set():
         text, ended = read()
         if text:
+            w.output(text)
             buffer += text
             if rx is not None:
                 lines = [ln for ln in buffer.splitlines() if rx.search(ln)]
@@ -440,6 +451,8 @@ def _guard_loop(w: Watcher, read: Callable[[], tuple[str, bool]], deliver: Calla
         now = time.time()
         new = g.feed(text, now, whole=w.kind == "command") if text else []
         new += g.flush(now) if ended else g.tick(now)
+        if text:
+            w.output(text)
         if w.problem and not told:
             told = True
             new.append(Event(PROBLEM, "command", f"{w.problem}. The watch goes on; if the command is wrong, stop it (id={w.id})"))
@@ -550,7 +563,8 @@ def _work(w: Watcher, read: Callable[[], tuple[str, bool]], deliver: Callable[[s
             _forget(w.id)
 
 
-def _stop(w: Watcher) -> None:
+def stop_watch(w: Watcher) -> None:
+    """Stopped by the model or the user."""
     w.stop.set()
     w.state = "stopped"
     if w.saved:
@@ -593,7 +607,7 @@ def running(sid: str) -> list[Watcher]:
 def stop_chat(sid: str) -> None:
     """The chat was deleted: nobody is left to tell."""
     for w in running(sid):
-        _stop(w)
+        stop_watch(w)
     _chats.pop(sid, None)
 
 

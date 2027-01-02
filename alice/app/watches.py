@@ -22,12 +22,17 @@ def name(kind: str, target: str) -> str:
 
 
 def said(e: Event) -> str:
-    """What happened, in the user's language. The line of the log itself stays as it is."""
-    words = {"quiet": _("No new output for a while"), "number": _("A number stays past its limit"),
+    """What happened, in the user's language."""
+    return {"quiet": _("No new output for a while"), "number": _("A number stays past its limit"),
              "exit": _("It ended with an error or too early"), "limit": _("The time of the watch is over, the job isn't done"),
              "lost": _("The watch ended when ALICE was restarted"), "command": _("The command of the watch doesn't work"),
              "failed": _("The watch itself failed")}.get(e.code, "")
-    return ": ".join(t for t in (words, e.line) if t)
+
+
+def _state(w: monitor.Watcher) -> str:
+    if w.guard is not None and w.guard.silent:
+        return "silent"
+    return "problem" if w.trouble else "ok"
 
 
 class Watches:
@@ -46,8 +51,22 @@ class Watches:
             self._off()
             self._off = None
 
+    def view(self, sid: str) -> dict[str, Any]:
+        """What the card in the chat shows."""
+        return {"watches": [{"id": w.id, "kind": w.kind, "name": name(w.kind, w.target), "target": w.target[:300], "state": _state(w),
+                             "said": said(w.trouble) if w.trouble else "", "last": (w.trouble.line if w.trouble and w.trouble.line else w.last_line)[:200], "last_at": w.last_at,
+                             "ends": w.deadline} for w in monitor.running(sid or self.state.sid)]}
+
+    def end(self, sid: str, wid: Any) -> dict[str, Any]:
+        """The card's stop button. The job itself goes on."""
+        w = next((w for w in monitor.running(sid or self.state.sid) if str(w.id) == str(wid)), None)
+        if w is None:
+            return {"ok": False, "error": _("This watch is over already.")}
+        monitor.stop_watch(w)
+        return {"ok": True}
+
     def reported(self, r: monitor.Report) -> None:
         if r.level != PROBLEM or not r.sid:
             return
-        what = next((said(e) for e in r.events if e.level == PROBLEM), "")
+        what = next((": ".join(t for t in (said(e), e.line) if t) for e in r.events if e.level == PROBLEM), "")
         self.state.reply_notify.problem(sid=r.sid, title=_("Problem: {name}", name=name(r.kind, r.target)), text=what)

@@ -141,7 +141,7 @@ Watches a log, a process or a command until the job ends, and reports silence, s
 | | |
 |---|---|
 | Docs | [guide/coding.md#long-jobs](guide/coding.md#long-jobs) |
-| Code | [`alice/tools/monitor.py`](../alice/tools/monitor.py), [`alice/watch_rules.py`](../alice/watch_rules.py), [`alice/watch_store.py`](../alice/watch_store.py), [`alice/app/watches.py`](../alice/app/watches.py) |
+| Code | [`alice/tools/monitor.py`](../alice/tools/monitor.py), [`alice/watch_rules.py`](../alice/watch_rules.py), [`alice/watch_store.py`](../alice/watch_store.py), [`alice/app/watches.py`](../alice/app/watches.py), [`alice/app/static/watches.js`](../alice/app/static/watches.js) |
 
 ### Evals
 

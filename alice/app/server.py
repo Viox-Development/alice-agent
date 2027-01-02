@@ -5993,6 +5993,8 @@ def make_handler(state: AppState):
             if u.path == "/api/subagents":
                 with state.at(sid) as chat:
                     return self._json(state.subagents_view(chat))
+            if u.path == "/api/watches":
+                return self._json(state.watches.view((q.get("sid") or [""])[0]))
             if u.path == "/api/workflows":
                 return self._json(state.workflows_view((q.get("sid") or [""])[0]))
             if u.path in ("/api/browser/frame", "/api/browser/tabs"):
@@ -6878,6 +6880,8 @@ def make_handler(state: AppState):
                         if closed := state.read_only(chat.sid):
                             return self._json({"ok": False, "error": closed}, 409)
                         return self._change_chat(p, d, chat, sid)
+                if p == "/api/watches/stop":
+                    return self._json(state.watches.end(str(d.get("sid") or ""), d.get("id")))
                 if p.startswith("/api/workflows/"):
                     return self._json(*state.workflows_action(p, d))
                 if p == "/api/tools/switch":

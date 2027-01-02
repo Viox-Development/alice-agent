@@ -79,6 +79,8 @@ günlüğünü, sürecini ya da durumunu gösteren bir komutu izler:
 * **Sorunlar** sohbete gelir: çıktı durur, bir sayı sınırın dışında kalır, hata çıkar, iş erken biter. Önde ALICE
   penceresi yoksa bildirim de gelir.
 * **İlerleme**, mesela biten bir adım, yalnız sohbete gelir. Yolunda giden iş bundan başka ses çıkarmaz.
+* Mesaj kutusunun üstündeki **kart** neyi izlediğini, son çıktıyı ve kalan süreyi gösterir. **İzlemeyi bırak** yalnız
+  izlemeyi bitirir, iş sürer.
 * İş bitene kadar izler, en çok bir hafta. Başlamadan önce kurallarını günlükteki eski satırlarda deneyebilir.
 * Yeniden başlayınca günlüğü kaldığı yerden okur. Kendi başlattığı bir süreci o zaman artık izleyemez, bir şeyi
   değiştirebilecek komutu da yeniden çalıştırmaz; bunu sohbette söyler.
