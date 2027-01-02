@@ -140,7 +140,9 @@ class WakeHost:
         from alice.permissions import Permissions
         from alice.tools.wake import TOOLS
 
-        return bool(Permissions().matching_rule(TOOLS[0], {"action": "add", "then": "command", "task": command}, ctx, "deny"))
+        rules, args = Permissions(), {"action": "add", "then": "command", "task": command}
+        # Nobody is there to be asked, so a rule that can't be read forbids it too.
+        return bool(rules.matching_rule(TOOLS[0], args, ctx, "deny")) or rules.doubt(TOOLS[0], args, ctx)
 
     def _gone(self, sid: str) -> bool:
         return sid in self.state.deleted_sids or self.state._gone(sid)

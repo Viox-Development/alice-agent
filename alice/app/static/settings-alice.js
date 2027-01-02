@@ -680,6 +680,7 @@ SX_DRAW.permissions = async () => {
       sxOwn(v, "agent", "session_max_steps", _("Task step limit"), [["200", "200"], ["400", "400"], ["800", "800"], ["1500", "1500"]], 400, 20, 10000), { stack: true }));
 
   const rules = sxSection(page, _("Permission rules"), _("Added when you choose \"Always allow in this project\" on an approval card."));
+  for (const text of d.rule_problems || []) rules.appendChild(sxNote(text, "bad"));
   for (const r of d.rules || []) {
     const kind = r.kind === "allow" ? _("allow") : r.kind === "deny" ? _("deny") : _("ask");
     const where = r.source === "project" ? _("this project (.alice/permissions.toml)") : _("config.toml (edit the file)");

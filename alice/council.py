@@ -422,7 +422,7 @@ class Council:
         if source := guard.tainted(self.ctx) or self.outside:  # what it reviews may come from a page
             guard.mark(cctx, source)
         perms = Permissions(parent.permissions.mode if role == "verifier" else "plan")
-        perms.always_allow = set(parent.permissions.always_allow)
+        perms.always_allow, perms.in_doubt = set(parent.permissions.always_allow), set(parent.permissions.in_doubt)
         ui = parent.ui if role == "verifier" and hasattr(parent.ui, "ask_permission") else NullUI("n")
         agent = Agent(parent.config, router, tools, cctx, perms, ui, parent.decider,
                       system_prompt=build_helper_prompt(self.cwd, parent.config) + "\n\n" + self.brief(role),

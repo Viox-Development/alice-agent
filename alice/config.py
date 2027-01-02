@@ -1341,6 +1341,7 @@ class Config:
     data: dict[str, Any]
     path: Path | None = None
     problem: str = ""  # why the file couldn't be read when this was loaded, so that data is the defaults
+    dropped: dict[str, Any] = field(default_factory=dict)  # what stood in place of a section: the defaults are used for it
 
     @property
     def agent(self) -> dict[str, Any]:
@@ -1630,6 +1631,7 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
     data = default_config_dict()
     cfg_path = path or (home / "config.toml")
     problem = ""
+    dropped: dict[str, Any] = {}
     global load_problem
     if path is None:
         load_problem = ""
@@ -1649,14 +1651,14 @@ def load_config(path: Path | None = None, cwd: Path | None = None) -> Config:
             # `voice = "off"` where [voice] belongs: every reader of the section would fail on it.
             print(f"WARNING: {name} in {cfg_path} is not a [{name}] section, using the default settings for it",
                   file=sys.stderr)
-            del user[name]
+            dropped[name] = user.pop(name)
             if path is None:
                 wrong_sections.append(name)
         _drop_legacy_defaults(user)
         _drop_shipped_roles(user, data)
         # Role lists are not merged; the user's list takes precedence entirely.
         data = _deep_merge(data, user)
-    cfg = Config(data=data, path=cfg_path if cfg_path.is_file() else None, problem=problem)
+    cfg = Config(data=data, path=cfg_path if cfg_path.is_file() else None, problem=problem, dropped=dropped)
     from alice.safety import privacy
 
     privacy.configure(cfg)  # screen captures anywhere in the process honour the app exclusions (#1380)

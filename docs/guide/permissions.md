@@ -42,6 +42,25 @@ The part in brackets is compared with the command, path or address. `deny` count
 Rules for one project are in its `.alice/permissions.toml`. If such a file came with a repository you cloned, its `allow`
 rules don't count until you approve them in the settings.
 
+### When a rule has a mistake
+
+ALICE says so, with the line and what is wrong, once in each chat after each change of the file. Settings → ALICE →
+Permissions and safety and `alice doctor` show it until it is corrected. A mistake never loosens a limit:
+
+- **One rule is written wrong:** the others count. A `deny` or `ask` rule whose meaning is clear still holds, such as one
+  without its last bracket; where only its tool can be read, ALICE asks before using that tool. An `allow` rule like that
+  doesn't count.
+- **The whole file can't be read:** the rules from before stay on until ALICE restarts. When she starts with such a file,
+  the limits that can still be made out count, and she asks before everything except reading, in Full access too. Only you
+  can say yes then: tasks in the background can't do those steps, and no hook or parent agent answers for you. **Always
+  allow in this session** opens one tool until the file changes. She can still repair the file: you approve that step.
+
+Until it is corrected, **Always allow in this project** counts only that once, and nothing is written to the file. The same
+holds for `[permissions]` in `config.toml`.
+
+ALICE can't notice a rule that is written right but says something else than you meant, such as `run_comand(...)`. After you
+write a limit, try it once.
+
 A rule in plain words works too. Tell her "never push to main", "always ask before you mail someone" or "you don't have to
 ask for that from now on": she shows the rule on a card, and once you accept it, it holds in every chat until you take it
 back. Such a rule tells her how to act; it doesn't switch off an approval or the check below.

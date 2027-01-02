@@ -32,9 +32,12 @@ import math
 import re
 import sys
 import threading
+from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from alice import permission_file
+from alice.toml_file import NotSaved
 from alice.tools.base import DANGER, EXEC, NETWORK, READ, SEND, WRITE, Tool, ToolContext
 
 MODES = ("plan", "ask", "auto", "yolo")
@@ -61,7 +64,7 @@ def _confirm_outward(ctx: ToolContext) -> bool:
 
 
 PRIMARY_ARGS = ("command", "path", "url", "target", "app", "action", "query")
-_project_cache: dict[str, tuple[float, dict[str, list[str]]]] = {}
+_project_cache = permission_file.projects
 
 
 def primary_arg(args: dict[str, Any]) -> str:
@@ -256,32 +259,13 @@ def project_rules(cwd: Path | None, include_untrusted: bool = False) -> dict[str
     and bypass all confirmations. So allow rules are valid only while the file is in the form ALICE wrote it (the one
     the user approved with "bu projede hep izin ver" (always allow in this project)). A digest of the content is kept
     in ~/.alice/trusted-permissions.json. The allow rules of a file changed by hand or from outside are ignored
-    (listed with include_untrusted). ask and deny are always valid since they only tighten."""
-    if cwd is None:
+    (listed with include_untrusted). ask and deny are always valid since they only tighten. What holds when something in
+    the file can't be read: alice/permission_file.py."""
+    got = permission_file.project(cwd)
+    if not got.rules and not got.stamp[0]:
         return {}
-    path = Path(cwd) / ".alice" / "permissions.toml"
-    try:
-        mtime = path.stat().st_mtime
-    except OSError:
-        return {}
-    hit = _project_cache.get(str(path))
-    if hit and hit[0] == mtime:
-        rules, trusted = hit[1], hit[2]
-    else:
-        try:
-            import tomllib
-
-            text = path.read_text(encoding="utf-8-sig")
-            data = tomllib.loads(text)
-        except Exception:  # noqa: BLE001 - a broken file must not loosen permissions: ignore it
-            text, data = "", {}
-        data = data.get("permissions", data) if isinstance(data, dict) else {}
-        rules = {k: [str(r) for r in data.get(k, []) or []] for k in ("allow", "ask", "deny")}
-        trusted = bool(text) and _trusted(path, text)
-        _project_cache[str(path)] = (mtime, rules, trusted)
-    if trusted or include_untrusted:
-        return rules
-    return {**rules, "allow": []}
+    allow = got.rules.allow if got.rules.trusted or include_untrusted else ()
+    return {"allow": list(allow), "ask": list(got.rules.ask), "deny": list(got.rules.deny)}
 
 
 def project_rules_trusted(cwd: Path | None) -> bool:
@@ -290,29 +274,43 @@ def project_rules_trusted(cwd: Path | None) -> bool:
     return not rules.get("allow") or project_rules(cwd).get("allow") == rules.get("allow")
 
 
-def _write_project_rules(cwd: Path, rules: dict[str, list[str]]) -> Path:
-    def arr(items: list[str]) -> str:
-        return "[" + ", ".join(json.dumps(i, ensure_ascii=False) for i in items) + "]"
+_WRITING = threading.RLock()
+
+
+def _change_project_rules(cwd: Path, change: Callable[[], dict[str, list[str]] | None]) -> Path | None:
+    """Write what change() makes of the rules in the file, None: nothing. Raises NotSaved when the file holds something
+    that couldn't be read, since it is written anew as a whole."""
+    def arr(items: list[str]) -> str:  # DEL is the one character that JSON leaves as it is and TOML forbids
+        return "[" + ", ".join(json.dumps(i, ensure_ascii=False).replace("\x7f", "\\u007f") for i in items) + "]"
 
     path = Path(cwd) / ".alice" / "permissions.toml"
-    text = ("# ALICE izin kuralları (bu proje). Biçim: alice/permissions.py\n"
-            "# Elle değiştirilirse allow kuralları ALICE'te tekrar onaylanana kadar yok sayılır.\n[permissions]\n"
-            f"allow = {arr(rules.get('allow', []))}\nask = {arr(rules.get('ask', []))}\n"
-            f"deny = {arr(rules.get('deny', []))}\n")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_text(text, encoding="utf-8")
-    _trust(path, path.read_text(encoding="utf-8-sig"))
-    _project_cache.pop(str(path), None)
-    return path
+    with _WRITING:
+        for _attempt in range(5):
+            got = permission_file.project(cwd)
+            if got.problems:
+                raise NotSaved(got.text)
+            rules = change()
+            if rules is None:
+                return None
+            lists = [list(rules.get(k) or []) for k in permission_file.KINDS]
+            text = ("# ALICE izin kuralları (bu proje). Biçim: alice/permissions.py\n"
+                    "# Elle değiştirilirse allow kuralları ALICE'te tekrar onaylanana kadar yok sayılır.\n[permissions]\n"
+                    + "".join(f"{k} = {arr(items)}\n" for k, items in zip(permission_file.KINDS, lists)))
+            path.parent.mkdir(parents=True, exist_ok=True)
+
+            def put(text: str = text) -> None:
+                _atomic_write(path, text)
+                _trust(path, text)
+
+            value = permission_file.Rules(*map(tuple, lists), trusted=True)
+            if _project_cache.write(path, value, put, got.stamp):
+                return path
+    raise OSError(f"{path} keeps changing")
 
 
 def trust_project_rules(cwd: Path) -> bool:
     """The user approved the rules in the project (written by hand or from outside): treat them as valid as they are."""
-    rules = project_rules(cwd, include_untrusted=True)
-    if not rules:
-        return False
-    _write_project_rules(cwd, rules)
-    return True
+    return _change_project_rules(cwd, lambda: project_rules(cwd, include_untrusted=True) or None) is not None
 
 
 _INTERPRETERS = frozenset({"python", "python3", "py", "node", "deno", "bun", "ruby", "perl", "php", "bash", "sh", "zsh", "cmd",
@@ -347,13 +345,13 @@ def suggest_rule(tool: Tool, args: dict[str, Any], cwd: Path | None = None) -> s
 
 def persist_allow(cwd: Path, rule: str) -> Path:
     """Add the rule to the allow list of <project>/.alice/permissions.toml (not added again if already there)."""
-    # Unapproved (external) allow rules are dropped here too: a single user approval must not launder them.
-    rules = dict(project_rules(cwd)) or {"allow": [], "ask": [], "deny": []}
-    for k in ("allow", "ask", "deny"):
-        rules.setdefault(k, [])
-    if rule not in rules["allow"]:
-        rules["allow"] = rules["allow"] + [rule]
-    return _write_project_rules(cwd, rules)
+    def add() -> dict[str, list[str]]:
+        # Unapproved (external) allow rules are dropped here too: a single user approval must not launder them.
+        rules = dict(project_rules(cwd))
+        rules["allow"] = list(dict.fromkeys([*rules.get("allow", []), rule]))
+        return rules
+
+    return _change_project_rules(cwd, add) or Path(cwd)
 
 
 HISTORY_MAX = 2000  # lines: the permission-answer history is capped at this many
@@ -438,15 +436,17 @@ def suggestions(cwd: Path | None = None, min_yes: int = 3) -> list[dict[str, Any
 
 def remove_project_rule(cwd: Path, kind: str, rule: str) -> bool:
     """Delete a rule from the project's .alice/permissions.toml (the "Asistan" tab in the app)."""
-    trusted = project_rules_trusted(cwd)
-    rules = dict(project_rules(cwd, include_untrusted=True))
-    if kind not in ("allow", "ask", "deny") or rule not in (rules.get(kind) or []):
-        return False
-    rules[kind] = [r for r in rules[kind] if r != rule]
-    if not trusted:
-        rules["allow"] = []  # deleting must not make unapproved allow rules valid
-    _write_project_rules(cwd, rules)
-    return True
+    def without() -> dict[str, list[str]] | None:
+        trusted = project_rules_trusted(cwd)
+        rules = dict(project_rules(cwd, include_untrusted=True))
+        if kind not in ("allow", "ask", "deny") or rule not in (rules.get(kind) or []):
+            return None
+        rules[kind] = [r for r in rules[kind] if r != rule]
+        if not trusted:
+            rules["allow"] = []  # deleting must not make unapproved allow rules valid
+        return rules
+
+    return _change_project_rules(cwd, without) is not None
 
 
 def _project_scoped(rule: str) -> str:
@@ -465,6 +465,7 @@ class Permissions:
         self.before_plan: str | None = None  # the mode before plan mode: exit_plan_mode returns to it after approval
         self._mode = mode
         self.always_allow: set[str] = set()
+        self.in_doubt: set[tuple[str, Any]] = set()  # tools with "Always allow in this session" on a question of doubt(), and for which file
         self.read_only = False  # a background task that may only read: like plan mode, nothing at all is written
         self.rules = rules  # None: config.toml [permissions] + the project's .alice/permissions.toml
 
@@ -481,14 +482,58 @@ class Permissions:
     def rules_for(self, ctx: ToolContext) -> dict[str, list[str]]:
         if self.rules is not None:
             return self.rules
-        cfg = getattr(ctx, "config", None)
-        data = getattr(cfg, "data", None)
-        base = (data.get("permissions") if isinstance(data, dict) else None) or {}
+        base = permission_file.config(getattr(ctx, "config", None)).rules._asdict()
         from alice import workspace
 
         proj = {} if workspace.active() else dict(project_rules(getattr(ctx, "cwd", None)))
         proj["allow"] = [_project_scoped(r) for r in proj.get("allow", [])]
-        return {k: [str(r) for r in base.get(k, []) or []] + proj.get(k, []) for k in ("allow", "ask", "deny")}
+        return {k: [*base[k], *proj.get(k, [])] for k in ("allow", "ask", "deny")}
+
+    def files(self, ctx: ToolContext) -> list[permission_file.RuleFile]:
+        """The files the rules come from, with what is wrong in them."""
+        from alice import workspace
+
+        if self.rules is not None:
+            return []
+        project = [] if workspace.active() else [permission_file.project(getattr(ctx, "cwd", None))]
+        return [permission_file.config(getattr(ctx, "config", None)), *project]
+
+    def doubt(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> bool:
+        """May a rule that can't be read be about this call? Then the user is asked, and nobody else (only_user)."""
+        try:
+            risk = tool.risk_for(args)
+            files = self.files(ctx)
+            if (tool.name, self._stamps(files)) in self.in_doubt and risk != DANGER:
+                return False
+            if any(f.unsure and (risk != READ or _changes(tool, args) or not f.readable and primary_arg(args)) for f in files):
+                return True
+            unclear = [rule for f in files for rule in f.rules.unclear]
+            return any(rule_matches(rule, name, a, getattr(ctx, "cwd", None), every_path=True)
+                       for name, a in self._calls(tool, args, ctx) for rule in unclear) if unclear else False
+        except Exception:  # noqa: BLE001 - a weird argument: with a file that can't be read, rather one question more
+            return any(f.unsure or f.rules.unclear for f in self.files(ctx))
+
+    @staticmethod
+    def _stamps(files: list[permission_file.RuleFile]) -> Any:
+        return tuple(f.stamp for f in files)
+
+    def files_now(self, ctx: ToolContext) -> Any:
+        """Which version of the files a question is about."""
+        return self._stamps(self.files(ctx))
+
+    def allow_in_doubt(self, name: str, version: Any) -> None:
+        """"Always allow in this session" on such a question holds until one of the files changes."""
+        self.in_doubt.add((name, version))
+
+    @staticmethod
+    def _calls(tool: Tool, args: dict[str, Any], ctx: ToolContext) -> list[tuple[str, dict[str, Any]]]:
+        """The call, and the shell command it starts: a limit for run_command holds for that too."""
+        calls = [(tool.name, args)]
+        if tool.name in _SHELL_ARG or tool.name == "wake":
+            shell = _shell_call(tool.name, args, EXEC, ctx)
+            if shell and shell["command"]:
+                calls.append(("run_command", shell))
+        return calls
 
     @staticmethod
     def _risky_after_untrusted(tool: Tool, args: dict[str, Any], risk: str, ctx: ToolContext) -> bool:
@@ -547,11 +592,7 @@ class Permissions:
 
     def matching_rule(self, tool: Tool, args: dict[str, Any], ctx: ToolContext, kind: str) -> str | None:
         rules, cwd = self.rules_for(ctx).get(kind, []), getattr(ctx, "cwd", None)
-        calls = [(tool.name, args)]
-        if kind != "allow" and (tool.name in _SHELL_ARG or tool.name == "wake"):
-            shell = _shell_call(tool.name, args, EXEC, ctx)
-            if shell and shell["command"]:
-                calls.append(("run_command", shell))
+        calls = [(tool.name, args)] if kind == "allow" else self._calls(tool, args, ctx)
         for rule in rules:
             try:
                 if any(rule_matches(rule, name, a, cwd, every_path=kind != "allow") for name, a in calls):
@@ -568,6 +609,10 @@ class Permissions:
 
     def decide(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> str:
         """Returns 'allow', 'ask' or 'deny'."""
+        verdict = self._decide(tool, args, ctx)
+        return "ask" if verdict == "allow" and self.doubt(tool, args, ctx) else verdict
+
+    def _decide(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> str:
         from alice import guard
 
         if self.matching_rule(tool, args, ctx, "deny"):

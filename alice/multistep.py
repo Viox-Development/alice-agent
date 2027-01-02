@@ -21,6 +21,7 @@ import time
 from dataclasses import dataclass, field
 from typing import Any, Callable
 
+from alice import permission_file
 from alice.i18n import _, language_name, speech_language_name
 from alice.tools.base import DANGER, Tool, ToolContext, ToolResult
 
@@ -153,7 +154,7 @@ class _TaskUI:
             self.runner.log(f"  tool error {name}: {result.text[:160]}")
 
     def ask_permission(self, name: str, summary: str, risk: str) -> str:
-        if self.runner.step_approved and risk != DANGER:
+        if self.runner.step_approved and risk != DANGER and not permission_file.for_the_user():
             return "y"
         return "y" if self.runner.confirm(_("Run {name}: {summary}?", name=name, summary=summary[:160])) else "n"
 

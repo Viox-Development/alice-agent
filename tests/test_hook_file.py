@@ -7,6 +7,7 @@ import os
 import pytest
 
 from alice import hooks as hk
+from alice import toml_file
 from alice.app.automations import Automations
 from alice.tools.base import ToolContext, ToolError
 from alice.tools.hooks_usage import HooksTool, describe_hooks
@@ -19,11 +20,10 @@ BROKEN = GOOD + '\n[[hooks.PostToolUse]]\ncommand = ".\\lint.cmd"\n'
 @pytest.fixture
 def home(tmp_path, monkeypatch):
     monkeypatch.setattr("alice.config.alice_home", lambda: tmp_path)
-    for state in ("_files", "_closed", "_had"):
-        monkeypatch.setattr(hk, state, {})
-    monkeypatch.setattr(hk, "sleep", lambda s: None)
+    hk._file.clear()
+    monkeypatch.setattr(toml_file, "sleep", lambda s: None)
     clock = [1000.0]
-    monkeypatch.setattr(hk, "monotonic", lambda: clock[0])
+    monkeypatch.setattr(toml_file, "monotonic", lambda: clock[0])
     monkeypatch.setattr(hk, "wait", lambda s: clock.__setitem__(0, clock[0] + s), raising=False)
     return tmp_path
 
@@ -202,21 +202,21 @@ def test_a_file_another_program_holds_is_read_when_it_is_free(write, monkeypatch
     write(GOOD)
     hk.read_file()
     write(GOOD + "# a\n")
-    real = hk.Path.read_text
-    monkeypatch.setattr(hk.Path, "read_text", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
+    real = hk.Path.read_bytes
+    monkeypatch.setattr(hk.Path, "read_bytes", lambda self, *a, **k: (_ for _ in ()).throw(PermissionError(13, "Permission denied")))
     slept = []
-    monkeypatch.setattr(hk, "sleep", slept.append)
+    monkeypatch.setattr(toml_file, "sleep", slept.append)
     for _n in range(5):
         assert hk.read_file().broken and "can't be opened" in problems(hk.read_file())[0] and len(hk.file_hooks()) == 1
     assert len(slept) == 1  # not at every tool call
-    monkeypatch.setattr(hk.Path, "read_text", real)
+    monkeypatch.setattr(hk.Path, "read_bytes", real)
     hk.wait(3)
     assert not hk.read_file().broken  # though the file did not change
 
 
 def test_half_a_file_that_an_editor_is_writing_is_no_mistake(write, monkeypatch):
     write(BROKEN)
-    monkeypatch.setattr(hk, "sleep", lambda s: write(GOOD))
+    monkeypatch.setattr(toml_file, "sleep", lambda s: write(GOOD))
     assert not hk.read_file().problems and len(hk.file_hooks()) == 1
 
 
@@ -225,7 +225,7 @@ def test_a_look_while_an_editor_writes_waits_for_the_new_file(write, home, monke
     write(GOOD)
     assert hk.file_hooks()
     (home / "hooks.toml").unlink() if gap == "gone" else write("")
-    monkeypatch.setattr(hk, "sleep", lambda s: write(GOOD + "# new\n"))
+    monkeypatch.setattr(toml_file, "sleep", lambda s: write(GOOD + "# new\n"))
     assert len(hk.file_hooks()) == 1
 
 

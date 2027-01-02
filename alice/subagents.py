@@ -249,6 +249,7 @@ class ChildPermissions(Permissions):
         super().__init__(mode, parent.rules)
         self.parent = parent
         self.always_allow = parent.always_allow
+        self.in_doubt = parent.in_doubt
 
     @property
     def mode(self) -> str:

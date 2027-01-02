@@ -345,15 +345,17 @@ def tell(core, title: str, text: str) -> None:
 
 
 def tell_hooks(core, cfg) -> None:
-    """A mistake in the hooks, when ALICE starts: after that the chats say it (alice/hooks.py)."""
-    from alice import hooks
+    """A mistake in the hooks or the permission rules, when ALICE starts: after that the chats say it (Hooks.say_once)."""
+    from alice import hooks, permission_file
 
     try:
         for source in (hooks.read_file(), hooks.config_hooks(cfg)):
             if text := source.text():
                 tell(core, _("Hooks"), text)
+        if text := permission_file.config(cfg).text():
+            tell(core, _("Permission rules"), text)
     except Exception as e:  # noqa: BLE001 - ALICE starts whatever is in that file
-        print(f"WARNING: could not check the hooks: {e}", file=sys.stderr)
+        print(f"WARNING: could not check the hooks and permission rules: {e}", file=sys.stderr)
 
 
 def _start_quick(cfg, state=None, tell=lambda text: None):
