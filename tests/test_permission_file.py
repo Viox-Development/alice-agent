@@ -233,7 +233,7 @@ def test_a_file_of_zeros_is_not_an_empty_one(write, ctx, raw):
 @pytest.mark.parametrize("text", ["deny" + ".a" * 1000 + ' = "x"\n', "[permissions.deny" + ".a" * 1000 + "]\n", "[" + "a." * 1000 + "deny]\n"], ids=range(3))
 def test_a_deep_file_does_not_make_every_tool_fail(write, ctx, text):
     write(text)
-    assert decide(ctx, READ_FILE, path="a") == "allow" and problems(ctx) is not None
+    assert decide(ctx, READ_FILE, path="a") in ("allow", "ask") and decide(ctx, EDIT, path="a") in ("allow", "ask")  # it can be repaired
 
 
 def test_a_file_that_nobody_can_make_sense_of_is_as_strict_as_a_broken_one(write, ctx, monkeypatch):
@@ -247,7 +247,8 @@ def test_a_file_that_nobody_can_make_sense_of_is_as_strict_as_a_broken_one(write
 @pytest.mark.parametrize("text, call", [
     ('ask = ["write_file"]\n,deny = ["read_file(secrets/*)"]\n', (READ_FILE, {"path": "secrets/a"})), ('deny = ["(git push*)"]\n', (RUN, {"command": "git push"})),
     ('deny = "run_command(git push*), read_file"\n', (READ_FILE, {"path": "a"})), ('block = ["edit_file(*.py)"]\n', (EDIT, {"path": "a.py"})),
-    ('permissions = ["edit_file"]\n', (EDIT, {"path": "a.py"})),
+    ('permissions = ["edit_file"]\n', (EDIT, {"path": "a.py"})), ('permissions = "deny run_command(git push*)"\n', (RUN, {"command": "git push"})),
+    ("deny = " + "[" * 50 + '"edit_file"' + "]" * 50 + "\nask = []\n", (EDIT, {"path": "a.py"})),
 ])
 def test_a_limit_that_is_only_half_clear_is_asked_about_in_full_access_too(write, ctx, text, call):
     write(text)
@@ -484,6 +485,20 @@ def test_a_damaged_header_in_config_toml_loses_no_limit(write, ctx, home, header
     for mode in ("auto", "yolo"):
         assert decide(ctx, RUN, mode, command="git push") in ("deny", "ask")
     assert problems(ctx)
+
+
+@pytest.mark.parametrize("rows", ['["run_command", "permissions"]', '[\n  "permissions",\n  "run_command"\n]'])
+def test_the_tool_named_permissions_is_not_taken_for_the_header(write, ctx, home, rows):
+    ctx.config = load(write, home, f"[permissions]\ndeny = {rows}\n\n[voice]\nx =\n")
+    assert decide(ctx, RUN, "yolo", command="ls") == "deny"
+
+
+@pytest.mark.parametrize("text", ['[agent]\ntools_off = ["permissions"]\n', '[agent]\nlive_tools = [\n  "permissions",\n  "look",\n]\n', "[x]\nask = true\n",
+                                  '[agent]\nnote = """\nask me about the permissions\n"""\n'])
+def test_other_settings_are_no_limits(write, ctx, home, text):
+    for end in ("", "\n[voice]\nx =\n"):
+        ctx.config = load(write, home, text + end)
+        assert decide(ctx, RUN, command="ls") == "allow" and problems(ctx) == []
 
 
 def test_a_mistake_in_config_toml_is_not_read_again_at_every_step(write, ctx, home, monkeypatch):
