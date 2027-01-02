@@ -198,7 +198,7 @@ def project(tmp_path):
 
 
 @pytest.mark.parametrize("command", [
-    "lint", "LINT x", '"lint" x', "@lint", "ver & lint", "ver | lint", "(ver) && (lint)", "ver>nul&&lint", "ver 2>&1 | lint", "call lint", "lint 2>nul",
+    "lint", '"lint" x', "@lint", "ver & lint", "ver | lint", "(ver) && (lint)", "ver>nul&&lint", "ver 2>&1 | lint", "call lint", "lint 2>nul",
     ">out.txt lint", "%TOOL% x", "cmd /c lint", 'cmd /c "ver && lint x"', "cmd /d /s /c lint", "cmd/clint", "%COMSPEC%x & lint", "if 1==1 lint",
     'if not "%X%"=="y" lint', "if exist notes.txt (lint) else ver", "if exist x (ver) else lint", "if %ERRORLEVEL% neq 0 lint",
     "for %i in (1 2) do @lint %i", "for %i in (lint) do @%i", "for /f \"delims=\" %i in ('lint x') do @echo %i", "for %i in (1) do (ver & lint)",
@@ -216,6 +216,12 @@ def project(tmp_path):
 ])
 def test_a_program_of_the_project_is_found_in_the_command(project, command):
     assert "is only found in the folder" in project(command)
+
+
+def test_upper_and_lower_case_are_the_same_program(project, tmp_path):
+    if not WINDOWS and not (tmp_path / "work" / "LINT.CMD").exists():
+        pytest.skip("this file system tells them apart")
+    assert "is only found in the folder" in project("LINT x")
 
 
 @pytest.mark.skipif(not WINDOWS, reason="full paths of Windows")
