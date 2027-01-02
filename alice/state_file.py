@@ -151,7 +151,8 @@ def _instead(path: Path, over: bytes | None, do: Callable[[], Any]) -> None:
 
 def _when_calm(path: Path, do: Callable[[], T]) -> T:
     """do() alone. A file that somebody is writing at this moment looks damaged too: then again a little later, and Closed
-    when that doesn't end."""
+    when that doesn't end. One that rests longer than SETTLE in the middle of it is taken for damaged; where an open file can be
+    replaced (not on Windows), what that program writes after this is lost."""
     until = time.monotonic() + 2 * SETTLE + 1
     while True:
         try:
@@ -173,7 +174,7 @@ def _replace_damaged(path: Path, raw: bytes, rows: list[Any], empty: bool = Fals
     copy = ""
     for old in home.glob(f"{path.stem}.damaged-*{path.suffix}"):
         # Copied before, but ALICE ended or the file couldn't be replaced: that copy will do.
-        if not noted.get(old.name, {}).get("done") and old.read_bytes() == raw:
+        if not (noted.get(old.name, {}).get("done") or noted.get(old.name, {}).get("told")) and old.read_bytes() == raw:
             copy = old.name
     if not copy:
         copy = _copy(path, raw)

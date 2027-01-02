@@ -198,6 +198,17 @@ def test_alice_ends_in_the_middle_of_it_and_the_user_still_hears_of_it(monkeypat
     assert len(list(alice_home().glob("tasks.damaged-*"))) == 1 == len(state_file.untold(alice_home()))
 
 
+def test_the_same_damage_again_is_told_again_even_when_the_first_was_not_noted_as_done():
+    path = damaged()
+    for _n in range(2):
+        path.write_bytes(b"")
+        TaskStore(path)
+        assert len(state_file.untold(alice_home())) == 1
+        rows = json.loads((alice_home() / state_file.NOTES).read_text(encoding="utf-8"))
+        (alice_home() / state_file.NOTES).write_text(json.dumps([{k: v for k, v in r.items() if k != "done"} for r in rows]), encoding="utf-8")
+    assert len(list(alice_home().glob("tasks.damaged-*"))) == 2
+
+
 # ------------------------------------------------------------------------------------------------ being written right now
 @pytest.mark.parametrize("first", [b"", None], ids=["emptied", "half"])
 @pytest.mark.parametrize("act", ["load", "save"])
@@ -524,6 +535,17 @@ def test_the_kneeboard_does_not_say_no_notes_while_it_can_not_be_read(closed):
     closed(kneeboard.notes_path())
     with pytest.raises(OSError, match="can't be opened"):
         Flight().run(None, action="kneeboard_show")
+
+
+def test_a_kneeboard_note_that_was_saved_is_not_reported_as_an_error(closed, monkeypatch, tmp_path):
+    from alice.sims import dcs
+    from alice.tools.flight import Flight
+
+    monkeypatch.setattr(dcs, "saved_games_dirs", lambda: [tmp_path])
+    monkeypatch.setattr(dcs, "latest_mission", lambda dirs: closed(kneeboard.notes_path()))  # held from here on
+    assert Flight().run(None, action="kneeboard_note", text="Bingo 2.4").text.startswith("done, but")
+    closed(None)
+    assert [n["text"] for n in kneeboard.load_notes()] == ["Bingo 2.4"]
 
 
 def test_the_terminal_tells(capsys):
