@@ -22,7 +22,6 @@ import json
 import os
 import subprocess
 import sys
-import tempfile
 import time
 from pathlib import Path
 from typing import Any
@@ -213,7 +212,9 @@ def _seed(home: Path, work: Path, t: dict[str, Any], now: float) -> dict[str, An
 def serve() -> None:
     """Two ordinary apps with the same day (see the top of the file)."""
     lang, now = os.environ.get("SHOTS_LANG", "en"), time.time()
-    top = Path(tempfile.mkdtemp(prefix="ui-compare-"))
+    from tests.temp_folders import script_folder
+
+    top = script_folder("ui-compare-")
     apps, urls = [], []
     try:
         for side in ("desktop", "web"):

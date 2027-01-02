@@ -17,7 +17,6 @@ import io
 import os
 import queue
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -25,7 +24,9 @@ from typing import Any, Callable, Iterator
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "scripts")]
-HOME = Path(tempfile.mkdtemp(prefix="alice-skydive-"))
+from tests.temp_folders import clear, script_folder  # noqa: E402
+
+HOME = script_folder("alice-skydive-")
 os.environ.update(ALICE_HOME=str(HOME), ALICE_KASA="0", ALICE_LANG="tr", GEMINI_API_KEY="test-0000")
 
 import hands_check  # noqa: E402
@@ -396,4 +397,5 @@ def main(out: Path) -> int:
 if __name__ == "__main__":
     code = main(Path(sys.argv[1] if len(sys.argv) > 1 else "skydive"))
     sys.stdout.flush()
+    clear()
     os._exit(code)

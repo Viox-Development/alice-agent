@@ -25,7 +25,6 @@ from __future__ import annotations
 import os
 import subprocess
 import sys
-import tempfile
 import threading
 import time
 import traceback
@@ -35,7 +34,9 @@ from typing import Any, Callable
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
-HOME = Path(tempfile.mkdtemp(prefix="alice-pointer-"))
+from tests.temp_folders import clear, script_folder  # noqa: E402
+
+HOME = script_folder("alice-pointer-")
 os.environ.update(ALICE_HOME=str(HOME), ALICE_KASA="0", ALICE_LANG="tr")
 
 PORT = 41277
@@ -731,6 +732,7 @@ def main() -> int:
         c.close_hud()
         (out / "report.txt").write_text("\n".join(c.lines), encoding="utf-8")
     sys.stdout.flush()
+    clear()
     os._exit(1 if c.failed else 0)
 
 

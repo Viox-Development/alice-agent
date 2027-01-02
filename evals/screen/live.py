@@ -8,7 +8,6 @@ from __future__ import annotations
 import copy
 import os
 import sys
-import tempfile
 import threading
 import time
 from pathlib import Path
@@ -17,6 +16,7 @@ from typing import Any
 from evals.screen.cases import Case
 from evals.screen.desk import Desk, Screen
 from evals.screen.standin import Calls, StandIn
+from tests.temp_folders import script_folder
 
 # What works on the windows of a job. The other tools stay in the model's list, as in use, and answer that they are not there.
 WORKS = {"reflex", "hands", "play", "ui_elements", "ui_act", "look", "draw", "sketch", "windows", "ask_user", "now"}
@@ -25,7 +25,7 @@ WINDOW_ACTIONS = {"list", "find", "focus"}
 
 def own_home() -> Path:
     """ALICE's folder for the run: her memory, chats and logs of it stay out of the user's."""
-    home = Path(tempfile.mkdtemp(prefix="alice-screen-"))
+    home = script_folder("alice-screen-")
     os.environ.update(ALICE_HOME=str(home), ALICE_KASA="0", ALICE_LANG="tr")
     return home
 

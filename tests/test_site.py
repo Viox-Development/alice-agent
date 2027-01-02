@@ -1,11 +1,12 @@
 from __future__ import annotations
 
-import importlib.util
-
-import pytest
+import base64
+import json
+import subprocess
+import sys
 
 from alice.council import Council
-from alice.site import find_entry, safe_path, screenshots
+from alice.site import VIEWPORTS, find_entry, safe_path, screenshots
 from tests.test_council import js, role_of
 
 
@@ -60,13 +61,32 @@ def test_ux_reviewer_gets_screenshots_on_a_vision_model(workdir):
     assert seen["images"] == 2 and snap["screens"] == ["masaüstü", "telefon"]
 
 
-@pytest.mark.skipif(importlib.util.find_spec("playwright") is None, reason="playwright yok")
-def test_screenshots_of_a_real_page(tmp_path):
-    (tmp_path / "index.html").write_text("<h1 style='color:red'>Merhaba</h1>", encoding="utf-8")
-    shots = screenshots(tmp_path)
-    if not shots:
-        pytest.skip("tarayıcı açılamadı")
-    assert set(shots) == {"masaüstü", "telefon"} and all(len(v) > 1000 for v in shots.values())
+# Takes the command line of a headless browser, loads the page and "draws" it.
+FAKE_BROWSER = """
+import json, sys, urllib.request
+given = dict(a[2:].partition("=")[::2] for a in sys.argv[1:-1])
+page = urllib.request.urlopen(sys.argv[-1]).read()
+seen = json.dumps([given, page.decode("utf-8")]).encode("ascii")
+with open(given["screenshot"], "wb") as f:
+    f.write(b"\\x89PNG\\r\\n\\x1a\\n" + seen + b" " * 1000)
+"""
+
+
+def test_screenshots_of_a_page_with_the_browser_on_the_command_line(tmp_path, monkeypatch):
+    """The page is served, and each size gets a headless browser with a profile of its own. Not a real one (#1967)."""
+    fake, real = tmp_path / "fake_browser.py", subprocess.Popen
+    fake.write_text(FAKE_BROWSER, encoding="utf-8")
+    (tmp_path / "site").mkdir()
+    (tmp_path / "site" / "index.html").write_text("<h1 style='color:red'>Merhaba</h1>", encoding="utf-8")
+    monkeypatch.setitem(sys.modules, "playwright", None)
+    monkeypatch.setattr("alice.site.browser_exe", lambda: "chrome")
+    monkeypatch.setattr("alice.site.subprocess.Popen", lambda cmd, **kw: real([sys.executable, str(fake), *cmd[1:]], **kw))
+    shots = {name: base64.b64decode(png) for name, png in screenshots(tmp_path / "site", timeout=60).items()}
+    assert set(shots) == {"masaüstü", "telefon"} and all(png.startswith(b"\x89PNG\r\n\x1a\n") for png in shots.values())
+    (desk, page), (phone, same) = (json.loads(shots[name][8:]) for name in ("masaüstü", "telefon"))
+    assert page == same == "<h1 style='color:red'>Merhaba</h1>"
+    assert desk["headless"] == phone["headless"] == "new" and desk["user-data-dir"] != phone["user-data-dir"]
+    assert [v["window-size"] for v in (desk, phone)] == [f"{w},{h}" for w, h in VIEWPORTS.values()]
 
 
 def test_screenshot_server_hides_secrets_even_when_escaped(tmp_path):
