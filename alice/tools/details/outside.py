@@ -800,6 +800,8 @@ and the matcher narrow.
 exit code are not used. Not for a formatter: you could read the file before it is done.
 - on_failure says what happens when the hook itself breaks, by timing out or not starting. ignore, the default, goes on; \
 block counts it as a refusal. Use 'block' for a PreToolUse hook that guards something.
+- A hook can also send an event to a web address (Discord, ntfy). You can't add one: the user does it in Settings, ALICE, \
+Tools, where it is off by default. list shows only the host, never the address, which is often a secret.
 - A Stop hook that can never succeed keeps you working for nothing: make sure its check can pass.
 
 ### Actions

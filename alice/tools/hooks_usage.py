@@ -59,17 +59,17 @@ class HooksTool(Tool):
         try:
             if action == "add":
                 h = hk.add_hook(event, command, matcher, timeout, on_failure, background=background is True)
-                return ToolResult(f"added ({hk.hooks_path()}): {h.event} [{h.matcher or 'every tool'}] {h.command}. "
+                return ToolResult(f"added ({hk.hooks_path()}): {h.event} [{h.matcher or 'every tool'}] {h.label}. "
                                   "Applies right away, open chats included.")
             if action == "remove":
                 h = hk.remove_hook(int(index))
-                return ToolResult(f"removed: {h.event} {h.command}")
+                return ToolResult(f"removed: {h.event} {h.label}")
             if action == "test":
                 rows = hk.file_hooks()
                 if not 0 <= int(index) < len(rows):
                     raise ToolError(f"no such hook: {index}")
                 h = rows[int(index)]
-                r = hk.Hooks([h], ctx.cwd)._run_one(h, *hk.sample(h.event))
+                r = hk.Hooks([h], ctx.cwd, ctx.config)._run_one(h, *hk.sample(h.event))
                 return ToolResult(f"exit code {r.code}" + (" (blocks / gives feedback)" if r.blocked else "")
                                   + (f"\nstdout: {r.stdout}" if r.stdout else "") + (f"\nstderr: {r.stderr}" if r.stderr
                                                                                      else ""))
@@ -98,9 +98,9 @@ def describe_hooks(ctx: ToolContext) -> str:
     rows = hk.file_hooks()
     cfg_rows = hk._parse(dict(((getattr(ctx.config, "data", None) or {}).get("hooks")) or {}))
     later = lambda h: "" if h.waited else ", in the background"  # noqa: E731
-    out = [f"{i}. {h.event} [{h.matcher or 'every tool'}] {h.command} (timeout {h.timeout:g} s{later(h)}){_last_run(h)}"
+    out = [f"{i}. {h.event} [{h.matcher or 'every tool'}] {h.label} (timeout {h.timeout:g} s{later(h)}){_last_run(h)}"
            for i, h in enumerate(rows)]
-    out += [f"-. {h.event} [{h.matcher or 'every tool'}] {h.command} (in config.toml; it can't be removed from here{later(h)})"
+    out += [f"-. {h.event} [{h.matcher or 'every tool'}] {h.label} (in config.toml; it can't be removed from here{later(h)})"
             + _last_run(h)
             for h in cfg_rows]
     return "\n".join(out) if out else "no hooks"

@@ -25,6 +25,9 @@ Events that only tell you something; ALICE doesn't wait for these hooks and does
 `background = true` does the same for a SessionStart or PostToolUse hook: nothing it prints is used. The events that can
 block are always waited for.
 
+`type = "http"` with a `url` sends the event there instead of running a command (alice/hook_http.py). It is off until the
+user turns it on, and nobody waits for it: it can't block.
+
 If a PreToolUse hook exits 0 and writes JSON to stdout (as in Claude Code), it can do more:
   {"updatedInput": {...}}                              change the tool's arguments (e.g. add a flag to a command)
   {"permissionDecision": "allow" | "deny" | "ask", "reason": "..."}   permission decision (allow runs without asking)
@@ -58,7 +61,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
-from alice import hook_runs
+from alice import hook_http, hook_runs
 from alice.hook_shell import for_cmd
 from alice.i18n import _
 
@@ -79,14 +82,25 @@ class Hook:
     # "block" counts it as a block. If a security-checking PreToolUse hook breaks, the tool must not pass unchecked.
     on_failure: str = "ignore"
     background: bool = False
+    # An HTTP hook (alice/hook_http.py): command is empty then.
+    url: str = ""
+    fields: tuple[str, ...] = ()
+    format: str = "json"
+
+    @property
+    def label(self) -> str:
+        """What it does, for people and the model: an address can be a secret, so only its host is in it."""
+        return hook_http.label(self.url) if self.url else self.command
 
     @property
     def waited(self) -> bool:
+        if self.url:
+            return False
         return self.event in CAN_BLOCK or not (self.background or self.event in TELLS)
 
     @property
     def key(self) -> str:
-        return hook_runs.key(self.event, self.matcher, self.command)
+        return hook_runs.key(self.event, self.matcher, self.url or self.command)
 
     def last(self) -> dict[str, Any]:
         return hook_runs.last(self.key)
@@ -162,14 +176,18 @@ def _parse(data: Any) -> list[Hook]:
         if not isinstance(rows, list):  # Stop = 3: skip it, the other events still work
             continue
         for h in rows:
-            if isinstance(h, dict) and str(h.get("command", "")).strip():
+            http = isinstance(h, dict) and h.get("type") == "http"
+            if isinstance(h, dict) and str(h.get("url" if http else "command", "")).strip():
                 on_failure = "block" if str(h.get("on_failure", "")).lower() == "block" else "ignore"
                 try:  # A value like timeout = "30s" must not crash all hooks (and every tool call)
                     timeout = float(h.get("timeout", 30))
                 except (TypeError, ValueError):
                     timeout = 30.0
-                hooks.append(Hook(event, str(h["command"]), str(h.get("matcher", "") or ""), timeout, on_failure,
-                                  h.get("background") is True and event not in CAN_BLOCK))
+                fields = h.get("fields")
+                how = {"url": str(h["url"]).strip(), "format": str(h.get("format") or "json"),
+                       "fields": tuple(map(str, fields)) if isinstance(fields, list) else ()} if http else {}
+                hooks.append(Hook(event, "" if http else str(h["command"]), str(h.get("matcher", "") or ""), timeout, on_failure,
+                                  h.get("background") is True and event not in CAN_BLOCK, **how))
     return hooks
 
 
@@ -185,7 +203,12 @@ def _q(s: str) -> str:
 def _save(hooks: list[Hook]) -> None:
     lines = ["# ALICE hook'ları (Otomasyon sayfasından ya da sohbetten yönetilir). Biçim: alice/hooks.py", ""]
     for h in hooks:
-        lines += [f"[[hooks.{h.event}]]", f"command = {_q(h.command)}"]
+        lines.append(f"[[hooks.{h.event}]]")
+        if h.url:
+            lines += ['type = "http"', f"url = {_q(h.url)}", f"format = {_q(h.format)}",
+                      f"fields = [{', '.join(map(_q, h.fields))}]"]
+        else:
+            lines.append(f"command = {_q(h.command)}")
         if h.matcher:
             lines.append(f"matcher = {_q(h.matcher)}")
         if h.on_failure == "block":
@@ -201,11 +224,15 @@ def _save(hooks: list[Hook]) -> None:
 
 
 def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0, on_failure: str = "ignore",
-             at: int | None = None, background: bool = False) -> Hook:
+             at: int | None = None, background: bool = False, url: str = "", fields: tuple[str, ...] = (),
+             format: str = "json") -> Hook:
     """at: the place it goes, for a deleted hook put back by Undo (#1151): hooks run in this order."""
     if event not in EVENTS:
         raise ValueError(f"unknown event: {event} (events: {', '.join(EVENTS)})")
-    if not command.strip():
+    if url:
+        hook_http.check(url, fields, format)
+        command, background, on_failure = "", False, "ignore"
+    elif not command.strip():
         raise ValueError("the command is empty")
     if background and event in CAN_BLOCK:
         raise ValueError(f"{event} can block, so ALICE has to wait for it: background is not possible")
@@ -215,7 +242,8 @@ def add_hook(event: str, command: str, matcher: str = "", timeout: float = 30.0,
         except re.error as e:
             raise ValueError(f"matcher is not a valid regex: {e}") from e
     h = Hook(event, command.strip(), matcher.strip(), max(1.0, min(float(timeout), 600.0)),
-             "block" if on_failure == "block" else "ignore", background)
+             "block" if on_failure == "block" else "ignore", background,
+             url.strip(), tuple(fields), format if url else "json")
     rows = file_hooks()
     i = len(rows) if at is None else max(0, min(int(at), len(rows)))
     _save(rows[:i] + [h] + rows[i:])
@@ -232,7 +260,8 @@ def remove_hook(index: int) -> Hook:
 
 
 class Hooks:
-    def __init__(self, hooks: list[Hook], cwd: Path | None = None):
+    def __init__(self, hooks: list[Hook], cwd: Path | None = None, cfg: Any = None):
+        self.cfg = cfg  # [agent] http_hooks is read from it at each event: switching it off works at once
         self.hooks = hooks
         self.cwd = cwd
         self._cfg_hooks: list[Hook] | None = None  # Set up via from_config: refreshed when hooks.toml changes
@@ -241,7 +270,7 @@ class Hooks:
 
     @classmethod
     def from_config(cls, cfg, cwd: Path | None = None) -> "Hooks":
-        self = cls([], cwd)
+        self = cls([], cwd, cfg)
         self._cfg_hooks = _parse((getattr(cfg, "data", None) or {}).get("hooks") or {})
         self._reload()
         return self
@@ -271,6 +300,8 @@ class Hooks:
         for h in self.hooks:
             if h.event != event or (tool and not h.matches(tool)):
                 continue
+            if h.url and not self.http_on:
+                continue
             if not h.waited:
                 self._run_later(h, payload, tool)
                 continue
@@ -289,7 +320,7 @@ class Hooks:
         error = (r.stderr or r.stdout or f"exit code {r.code}") if r.failed else ""
         if hook_runs.note(h.key, r.code, secs, error) and self.tell is not None:
             try:
-                self.tell(_("The hook \"{command}\" ({event}) failed {n} times in a row: {error}", command=h.command[:120],
+                self.tell(_("The hook \"{command}\" ({event}) failed {n} times in a row: {error}", command=h.label[:120],
                             event=h.event, n=hook_runs.FAILS_TO_TELL, error=error[:300]))
             except Exception:  # noqa: BLE001 - a background hook can end after its chat was closed
                 pass
@@ -304,9 +335,23 @@ class Hooks:
         """Give the background hooks of this event time to finish."""
         return hook_runs.later.wait({h.key for h in self.hooks if h.event == event}, timeout)
 
+    @property
+    def http_on(self) -> bool:
+        agent = (getattr(self.cfg, "data", None) or {}).get("agent")
+        return isinstance(agent, dict) and agent.get("http_hooks") is True
+
+    def _send(self, h: Hook, payload: dict[str, Any], tool: str) -> HookResult:
+        if not self.http_on:
+            return HookResult(h, 1, "", "HTTP hooks are turned off")
+        data = {"event": h.event, "tool": tool, "cwd": str(self.cwd or ""), **payload}
+        error = hook_http.send(h.url, h.fields, h.format, data, h.timeout)
+        return HookResult(h, 1 if error else 0, "", error)
+
     def _run_one(self, h: Hook, payload: dict[str, Any], tool: str) -> HookResult:
         from alice.permissions import primary_arg
 
+        if h.url:
+            return self._send(h, payload, tool)
         args = payload.get("args") or {}
         env = {**os.environ, "ALICE_EVENT": h.event, "ALICE_TOOL": tool,
                "ALICE_TOOL_PATH": primary_arg(args) if isinstance(args, dict) else "",

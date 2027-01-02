@@ -143,6 +143,31 @@ The event comes as JSON on standard input. What `SessionStart` and `UserPromptSu
 exit code 0, a `PreToolUse` hook may print JSON as in Claude Code (`updatedInput`, `permissionDecision`,
 `additionalContext`).
 
+### Send an event to an address
+
+A hook can send the event to Discord, [ntfy](https://ntfy.sh) or a server of your own, without a script. First turn on
+**Send events to web addresses** in Settings → ALICE → Tools (`http_hooks = true` under `[agent]`). It is off by default,
+since an event can hold private things.
+
+```toml
+[[hooks.TaskEnd]]
+type = "http"
+url = "${DISCORD_WEBHOOK}"
+fields = ["name", "ok"]
+format = "discord"
+```
+
+- `url` is the address, or a name from `~/.alice/.env`. A webhook address is a secret, so the second is better. It must be
+  `https`; `http` works only inside your own network.
+- Only the name of the event and the `fields` you list are sent. `args.path` sends one argument. Long values are cut, and
+  keys and the values in your `.env` file are masked.
+- `format` is `json` (the default), `text` for ntfy, or `discord`.
+
+ALICE never waits for such a hook, doesn't read the answer and doesn't follow a redirect to another address. So it can't
+block anything. Only you can add one: she can't do it from the chat.
+
+### When a hook fails
+
 Settings → ALICE → Tools shows the last run of each hook, how long it took, its exit code and its last error.
 
 A hook that breaks is ignored, unless it has `on_failure = "block"`. When it breaks three times in a row, ALICE says so

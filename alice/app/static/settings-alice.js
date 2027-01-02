@@ -1153,26 +1153,52 @@ function sxHooks(page, d) {
     + _("PreToolUse: before (2 = block) · Stop: when the answer ends (2 = keep going) · UserPromptSubmit / SessionStart: the output ")
     + _("is added to the context. File: ") + (d.hooks_path || ""));
   hooks.appendChild(sxNote(_("TaskEnd: a background job has ended · SubagentStop: a subagent has ended · PermissionRequest: ALICE asks for permission · SessionEnd: a chat is closed. ALICE doesn't wait for these.")));
+  // Sending an event out of the computer: a switch of its own, and only the fields typed here go (alice/hook_http.py).
+  const WEB = _("Send events to web addresses");
+  hooks.appendChild(sxLine(WEB, _("A hook can then send an event to an address of yours, such as Discord or ntfy. Only the fields you choose are sent."),
+    sxSwitch(!!d.hook_http_on, (on) => sxSet("agent", "http_hooks", on, WEB).then((ok) => { if (ok) sxRedraw(); return ok || false; }), WEB)));
+  const how = sxSelect([["command", _("Run a command")], ["http", _("Send to an address")]], "command", (x) => shape(x), _("What the hook does"));
+  how.hidden = !d.hook_http_on;
+  const url = sxField(_("address, or a name from .env such as ${DISCORD_WEBHOOK}"), "", { mono: true });
+  const fields = sxField(_("fields to send, e.g. name, ok"), "", { mono: true });
+  fields.title = (d.hook_fields || []).join(", ");
+  const form = sxSelect([["json", "JSON"], ["text", _("Text (ntfy)")], ["discord", "Discord"]], "json", () => {}, _("Format"));
+  const shape = (x) => {
+    const web = x === "http";
+    cmd.hidden = web; url.hidden = fields.hidden = form.hidden = !web;
+    bgFor(ev.value);
+  };
   const bg = sxSelect([["", _("ALICE waits for it")], ["1", _("In the background")]], "", () => {}, _("Does ALICE wait for the hook?"));
-  const bgFor = (e) => { bg.hidden = !(d.hook_background || []).includes(e); if (bg.hidden) bg.value = ""; };
+  const bgFor = (e) => { bg.hidden = how.value === "http" || !(d.hook_background || []).includes(e); if (bg.hidden) bg.value = ""; };
   const ev = sxSelect((d.hook_events || []).map((e) => [e, e]), "PostToolUse", (e) => bgFor(e), _("Event type"));
-  bgFor("PostToolUse");
   const mt = sxField(_("tool (regex) e.g. edit_file|write_file|multi_edit"), "", { mono: true });
   const cmd = sxField(_("command e.g. ruff format \"$ALICE_TOOL_PATH\""), "", { mono: true });
+  shape("command");
   const addH = sxBtn(_("Add"), async () => {
+    if (how.value === "http") {
+      if (!url.value.trim()) { toast(_("the address is empty")); return; }
+      const sent = ["event", ...fields.value.split(",").map((f) => f.trim()).filter(Boolean)].join(", ");
+      const yes = await confirmDialog(_("Add the hook?"),
+        _("On every {event}{matcher} event this is sent to {address}:\n{fields}", { event: ev.value, matcher: mt.value ? " [" + mt.value + "]" : "", address: url.value.trim(), fields: sent }), _("Add"));
+      if (yes) await call("hook_add", { event: ev.value, matcher: mt.value, url: url.value.trim(), fields: fields.value, format: form.value }).then(after(_("hook added")));
+      return;
+    }
     if (!cmd.value.trim()) { toast(_("the command is empty")); return; }
     const ok = await confirmDialog(_("Add the hook?"),
       _("On every {event}{matcher} event this command will run:\n{command}", { event: ev.value, matcher: mt.value ? " [" + mt.value + "]" : "", command: cmd.value }), _("Add"));
     if (ok) await call("hook_add", { event: ev.value, matcher: mt.value, command: cmd.value, background: bg.value === "1" }).then(after(_("hook added")));
   }, "p");
   const hform = el("div", "sx-new sx-hook");
-  hform.append(ev, bg, mt, sxEntry(cmd, addH));
+  const entry = sxEntry(cmd, addH);
+  entry.insertBefore(url, addH);
+  hform.append(how, ev, bg, form, mt, fields, entry);
   hooks.appendChild(hform);
   for (const h of d.hooks || []) {
     const out = el("div", "sx-item-m");
     const meta = el("div");
     meta.append(sxText("div", "sx-item-m", h.event + (h.matcher ? " · " + h.matcher : _(" · every tool")) + " · " + _("{secs} s", { secs: h.timeout })
-      + (h.background ? " · " + _("in the background") : "") + (h.fixed ? _(" · in config.toml") : "")), hookRun(h.last || {}), out);
+      + (h.http ? " · " + _("sends: {fields}", { fields: ["event", ...h.fields].join(", ") }) + (d.hook_http_on ? "" : " · " + _("turned off"))
+        : h.background ? " · " + _("in the background") : "") + (h.fixed ? _(" · in config.toml") : "")), hookRun(h.last || {}), out);
     hooks.appendChild(sxItem(h.command, meta, h.fixed ? [] : [
       sxBtn(_("Try"), () => call("hook_test", { index: h.index }).then((r) => {
         if (!r || !r.ok) { toast((r && r.error) || _("didn't work")); return; }

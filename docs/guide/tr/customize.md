@@ -144,6 +144,31 @@ Olay standart girdiden JSON olarak gelir. `SessionStart` ve `UserPromptSubmit` n
 olan bir `PreToolUse` hook'u Claude Code'daki gibi JSON yazabilir (`updatedInput`, `permissionDecision`,
 `additionalContext`).
 
+### Olayı bir adrese gönder
+
+Bir hook olayı betik olmadan Discord'a, [ntfy](https://ntfy.sh)'ye ya da kendi sunucuna gönderebilir. Önce Ayarlar → ALICE →
+Araçlar içinde **Olayları web adreslerine gönder** seçeneğini aç (`[agent]` altında `http_hooks = true`). Olayda özel
+bilgiler olabileceği için baştan kapalıdır.
+
+```toml
+[[hooks.TaskEnd]]
+type = "http"
+url = "${DISCORD_WEBHOOK}"
+fields = ["name", "ok"]
+format = "discord"
+```
+
+- `url` adresin kendisi ya da `~/.alice/.env` içindeki bir addır. Webhook adresi gizli olduğu için ikincisi daha iyidir.
+  Adres `https` olmalı; `http` yalnızca kendi ağının içinde çalışır.
+- Yalnızca olayın adı ve yazdığın `fields` alanları gönderilir. `args.path` tek bir argümanı gönderir. Uzun değerler
+  kısaltılır, anahtarlar ve `.env` dosyandaki değerler gizlenir.
+- `format` şunlardan biridir: `json` (varsayılan), ntfy için `text` ya da `discord`.
+
+ALICE böyle bir hook'u beklemez, gelen cevabı okumaz ve başka adrese yönlendirmeyi izlemez. Bu yüzden hiçbir şeyi
+durduramaz. Onu yalnızca sen ekleyebilirsin: ALICE sohbetten ekleyemez.
+
+### Hook bozulunca
+
 Ayarlar → ALICE → Araçlar her hook'un son çalışmasını, ne kadar sürdüğünü, çıkış kodunu ve son hatasını gösterir.
 
 Bozulan hook atlanır, `on_failure = "block"` yazmadıysan. Üst üste üç kez bozulursa ALICE bunu sohbette söyler, en çok

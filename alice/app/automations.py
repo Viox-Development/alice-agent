@@ -89,6 +89,13 @@ def sentence_kind(text: str, router) -> str:
     res = router.chat("fast", [{"role": "user", "content": KIND_PROMPT.format(text=text)}], temperature=0, max_tokens=5)
     return "task" if "task" in (res.text or "").strip().lower() else "rule"
 
+
+def _fields(value: Any) -> tuple[str, ...]:
+    """The fields of an HTTP hook: a list, or what was typed ("name, ok")."""
+    rows = value if isinstance(value, list) else str(value or "").split(",")
+    return tuple(dict.fromkeys(f for f in (str(r).strip() for r in rows) if f))
+
+
 class Automations:
     def __init__(self, router: Any, cfg: Any = None, rules_path: Path | None = None, tasks_path: Path | None = None):
         self.router, self.cfg = router, cfg
@@ -108,12 +115,15 @@ class Automations:
 
     # ------------------------------------------------------------------ hooks
     def _hooks_view(self) -> dict[str, Any]:
+        from alice import hook_http
         from alice import hooks as hk
 
         cfg_rows = hk._parse(dict(((getattr(self.cfg, "data", None) or {}).get("hooks")) or {}))
-        row = lambda h, i: {"index": i, "event": h.event, "matcher": h.matcher, "command": h.command,  # noqa: E731
-                            "timeout": h.timeout, "fixed": i < 0, "background": not h.waited, "last": h.last()}
+        row = lambda h, i: {"index": i, "event": h.event, "matcher": h.matcher, "command": h.label,  # noqa: E731
+                            "timeout": h.timeout, "fixed": i < 0, "background": not h.waited, "last": h.last(),
+                            "fields": list(h.fields), "http": bool(h.url)}
         return {"hooks": [row(h, i) for i, h in enumerate(hk.file_hooks())] + [row(h, -1) for h in cfg_rows],
+                "hook_http_on": hk.Hooks([], cfg=self.cfg).http_on, "hook_fields": list(hook_http.FIELDS),
                 "hook_events": list(hk.EVENTS), "hook_background": [e for e in hk.EVENTS if e not in (*hk.CAN_BLOCK, *hk.TELLS)],
                 "hooks_path": str(hk.hooks_path())}
 
@@ -122,7 +132,8 @@ class Automations:
 
         hk.add_hook(str(d.get("event", "")), str(d.get("command", "")), str(d.get("matcher", "")),
                     float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"), _at(d),
-                    d.get("background") is True)
+                    d.get("background") is True, str(d.get("url") or ""), _fields(d.get("fields")),
+                    str(d.get("format") or "json"))
         return {"ok": True}
 
     def _hook_rm(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -130,6 +141,9 @@ class Automations:
 
         i = int(d.get("index", -1))
         h = hk.remove_hook(i)
+        if h.url:
+            return {"ok": True, "undo": {"action": "hook_add", "event": h.event, "url": h.url, "fields": list(h.fields),
+                                         "format": h.format, "matcher": h.matcher, "timeout": h.timeout, "at": i}}
         return {"ok": True, "undo": {"action": "hook_add", "event": h.event, "command": h.command, "matcher": h.matcher,
                                      "timeout": h.timeout, "on_failure": h.on_failure, "at": i,
                                      **({"background": True} if h.background else {})}}
@@ -142,7 +156,7 @@ class Automations:
         if not 0 <= i < len(rows):
             raise ValueError(_("no such hook"))
         h = rows[i]
-        r = hk.Hooks([h])._run_one(h, *hk.sample(h.event))
+        r = hk.Hooks([h], cfg=self.cfg)._run_one(h, *hk.sample(h.event))
         return {"ok": True, "code": r.code, "stdout": r.stdout, "stderr": r.stderr}
 
     def action(self, action: str, d: dict[str, Any]) -> dict[str, Any]:

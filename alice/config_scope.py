@@ -45,7 +45,7 @@ HOST_SECTIONS = frozenset({
 HOST_KEYS = frozenset({
     # safety switches (see the security rule above)
     "agent.permission_mode", "agent.app_permission_mode", "agent.default_permission_mode",
-    "agent.confirm_outward", "agent.child_permissions", "agent.taint_guard",
+    "agent.confirm_outward", "agent.http_hooks", "agent.child_permissions", "agent.taint_guard",
     "agent.sandbox", "agent.sandbox_network", "agent.background_commands",
     # this machine's browser
     "agent.browser_headless", "agent.browser_executable", "agent.browser_cdp", "agent.browser_bridge_port",

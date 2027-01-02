@@ -3172,6 +3172,7 @@ class AppState:
         ("agent", "sandbox"): ("off", "auto", "on"),
         ("agent", "taint_guard"): (True, False),
         ("agent", "confirm_outward"): (True, False),
+        ("agent", "http_hooks"): (True, False),
         ("agent", "search_grounding"): (True, False),
         ("agent", "turn_token_budget"): (0, 200_000, 500_000, 1_000_000, 2_000_000),
         ("agent", "max_steps"): (80, 150, 300, 500),

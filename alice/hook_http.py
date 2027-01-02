@@ -1,0 +1,174 @@
+"""HTTP hooks: send an event to an address of the user's (Discord, ntfy, an own server) instead of running a command.
+
+  [[hooks.TaskEnd]]
+  type = "http"
+  url = "${DISCORD_WEBHOOK}"        # the address, or a name from ~/.alice/.env, since such an address is often a secret
+  fields = ["name", "ok"]           # what is sent besides the event's name; nothing else leaves the computer
+  format = "discord"                # json (default) | text (ntfy) | discord
+
+An event can hold private things (arguments, file contents, answers), so this is strict:
+- Off until the user turns it on ([agent] http_hooks), and only with addresses from the user's own config or Settings.
+  The model can't add one.
+- Only the chosen fields are sent, shortened, and with keys in them masked.
+- https, or http inside the own network. A redirect is not followed: it would take the event to an address nobody chose.
+- The answer is not read. The address never appears in an error, in the history or in what the model sees, only its host.
+"""
+
+from __future__ import annotations
+
+import http.client
+import ipaddress
+import json
+import os
+import re
+import urllib.error
+import urllib.request
+from collections.abc import Iterable
+from typing import Any
+from urllib.parse import urlsplit
+
+FIELDS = ("tool", "cwd", "args", "result", "is_error", "prompt", "reply", "kind", "id", "name", "ok", "code", "secs", "status",
+          "summary", "risk", "session", "messages")
+FORMATS = ("json", "text", "discord")
+MAX_TEXT = 2000  # characters of one value
+MAX_ITEMS = 50
+_NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
+_PART = re.compile(r"[A-Za-z_][\w-]*")
+
+
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    def redirect_request(self, *args: Any, **kwargs: Any) -> None:
+        return None
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
+def _own_network(host: str) -> bool:
+    if host == "localhost" or host.endswith((".localhost", ".local")):
+        return True
+    try:
+        ip = ipaddress.ip_address(host)
+    except ValueError:
+        return False
+    return ip.is_loopback or ip.is_private
+
+
+def _check(url: str) -> None:
+    try:
+        u = urlsplit(url)
+        host, _port = u.hostname or "", u.port
+    except ValueError:
+        raise ValueError("the address is not valid") from None  # never with the address in it
+    if re.search(r"[\s\x00-\x1f\x7f]", url) or not host:
+        raise ValueError("the address is not valid")
+    if u.username is not None or u.password is not None:
+        raise ValueError("put no name or password in the address")
+    if u.scheme != "https" and not (u.scheme == "http" and _own_network(host)):
+        raise ValueError("the address must start with https:// (http:// only inside your own network)")
+
+
+def _filled(url: str) -> str:
+    """The address with ${NAME} filled in from the environment (~/.alice/.env)."""
+    def fill(m: re.Match[str]) -> str:
+        value = os.environ.get(m[1], "").strip()
+        if not value:
+            raise ValueError(f"{m[1]} is not set in ~/.alice/.env")
+        return value
+
+    url = _NAME.sub(fill, url.strip())
+    _check(url)
+    return url
+
+
+def check(url: str, fields: Iterable[str], form: str) -> None:
+    """Raises ValueError when an HTTP hook can't be saved like this. A name that isn't set yet is fine."""
+    if not url.strip():
+        raise ValueError("the address is empty")
+    if _NAME.search(url) is None:
+        _check(url.strip())
+    if form not in FORMATS:
+        raise ValueError(f"unknown format: {form} (formats: {', '.join(FORMATS)})")
+    for f in fields:
+        first, *rest = f.split(".")
+        if first not in FIELDS or not all(_PART.fullmatch(p) for p in rest):
+            raise ValueError(f"unknown field: {f} (fields: {', '.join(FIELDS)}; args.path for one argument)")
+
+
+def label(url: str) -> str:
+    """The address as it may be shown: a webhook's path is its key."""
+    if _NAME.search(url):
+        return f"POST {' '.join(m[0] for m in _NAME.finditer(url))}"
+    try:
+        u = urlsplit(url)
+        return f"POST {u.scheme}://{u.hostname}/…"
+    except ValueError:
+        return "POST (the address is not valid)"
+
+
+def _clean(value: Any, secrets: list[str], depth: int = 0) -> Any:
+    from alice.providers.openai_compat import redact
+
+    if isinstance(value, str):
+        text = redact(value, *secrets)
+        return text if len(text) <= MAX_TEXT else text[:MAX_TEXT] + "…"
+    if value is None or isinstance(value, (bool, int, float)):
+        return value
+    if depth >= 4:
+        return "…"
+    if isinstance(value, dict):
+        return {str(_clean(str(k), secrets))[:100]: _clean(v, secrets, depth + 1) for k, v in list(value.items())[:MAX_ITEMS]}
+    if isinstance(value, (list, tuple)):
+        return [_clean(v, secrets, depth + 1) for v in value[:MAX_ITEMS]]
+    return _clean(str(value), secrets)
+
+
+def chosen(data: dict[str, Any], fields: Iterable[str]) -> dict[str, Any]:
+    """What is sent: the event's name and the chosen fields that this event has."""
+    from alice.config import read_env
+
+    secrets = sorted((v for v in read_env().values() if len(v) >= 8), key=len, reverse=True)
+    out: dict[str, Any] = {"event": data.get("event", "")}
+    for f in fields:
+        value: Any = data
+        for part in f.split("."):
+            value = value.get(part) if isinstance(value, dict) else None
+        if value is not None:
+            out[f] = _clean(value, secrets)
+    return out
+
+
+def _body(sent: dict[str, Any], form: str) -> tuple[bytes, str]:
+    if form == "json":
+        return json.dumps(sent, ensure_ascii=False).encode("utf-8", "replace"), "application/json"
+    lines = [f"{k}: {v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)}" for k, v in sent.items()]
+    text = "\n".join(lines)
+    if form == "text":
+        return text[:4000].encode("utf-8", "replace"), "text/plain; charset=utf-8"
+    # A result with @everyone in it must not call everybody.
+    body = {"content": text[:1900], "allowed_mentions": {"parse": []}}
+    return json.dumps(body, ensure_ascii=False).encode("utf-8", "replace"), "application/json"
+
+
+def send(url: str, fields: Iterable[str], form: str, data: dict[str, Any], timeout: float) -> str:
+    """Send one event. "": it arrived; else why not, without the address."""
+    try:
+        address = _filled(url)
+    except ValueError as e:
+        return str(e)
+    body, kind = _body(chosen(data, fields), form)
+    request = urllib.request.Request(address, data=body, method="POST",
+                                     headers={"Content-Type": kind, "User-Agent": "ALICE-hook"})
+    try:
+        with _opener.open(request, timeout=timeout) as answer:
+            code = answer.status
+    except urllib.error.HTTPError as e:
+        code = e.code
+        e.close()
+    except urllib.error.URLError as e:
+        return f"no answer ({type(e.reason).__name__})"
+    except (OSError, ValueError, http.client.HTTPException) as e:
+        return f"no answer ({type(e).__name__})"
+    if 200 <= code < 300:
+        return ""
+    return f"answered with {code}" + (", a redirect, which is not followed" if 300 <= code < 400 else "")
