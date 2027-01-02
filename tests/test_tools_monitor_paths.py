@@ -286,8 +286,17 @@ def test_a_command_past_its_timeout_is_stopped_with_what_it_started(workdir, mon
     monkeypatch.setattr(subprocess.Popen, "wait", wait)
     with pytest.raises(subprocess.TimeoutExpired):
         mon._run([sys.executable, "-c", code], cwd=str(workdir), env=dict(os.environ), timeout=77)
-    gone, alive = psutil.wait_procs([psutil.Process(int(note.read_text()))] if psutil.pid_exists(int(note.read_text())) else [], timeout=10)
-    assert alive == [] or all(p.status() == psutil.STATUS_ZOMBIE for p in alive)
+
+    def runs() -> bool:
+        try:
+            return psutil.Process(int(note.read_text())).status() != psutil.STATUS_ZOMBIE
+        except psutil.NoSuchProcess:  # it may go at any moment, also between two lines here
+            return False
+
+    end = time.time() + 10
+    while runs() and time.time() < end:
+        time.sleep(0.02)
+    assert not runs()
 
 
 # --- _tail ----------------------------------------------------------------------------------------------------------
