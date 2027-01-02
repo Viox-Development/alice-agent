@@ -311,9 +311,20 @@ def closed(monkeypatch, chat):
 
     monkeypatch.setattr(Path, "read_text", guard(text))
     monkeypatch.setattr(Path, "read_bytes", guard(raw))
-    monkeypatch.setattr(sess, "SHARING_TRIES", 2)
-    monkeypatch.setattr(state_file, "PATIENCE", 0.05)
-    return lambda on: at.__setitem__(0, on)
+
+    def shut(on):
+        at[0] = on
+        monkeypatch.setattr(sess, "SHARING_TRIES", 2 if on else 40)
+        monkeypatch.setattr(state_file, "PATIENCE", 0.05 if on else 2.0)
+
+    return shut
+
+
+def has(path, text):
+    try:
+        return text in path.read_bytes()
+    except PermissionError:  # Windows: it is being replaced
+        return False
 
 
 def until_done(state, what):
@@ -333,7 +344,7 @@ def test_the_next_message_writes_over_nothing(state, chat, front):
     assert [i["text"] for i in shown if i["type"] == "user"] == ["soru 0 ğ", "soru 1 ğ", "soru 2 ğ"]
     assert "was damaged" in shown[-1]["text"] and shown[-1]["type"] == "assistant"
     assert state.send("go on", sid=SID) == (True, None)
-    until_done(state, lambda: b"go on" in chat.path.read_bytes() and not state.running())
+    until_done(state, lambda: has(chat.path, b"go on") and not state.running())
     messages = sess.load(SID)[1]
     assert kept(messages)[:13] == TURNS[:13] and sound(messages) and len(told(messages)) == 1
     request = next(m for m in state.asked if any(x.get("content") == "go on" or "go on" in str(x.get("content")) for x in m))
@@ -356,7 +367,7 @@ def test_a_chat_that_can_not_be_opened_says_so_and_nothing_is_written(state, cha
     closed(False)
     assert chat.path.read_bytes() == chat.good and chat.copies() == []
     assert state.send("hello", sid=SID) == (True, None)
-    until_done(state, lambda: b"hello" in chat.path.read_bytes() and not state.running())
+    until_done(state, lambda: has(chat.path, b"hello") and not state.running())
     assert sess.load(SID)[1][:len(TURNS)] == TURNS
 
 
@@ -427,7 +438,7 @@ def test_a_report_waits_until_its_chat_can_be_opened(state, chat, closed, monkey
     closed(True)
     threading.Timer(0.5, closed, [False]).start()
     assert state.deliver(SID, "[Session finished] 'x': done") == ""
-    until_done(state, lambda: b"[Session finished] 'x'" in chat.path.read_bytes() and not state.running())
+    until_done(state, lambda: has(chat.path, b"[Session finished] 'x'") and not state.running())
     assert sess.load(SID)[1][:len(TURNS)] == TURNS
 
 
