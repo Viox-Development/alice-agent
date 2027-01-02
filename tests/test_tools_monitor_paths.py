@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import subprocess
+import sys
 import threading
 import time
 
+import psutil
 import pytest
 
 from alice.tools import monitor as mon
@@ -227,11 +230,11 @@ def test_command_source_runs_throttled(workdir, monkeypatch):
         return subprocess.CompletedProcess(argv, 0, b"out ", "err ç".encode())
 
     clock = [1000.0]
-    monkeypatch.setattr(mon.subprocess, "run", fake_run)
+    monkeypatch.setattr(mon, "_run", fake_run)
     monkeypatch.setattr(mon.time, "monotonic", lambda: clock[0])
     read = Monitor._source(make_ctx(workdir), watcher(kind="command", target="echo hi", every=10.0))
     assert read() == ("out err ç", False)
-    assert calls[0]["cwd"] == str(workdir) and calls[0]["timeout"] == 40 and calls[0]["capture_output"] is True
+    assert calls[0]["cwd"] == str(workdir) and calls[0]["timeout"] == 40
     clock[0] += 5
     assert read() == ("", False) and len(calls) == 1  # too soon
     clock[0] += 6
@@ -241,7 +244,7 @@ def test_command_source_runs_throttled(workdir, monkeypatch):
 
 def test_command_source_timeout_capped_at_two_minutes(workdir, monkeypatch):
     seen = []
-    monkeypatch.setattr(mon.subprocess, "run",
+    monkeypatch.setattr(mon, "_run",
                         lambda argv, **kw: seen.append(kw["timeout"]) or subprocess.CompletedProcess(argv, 0, b"", b""))
     # A fresh CI machine can have a monotonic clock below `every`, which would skip the first run.
     monkeypatch.setattr(mon.time, "monotonic", lambda: 1_000_000.0)
@@ -254,8 +257,37 @@ def test_command_source_swallows_failures(workdir, monkeypatch, exc):
     def boom(argv, **kw):
         raise exc
 
-    monkeypatch.setattr(mon.subprocess, "run", boom)
+    monkeypatch.setattr(mon, "_run", boom)
     assert Monitor._source(make_ctx(workdir), watcher(kind="command", target="x"))() == ("", False)
+
+
+def test_a_command_gives_its_output_and_exit_code(workdir):
+    code = "import sys; print('out'); print('err', file=sys.stderr); sys.exit(3)"
+    r = mon._run([sys.executable, "-c", code], cwd=str(workdir), env=dict(os.environ), timeout=60)
+    assert (r.returncode, r.stdout.strip(), r.stderr.strip()) == (3, b"out", b"err")
+
+
+def test_a_command_past_its_timeout_is_stopped_with_what_it_started(workdir, monkeypatch):
+    """The program a shell starts keeps the output open: subprocess.run waited for it, past any timeout (#1974)."""
+    note = workdir / "child.txt"
+    child = "import time; time.sleep(600)"
+    code = (f"import subprocess, sys, pathlib; p = subprocess.Popen([sys.executable, '-c', {child!r}]); "
+            f"t = pathlib.Path({str(note)!r} + '.new'); t.write_text(str(p.pid)); t.replace({str(note)!r}); p.wait()")
+    real = subprocess.Popen.wait
+
+    def wait(self, timeout=None):
+        if timeout != 77:
+            return real(self, timeout)
+        end = time.time() + 60
+        while not note.exists() and time.time() < end:
+            time.sleep(0.02)
+        raise subprocess.TimeoutExpired("x", timeout)  # the time is over as soon as the child is there
+
+    monkeypatch.setattr(subprocess.Popen, "wait", wait)
+    with pytest.raises(subprocess.TimeoutExpired):
+        mon._run([sys.executable, "-c", code], cwd=str(workdir), env=dict(os.environ), timeout=77)
+    gone, alive = psutil.wait_procs([psutil.Process(int(note.read_text()))] if psutil.pid_exists(int(note.read_text())) else [], timeout=10)
+    assert alive == [] or all(p.status() == psutil.STATUS_ZOMBIE for p in alive)
 
 
 # --- _tail ----------------------------------------------------------------------------------------------------------

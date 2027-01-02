@@ -156,7 +156,7 @@ def test_what_is_seen_while_alice_closes_is_told_at_the_next_start(workdir, monk
         assert go.wait(10)
         return mon.subprocess.CompletedProcess(argv, 0, b"checks passed\n", b"")
 
-    monkeypatch.setattr(mon.subprocess, "run", run)
+    monkeypatch.setattr(mon, "_run", run)
     for kw in ({"pattern": "passed"}, {"pattern": "passed", "once": True, "problem": "fail"}):
         chat = Chat(workdir)
         w = chat.start(kind="command", target="gh pr checks 42", **kw)
@@ -276,7 +276,7 @@ def commands(monkeypatch):
         ran.append(argv)
         return mon.subprocess.CompletedProcess(argv, 0, b"pending\n", b"")
 
-    monkeypatch.setattr(mon.subprocess, "run", run)
+    monkeypatch.setattr(mon, "_run", run)
     monkeypatch.setattr(sandbox, "prepared", lambda argv, cwd, ctx, env: (argv, env))
     return ran
 
