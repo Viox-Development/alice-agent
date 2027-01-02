@@ -51,7 +51,7 @@ WRITE_CALLS = {"os.remove", "os.unlink", "os.rmdir", "os.rename", "os.replace", 
               "shutil.rmtree", "shutil.move", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
               "shutil.unpack_archive", "shutil.make_archive"}
 
-_ours: weakref.WeakSet[Any] = weakref.WeakSet()  # the run() of each tool that is counted and limited already
+_ours: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()  # run() of each tool that is counted and limited: its name
 _PENDING: dict[str, dict[str, Any]] = {}  # tools that passed the test and await approval (for the process lifetime)
 
 
@@ -390,6 +390,13 @@ def _lost(name: str) -> bool:
         return True
 
 
+def limits_lost(tool: Any) -> bool:
+    """Is this a tool she wrote whose limits are unknown now? Then it is asked about in full access too (Permissions.doubt)."""
+    run = getattr(tool, "__dict__", {}).get("run")  # _wrap puts it on the tool itself
+    name = _ours.get(run) if run is not None else None
+    return name is not None and _lost(name)
+
+
 def _hers(path: Path) -> bool:
     """Did ALICE write this plugin? file_text() says so at its top, in both wordings it has had."""
     try:
@@ -435,7 +442,6 @@ def _wrap(plugin: str, tool: Any, ask: bool) -> None:
         tool.risk = DANGER
     declared = tool.risk_for
     tool.risk_for = lambda args: DANGER if ask or _lost(plugin) else declared(args)  # type: ignore[method-assign]
-    tool.limits_lost = lambda: _lost(plugin)  # asked about in full access too (Permissions.doubt)
     orig = tool.run
 
     def run(ctx, **kw):
@@ -463,7 +469,7 @@ def _wrap(plugin: str, tool: Any, ask: bool) -> None:
             record(plugin)
         return res
 
-    _ours.add(run)
+    _ours[run] = plugin
     tool.run = run
     tool._selftool = True
 

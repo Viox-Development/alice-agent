@@ -241,7 +241,8 @@ def test_a_tool_whose_limits_are_lost_asks_before_every_use(closed, manifest, ho
     assert Permissions("auto").decide(t, {}, ctx) == "ask"
     if how != "closed":
         assert t.run(None).text == "paid" and "its limits were lost" in selftools.listing()
-        assert "removed" in selftools.remove("pay_bill") and not (plugins.plugin_dir() / "pay_bill.py").exists()
+        said = selftools.remove("pay_bill")
+        assert "removed" in said and not (plugins.plugin_dir() / "pay_bill.py").exists()
 
 
 @pytest.mark.parametrize("raw", [b"{broken", b'{"pay_bill": {"uses": 3}}', b'{"pay_bill": {"manifest": []}}'], ids=["cut", "no limits", "odd"])
@@ -259,7 +260,8 @@ def test_damage_while_the_tool_is_loaded(raw):
     assert t.risk_for({}) == "danger" and Permissions("auto").decide(t, {}, ctx) == "ask" == Permissions("yolo").decide(t, {}, ctx)
     assert "limits were lost" in selftools.listing() and "only computes" not in selftools.listing()
     assert t.run(None).text == "paid" and t.untrusted  # what it says isn't taken for her own words
-    assert "removed" in selftools.remove("pay_bill")
+    said = selftools.remove("pay_bill")
+    assert "removed" in said
     with pytest.raises(ToolError, match="turned off"):
         t.run(None)
 
@@ -329,7 +331,9 @@ def test_a_tool_that_can_not_be_switched_off_stays_where_it_is(closed):
         m.setattr(state_file, "put_bytes", lambda *_a, **_k: (_ for _ in ()).throw(PermissionError(5, "Access is denied")))
         with pytest.raises(state_file.Closed):
             selftools.remove("pay_bill")
-    assert (plugins.plugin_dir() / "pay_bill.py").exists() and "removed" in selftools.remove("pay_bill")
+    assert (plugins.plugin_dir() / "pay_bill.py").exists()
+    said = selftools.remove("pay_bill")
+    assert "removed" in said
 
 
 def test_a_damaged_file_that_can_not_be_replaced_says_so(monkeypatch):
@@ -673,7 +677,8 @@ def test_half_an_emoji_does_not_stop_a_delete():
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text('{"App": ["half \\ud83d", "secret"], "X": [', encoding="utf-8")
     app_notes.load()
-    assert app_notes.remove("App", "secret") == 1 and len(app_notes.load()["App"]) == 1
+    gone = app_notes.remove("App", "secret")
+    assert gone == 1 and len(app_notes.load()["App"]) == 1
     (copy,) = alice_home().glob("app-notes.damaged-*")
     assert "secret" not in copy.read_text(encoding="utf-8") and "ud83d" in copy.read_text(encoding="utf-8")
 
