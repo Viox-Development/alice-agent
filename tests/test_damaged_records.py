@@ -275,6 +275,29 @@ def test_a_tool_can_not_say_that_it_came_from_somewhere_else():
     assert t.risk_for({}) == "danger"
 
 
+def test_a_tool_that_changes_its_own_run_is_still_asked_about():
+    t = her_tool({})
+    t.run = lambda ctx: None
+    assert not selftools.limits_lost(t)
+    selftools.registry_path().write_bytes(b"{broken")
+    assert selftools.limits_lost(t)
+
+
+def test_a_tool_of_another_kind_is_never_asked_about():
+    class Odd:
+        """It can't be a key of a dictionary."""
+
+        def __eq__(self, other):
+            return False
+
+    class Slots:
+        __slots__ = ("run",)
+
+    odd, slots, none = SimpleNamespace(run=Odd()), Slots(), SimpleNamespace(run=None)
+    slots.run = print
+    assert not any(selftools.limits_lost(t) for t in (odd, slots, none, SimpleNamespace(risk_for=Odd()), object()))
+
+
 def test_a_tool_can_not_use_the_limits_of_another():
     path = plugins.plugin_dir() / "pay_bill.py"
     path.parent.mkdir(parents=True, exist_ok=True)
