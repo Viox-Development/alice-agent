@@ -2202,6 +2202,7 @@ class AppState:
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         sess.delete_pictures(sid)
         sess.delete_copies(sid)
+        sess.forget_name(sid)
         traces.delete(sid)  # its model call trace and the snapshots only it used (#1779)
         sess.set_meta(sid, title="", pinned=False, auto_title="", moved_to=None, moved_from=None)
         self.bus.publish({"type": "chat_deleted", "id": sid})  # a window that shows it goes on in a new one: this one saves nothing more
@@ -2251,6 +2252,7 @@ class AppState:
         sess.checkpoints_path(sid).unlink(missing_ok=True)
         sess.delete_pictures(sid)
         sess.delete_copies(sid)
+        sess.forget_name(sid, own=False)
         traces.delete(sid)
         sess.set_meta(sid, auto_title="")  # the next first request names it again; a name the user gave stays
         if chat is not None:

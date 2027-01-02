@@ -47,6 +47,7 @@ Otherwise, when a feed is first set up, the last 15 messages would arrive as bac
 from __future__ import annotations
 
 import json
+import logging
 import re
 import time
 from dataclasses import dataclass, field
@@ -56,11 +57,13 @@ from typing import Any, Callable
 
 import tomllib
 
-from alice import happened
+from alice import happened, state_file
 from alice.i18n import _
 from alice.config import alice_home
 from alice.core.conditions import Condition, check, haystack, parse_condition
 from alice.core.notify import Notification
+
+log = logging.getLogger(__name__)
 
 FIELD_RX = re.compile(r"\{([a-zA-Z_][a-zA-Z0-9_.]*)\}")
 QUIET_RX = re.compile(r"^\s*(\d{1,2}):(\d{2})\s*-\s*(\d{1,2}):(\d{2})\s*$")
@@ -178,14 +181,24 @@ def parse_feed(raw: dict[str, Any]) -> Feed:
                 cooldown_minutes=float(raw.get("cooldown_minutes", 0) or 0))
 
 
-def load_feeds(path: Path | None = None) -> tuple[list[Feed], list[str]]:
+def load_feeds(path: Path | None = None, again: bool = False) -> tuple[list[Feed], list[str]]:
     """(feeds, errors). A malformed definition does not drop the others."""
     p = path or feeds_path()
     try:
         data = tomllib.loads(p.read_text(encoding="utf-8-sig"))
-    except OSError:
+    except FileNotFoundError:
         return [], []
+    except OSError:
+        return [], [str(state_file.Closed(p))]
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
+        if state_file.problem(p) and not again:  # not the user's text: zeros, left by a power cut
+            from alice.core.feedfile import without_zeros
+
+            try:
+                without_zeros(p)
+                return load_feeds(p, again=True)
+            except (OSError, ValueError):
+                log.warning("%s could not be set aside", p, exc_info=True)
         return [], [_("{name}: could not read it: {error}", name=p.name, error=e)]
     out: list[Feed] = []
     errors: list[str] = []
@@ -211,6 +224,11 @@ def set_feed_enabled(name: str, on: bool, path: Path | None = None) -> None:
     comments, so only that feed's `enabled` line changes (or one is added under its name); the result is read back
     and nothing is written unless it says what was asked. Raises ValueError when it can't."""
     p = path or feeds_path()
+    with state_file.alone(p):  # from the look to the write: a feed added in between was dropped
+        _set_enabled(p, name, on)
+
+
+def _set_enabled(p: Path, name: str, on: bool) -> None:
     text = p.read_bytes().decode("utf-8-sig")  # bytes: read_text would fold the file's CRLF line ends into LF
     lines = text.splitlines(keepends=True)
     heads = [i for i, line in enumerate(lines) if line.lstrip().startswith("[")] + [len(lines)]
@@ -245,9 +263,10 @@ def set_feed_enabled(name: str, on: bool, path: Path | None = None) -> None:
         raise ValueError(_("could not change {name}: {error}", name=p.name, error=e)) from e
     if [bool(r.get("enabled", True)) for r in raws if isinstance(r, dict) and r.get("name") == name] != [on]:
         raise ValueError(_("could not change {name}: {error}", name=p.name, error=_("no such feed")))
-    tmp = p.with_suffix(".toml.tmp")
-    tmp.write_bytes(new.encode("utf-8"))
-    tmp.replace(p)
+    try:
+        state_file.put_bytes(p, new.encode("utf-8"))
+    except OSError as e:
+        raise state_file.Closed(p) from e
 
 
 def _read_state() -> dict[str, Any]:

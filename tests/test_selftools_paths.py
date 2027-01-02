@@ -145,6 +145,9 @@ class _Tool:
     def __init__(self, result=None, exc=None):
         self.result, self.exc = result, exc
 
+    def risk_for(self, args):
+        return "read"
+
     def run(self, ctx, **kw):
         if self.exc:
             raise self.exc

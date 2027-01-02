@@ -290,23 +290,28 @@ def check_rules(cfg, cwd=None) -> Check:
 
 
 def check_state_files() -> Check:
-    """Tasks, rules, wake-ups, watches and chats: is one damaged, or was one (alice/state_file.py)? Only looks, changes nothing."""
-    from alice import session, state_file, watch_store
+    """What ALICE keeps for the user: is a file damaged, or was one (alice/state_file.py)? Only looks, changes nothing."""
+    from alice import app_notes, selftools, session, state_file, watch_store
     from alice.config import alice_home
     from alice.core.rules import RuleSet
     from alice.core.schedule import ScheduledTask
     from alice.core.wakes import Wake
+    from alice.extras import notes
     from alice.sims import kneeboard
+    from alice.sync import logins
 
     name, home = _("Saved lists and chats"), alice_home()
-    files = {"tasks.json": ScheduledTask.from_dict, "rules.json": RuleSet.entry, "rules-removed.json": str, "wakes.json": Wake.from_dict,
-             "watches.json": watch_store.entry, "kneeboard-notes.json": kneeboard.entry}
-    now = [text for file, make in files.items() if (text := state_file.problem(home / file, make))]
+    files: dict[str, tuple[Any, ...]] = {
+        "tasks.json": (ScheduledTask.from_dict,), "rules.json": (RuleSet.entry,), "rules-removed.json": (str,), "wakes.json": (Wake.from_dict,),
+        "watches.json": (watch_store.entry,), "kneeboard-notes.json": (kneeboard.entry,), "notes.jsonl": (notes.entry, state_file.LINES),
+        "session_meta.json": (session.meta_entry, state_file.DICT), "app-notes.json": (app_notes.entry, state_file.DICT),
+        "feeds.toml": (), "selftools.json": (selftools.entry, state_file.DICT), f"sync/{logins.PREFS}": (logins.entry, state_file.DICT)}
+    now = [text for file, how in files.items() if (text := state_file.problem(home / file, *how))]
     now += [_("{file} is damaged. ALICE keeps a copy of it when she opens it next.", file=f.name) for f in session.damaged_now()[:10]]
     if kept := state_file.notes(home):
         return Check(name, "warn", "\n".join(now + [state_file.text(n, home) for n in kept]),
                      _("Delete the copy when you don't need it any more."))
-    return Check(name, "warn", "\n".join(now), str(home)) if now else Check(name, "ok", _("scheduled tasks, rules, wake-ups, watches and chats can be read"))
+    return Check(name, "warn", "\n".join(now), str(home)) if now else Check(name, "ok", _("tasks, rules, wake-ups, watches, notes, chats and their names can be read"))
 
 
 def check_update_health(cfg) -> Check:

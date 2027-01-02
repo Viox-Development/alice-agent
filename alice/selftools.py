@@ -19,19 +19,21 @@ at the OS level. That is why the approval screen is kept short and clear.
 from __future__ import annotations
 
 import ast
-import json
+import logging
 import os
 import re
 import subprocess
 import sys
-import threading
 import time
+import weakref
+from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
 
 from alice.config import alice_home
-from alice import runtime
+from alice import runtime, state_file
 
+log = logging.getLogger(__name__)
 NAME = re.compile(r"^[a-z][a-z0-9_]{1,30}$")
 MAX_ERRORS = 3
 TEST_TIMEOUT = 90.0
@@ -49,7 +51,7 @@ WRITE_CALLS = {"os.remove", "os.unlink", "os.rmdir", "os.rename", "os.replace", 
               "shutil.rmtree", "shutil.move", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
               "shutil.unpack_archive", "shutil.make_archive"}
 
-_lock = threading.Lock()
+_ours: weakref.WeakKeyDictionary[Any, str] = weakref.WeakKeyDictionary()  # run() and risk_for() of each tool that is counted and limited: its name
 _PENDING: dict[str, dict[str, Any]] = {}  # tools that passed the test and await approval (for the process lifetime)
 
 
@@ -58,30 +60,41 @@ def registry_path() -> Path:
     return alice_home() / "selftools.json"
 
 
+def entry(row: Any) -> tuple[str, dict[str, Any]]:
+    name, info = row
+    if not isinstance(info, dict):
+        raise ValueError("not a tool's entry")
+    return name, info
+
+
 def load_registry() -> dict[str, dict[str, Any]]:
-    try:
-        data = json.loads(registry_path().read_text(encoding="utf-8"))
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
+    """Raises state_file.Closed when the file can't be opened now. A tool she wrote that isn't in it asks each time (instrument)."""
+    rows = state_file.load(registry_path(), entry, form=state_file.DICT)
+    if rows is None:
+        raise state_file.Closed(registry_path())
+    return dict(rows)
 
 
 def save_registry(reg: dict[str, dict[str, Any]]) -> None:
-    p = registry_path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    tmp = p.with_suffix(".tmp")
-    tmp.write_text(json.dumps(reg, ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(p)
+    state_file.save(registry_path(), list(reg.items()), form=state_file.DICT)
+
+
+def _change(name: str, to: Callable[[dict[str, Any] | None], dict[str, Any] | None]) -> dict[str, Any] | None:
+    """to() gets the tool's entry (None: it has none) and gives the new one; None takes it away."""
+    out: dict[str, Any] | None = None
+
+    def rows(entries: list[tuple[str, dict[str, Any]]]) -> list[Any]:
+        nonlocal out
+        reg = dict(entries)
+        out = to(reg.pop(name, None))
+        return [*reg.items(), *([(name, out)] if out is not None else [])]
+
+    state_file.change(registry_path(), entry, rows, form=state_file.DICT)
+    return out
 
 
 def _update(name: str, **kw: Any) -> dict[str, Any] | None:
-    with _lock:
-        reg = load_registry()
-        if name not in reg:
-            return None
-        reg[name].update(kw)
-        save_registry(reg)
-        return reg[name]
+    return _change(name, lambda info: None if info is None else {**info, **kw})
 
 
 # ------------------------------------------------------------------- manifest
@@ -309,9 +322,10 @@ def install(name: str) -> tuple[Path, list[Any]]:
     """Step 2 (after approval): write to the plugin folder, add to the registry, load. (file, tools)."""
     from alice import plugins
 
-    p = _PENDING.pop(name, None)
-    if p is None:
+    if name not in _PENDING:
         raise ValueError("no such tool is waiting for approval: action=test first")
+    load_registry()  # where its limits go can be opened: without them it must not come in
+    p = _PENDING.pop(name)
     d = plugins.plugin_dir()
     d.mkdir(parents=True, exist_ok=True)
     path = d / f"{name}.py"
@@ -320,20 +334,15 @@ def install(name: str) -> tuple[Path, list[Any]]:
     path.write_text(p["source"], encoding="utf-8")
     (d / "_tests").mkdir(exist_ok=True)
     (d / "_tests" / f"test_{name}.py").write_text(p["test"], encoding="utf-8")
-    with _lock:
-        reg = load_registry()
-        reg[name] = {"created": time.strftime("%Y-%m-%d %H:%M"), "need": p["need"], "description": p["description"],
-                     "manifest": p["manifest"], "uses": 0, "errors": 0, "last_error": "", "last_used": "",
-                     "disabled": False, "file": str(path)}
-        save_registry(reg)
     try:
+        _change(name, lambda _old: {
+            "created": time.strftime("%Y-%m-%d %H:%M"), "need": p["need"], "description": p["description"],
+            "manifest": p["manifest"], "uses": 0, "errors": 0, "last_error": "", "last_used": "",
+            "disabled": False, "file": str(path)})
         loaded = plugins._load_file(path)
     except Exception:
         path.unlink(missing_ok=True)
-        with _lock:
-            reg = load_registry()
-            reg.pop(name, None)
-            save_registry(reg)
+        _change(name, lambda _info: None)
         raise
     tools = [t for pl in instrument(loaded) for t in pl.tools]
     return path, tools
@@ -342,22 +351,72 @@ def install(name: str) -> tuple[Path, list[Any]]:
 # ------------------------------------------------------------------ monitoring
 def instrument(loaded: list[Any]) -> list[Any]:
     """Mark the plugins it wrote: drop the disabled ones, count uses and errors, and ask for approval on every use
-    if needed. plugins.load_plugins calls this on every load."""
-    reg = load_registry()
+    if needed. plugins.load_plugins calls this on every load. Of one she wrote that isn't in the list (the file was
+    damaged, or can't be opened now) nobody knows the limits, nor whether it was switched off: it asks before every use."""
+    try:
+        reg = load_registry()
+    except OSError:
+        reg = {}
     out = []
     for pl in loaded:
-        info = reg.get(pl.name)
-        if info is None:
+        file = Path(getattr(pl, "file", ""))
+        hers = _hers(file)
+        name = file.stem if hers else pl.name  # the list knows hers by the name of the file, whatever the plugin says
+        info = reg.get(name)
+        if info is None and not hers:
             out.append(pl)
             continue
-        if info.get("disabled"):
+        if info is not None and info.get("disabled"):
             continue
         for t in pl.tools:
-            m = normalize_manifest(info.get("manifest"))
-            _by_manifest(t, m)
-            _wrap(pl.name, t, m["asks_each_time"])
+            if _limits(info) is None:
+                t.untrusted = True
+            else:
+                _by_manifest(t, normalize_manifest(info["manifest"]))  # type: ignore[index]
+            _wrap(name, t, _limits(info) is None or normalize_manifest(info["manifest"])["asks_each_time"])  # type: ignore[index]
         out.append(pl)
     return out
+
+
+def _limits(info: dict[str, Any] | None) -> dict[str, Any] | None:
+    return info["manifest"] if info is not None and isinstance(info.get("manifest"), dict) else None
+
+
+def _lost(name: str) -> bool:
+    """Are the limits of this tool unknown now? Asked at each use: the list can be damaged while the tool is loaded."""
+    try:
+        return _limits(load_registry().get(name)) is None
+    except OSError:
+        return True
+
+
+def limits_lost(tool: Any) -> bool:
+    """Is this a tool she wrote whose limits are unknown now? Then it is asked about in full access too (Permissions.doubt)."""
+    for part in ("run", "risk_for"):  # _wrap puts both on the tool itself; its code may have put another run() there since
+        try:
+            name = _ours.get(getattr(tool, "__dict__", {}).get(part, _lost))
+        except TypeError:
+            continue  # the user's own plugin has something there that can't be a key
+        if name is not None:
+            return _lost(name)
+    return False
+
+
+def _hers(path: Path) -> bool:
+    """Did ALICE write this plugin? file_text() says so at its top, in both wordings it has had."""
+    try:
+        with path.open("rb") as f:
+            return b'~/.alice/selftools.json"""' in f.read(2000)
+    except OSError:
+        return False
+
+
+def _unlisted(reg: dict[str, dict[str, Any]]) -> Iterator[str]:
+    from alice import plugins
+
+    for p in sorted(plugins.plugin_dir().glob("*.py")):
+        if p.stem not in reg and not p.name.startswith(("_", ".")) and _hers(p):
+            yield p.stem
 
 
 def _by_manifest(tool: Any, m: dict[str, Any]) -> None:
@@ -382,19 +441,26 @@ def _by_manifest(tool: Any, m: dict[str, Any]) -> None:
 def _wrap(plugin: str, tool: Any, ask: bool) -> None:
     from alice.tools.base import DANGER, ToolError
 
-    if getattr(tool, "_selftool", False):
+    if tool.run in _ours:  # not a mark on the tool: its code could set that itself
         return
     if ask:
         tool.risk = DANGER
-        tool.risk_for = lambda args: DANGER  # type: ignore[method-assign]
+    declared = tool.risk_for
+    tool.risk_for = lambda args: DANGER if ask or _lost(plugin) else declared(args)  # type: ignore[method-assign]
     orig = tool.run
 
     def run(ctx, **kw):
         # Disabling (3 errors) and make_tool remove only took effect on the next load: the tool stayed in the list
         # and kept running in the same session. The registry is checked on every call.
-        if (load_registry().get(plugin) or {}).get("disabled"):
+        try:
+            off = (load_registry().get(plugin) or {}).get("disabled")
+        except OSError as e:
+            raise ToolError(f"whether the {plugin} tool is switched on can't be looked up now: {e}") from e
+        if off:
             raise ToolError(f"the {plugin} tool was turned off or removed (make_tool action=list); it can't be used without "
                             "writing it again")
+        if _lost(plugin):  # the list was damaged after the tool was loaded
+            tool.untrusted = True
         try:
             res = orig(ctx, **kw)
         except ToolError:
@@ -408,17 +474,16 @@ def _wrap(plugin: str, tool: Any, ask: bool) -> None:
             record(plugin)
         return res
 
+    _ours[run] = _ours[tool.risk_for] = plugin
     tool.run = run
     tool._selftool = True
 
 
 def record(name: str, error: str = "") -> None:
     """Record a use or an error; after MAX_ERRORS errors the tool is switched off (the night loop suggests a fix)."""
-    with _lock:
-        reg = load_registry()
-        info = reg.get(name)
+    def to(info: dict[str, Any] | None) -> dict[str, Any] | None:
         if info is None:
-            return
+            return None
         info["last_used"] = time.strftime("%Y-%m-%d %H:%M")
         if error:
             info["errors"] = int(info.get("errors", 0)) + 1
@@ -427,15 +492,23 @@ def record(name: str, error: str = "") -> None:
                 info["disabled"] = True
         else:
             info["uses"] = int(info.get("uses", 0)) + 1
-        save_registry(reg)
+        return info
+
+    try:
+        _change(name, to)
+    except OSError:
+        log.warning("a use of %s could not be counted", name, exc_info=True)  # the tool has done its work
 
 
 def listing() -> str:
     reg = load_registry()
-    if not reg:
+    lines = [f"- {name}: its limits were lost (selftools.json was damaged), so it asks before every use. To give it new ones: "
+             "action=remove, then write it again." for name in (*_unlisted(reg), *(n for n, i in reg.items() if _limits(i) is None and not i.get("disabled")))]
+    if not reg and not lines:
         return "I haven't written any tools of my own yet."
-    lines = []
     for name, i in sorted(reg.items(), key=lambda kv: kv[1].get("created", "")):
+        if _limits(i) is None and not i.get("disabled"):
+            continue  # said above
         state = "off (3 errors)" if i.get("disabled") else "on"
         err = f", last error: {i['last_error'][:80]}" if i.get("last_error") else ""
         lines.append(f"- {name} ({i.get('created', '?')}, {state}): {i.get('description', '')} "
@@ -449,12 +522,13 @@ def remove(name: str) -> str:
     from alice import plugins
 
     reg = load_registry()
-    if name not in reg:
+    if name not in reg and name not in _unlisted(reg):
         return f"{name}: not among the tools I wrote"
+    # First, and also when its entry was lost: the tool may still be loaded, and only the list says that it is off.
+    _change(name, lambda info: {**(info or {"manifest": {}}), "disabled": True, "removed": time.strftime("%Y-%m-%d %H:%M")})
     src = plugins.plugin_dir() / f"{name}.py"
     if src.exists():
         dst = plugins.plugin_dir() / "_kaldirilan"
         dst.mkdir(exist_ok=True)
         src.replace(dst / f"{name}-{time.strftime('%Y%m%d%H%M%S')}.py")
-    _update(name, disabled=True, removed=time.strftime("%Y-%m-%d %H:%M"))
     return f"{name} removed (the file is in the _kaldirilan folder)"

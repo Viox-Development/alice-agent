@@ -610,6 +610,7 @@ const SX_AI = { claude: "Claude", codex: "ChatGPT", gemini: "Gemini", antigravit
 /* What the cloud may use now (alice/sync/logins.py): one switch each. The secrets themselves never come to this page. */
 function sxCloudUses(page, up, r) {
   const s = sxSection(page, _("What ALICE in the cloud may use"), _("On: the server can read it and answer with it. Off: it only goes between your own devices, encrypted, and the server can't read it."));
+  if (r.lost) s.appendChild(sxNote(_("Your choices for the cloud were damaged, so some are missing. What isn't switched on here doesn't go there. Choose again what may go."), "warn"));
   for (const x of r.logins || []) {
     const cloud = (x.moving_to || x.where) === "cloud";
     s.appendChild(sxLine(sxLoginName(x), sxLoginWho(x) + (x.moving_to ? " · " + _("moving") : x.where === "local" ? " · " + _("on this PC, not synced yet") : ""),

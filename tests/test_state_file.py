@@ -162,19 +162,19 @@ def test_a_list_that_can_not_be_written_makes_one_copy_not_one_a_tick(monkeypatc
     path = alice_home() / "tasks.json"
     path.parent.mkdir(parents=True, exist_ok=True)
     path.write_text(cut(json.dumps(TASKS)), encoding="utf-8")
-    real = state_file.put
+    real = state_file.put_bytes
 
     def put(p, rows, over=None):
         if p == path:
             raise OSError("read-only")
         real(p, rows, over)
 
-    monkeypatch.setattr(state_file, "put", put)
+    monkeypatch.setattr(state_file, "put_bytes", put)
     for _n in range(4):
         assert TaskStore(path).unread
     assert len(list(alice_home().glob("tasks.damaged-*"))) == 1
     assert state_file.untold(alice_home()) == []  # ALICE doesn't go on with anything yet
-    monkeypatch.setattr(state_file, "put", real)
+    monkeypatch.setattr(state_file, "put_bytes", real)
     assert len(TaskStore(path).tasks) == 2
     assert len(list(alice_home().glob("tasks.damaged-*"))) == 1 == len(state_file.untold(alice_home()))
 
@@ -182,7 +182,7 @@ def test_a_list_that_can_not_be_written_makes_one_copy_not_one_a_tick(monkeypatc
 @pytest.mark.parametrize("at", ["note", "list", "done"])
 def test_alice_ends_in_the_middle_of_it_and_the_user_still_hears_of_it(monkeypatch, at):
     path = damaged()
-    real, calls = state_file.put, []
+    real, calls = state_file.put_bytes, []
 
     def put(p, rows, over=None):
         calls.append(p.name)
@@ -191,7 +191,7 @@ def test_alice_ends_in_the_middle_of_it_and_the_user_still_hears_of_it(monkeypat
         real(p, rows, over)
 
     with monkeypatch.context() as m:
-        m.setattr(state_file, "put", put)
+        m.setattr(state_file, "put_bytes", put)
         with pytest.raises(KeyboardInterrupt):
             TaskStore(path)
     assert len(TaskStore(path).tasks) == 2

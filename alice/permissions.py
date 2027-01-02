@@ -500,6 +500,10 @@ class Permissions:
 
     def doubt(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> bool:
         """May a rule that can't be read be about this call? Then the user is asked, and nobody else (only_user)."""
+        from alice.selftools import limits_lost
+
+        if limits_lost(tool):
+            return True
         try:
             risk = tool.risk_for(args)
             files = self.files(ctx)

@@ -47,6 +47,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
+from alice import state_file
 from alice.sync import items
 from alice.sync import memory as mem
 
@@ -55,6 +56,7 @@ log = logging.getLogger(__name__)
 VERSION = 1
 PROV = "prov."
 ENV = "env."
+PREFS = "logins-prefs.json"
 MAX_LOGIN = 64 * 1024
 MAX_LOGINS = 200
 VAULTS = ("cloud", "devices")
@@ -384,57 +386,110 @@ def read_prefs(home: Path) -> dict[str, Any]:
     """What the user chose on this PC (Settings → Connections → Cloud and phone):
     {"moves": {name: {"where", "at"}}, "env": [NAME...], "env_off": [NAME...]}. env: keys marked by name; env_off: keys
     switched off by name, which stay off under a yes to every key (marked()). Written only by the page (set_where,
-    set_env, take_every_key), read by the sync."""
-    p = _load(home / "logins-prefs.json")
+    set_env, take_every_key), read by the sync. lost: the file was damaged, so choices are missing until the user chooses
+    again: no key goes to the cloud that isn't marked by name, and a new sign-in stays on devices. held: keys that are in
+    the cloud and of which the choice is missing; they are left as they are there. Raises state_file.Closed."""
+    rows = state_file.load(home / PREFS, entry, form=state_file.DICT, home=home.parent, mark=_lost)
+    if rows is None:
+        raise state_file.Closed(home / PREFS)
+    return _prefs(home, rows)
+
+
+def entry(row: Any) -> tuple[str, Any]:
+    k, v = row
+    if k == "v" and v != VERSION or k == "moves" and not (isinstance(v, dict) and all(isinstance(m, dict) for m in v.values())) \
+            or k in ("env", "env_off") and not (isinstance(v, list) and all(isinstance(n, str) for n in v)):
+        raise ValueError("not a choice")
+    return k, v
+
+
+def _lost(rows: list[Any]) -> list[Any]:
+    return [*((k, v) for k, v in rows if k not in ("v", "lost")), ("lost", True), ("v", VERSION)]
+
+
+def _prefs(home: Path, rows: list[tuple[str, Any]]) -> dict[str, Any]:
+    p = dict(rows)
+    lost = bool(p.get("lost")) or p.get("v") != VERSION and (home / PREFS).exists()
     moves = p.get("moves") if isinstance(p.get("moves"), dict) else {}
+    there = _load(home / "logins.json").get("env") if lost else None
+    sent = there if isinstance(there, dict) else {}
     env, off = (p[k] if isinstance(p.get(k), list) else [] for k in ("env", "env_off"))
     return {"moves": {k: v for k, v in moves.items() if login_name_ok(k) and isinstance(v, dict)
                       and v.get("where") in VAULTS and isinstance(v.get("at"), (int, float))},
             "env": sorted({n for n in env if env_name_ok(n)}),
-            "env_off": sorted({n for n in off if env_name_ok(n)} - set(env))}
+            "env_off": sorted({n for n in off if env_name_ok(n)} - set(env)),
+            **({"lost": True, "held": sorted({n for n in sent if env_name_ok(n)} - {*env, *off})} if lost else {})}
 
 
 def marked(prefs: dict[str, Any], have: Iterable[str], every: bool) -> list[str]:
     """The keys that are for the cloud: the ones marked by name and, after a yes to every key (every:
     migration.all_keys), each key this PC has (have) that wasn't switched off since. The page and the sync both ask
     here."""
-    names = set(prefs["env"])
-    if every:
+    names = {*prefs["env"], *prefs.get("held", ())}
+    if every and not prefs.get("lost"):
         names |= {n for n in have if env_name_ok(n)} - set(prefs["env_off"])
     return sorted(names)
 
 
-def _save_prefs(home: Path, prefs: dict[str, Any]) -> None:
-    _save(home / "logins-prefs.json", {"v": VERSION, **prefs}, False)
+def _change_prefs(home: Path, to: Callable[[dict[str, Any]], None]) -> None:
+    """to() changes what it is given. Raises state_file.Closed."""
+    def rows(old: list[tuple[str, Any]]) -> list[Any]:
+        prefs = _prefs(home, old)
+        to(prefs)
+        prefs.pop("held", None)  # worked out anew at each look
+        return sorted({"v": VERSION, **prefs}.items())
+
+    state_file.change(home / PREFS, entry, rows, form=state_file.DICT, home=home.parent, mark=_lost)
+
+
+def give(home: Path, logins: dict[str, str], keys: set[str], have: Iterable[str], every: bool) -> None:
+    """The user said in one go where each sign-in goes, and which keys may go to the cloud. have: the keys of this PC that they
+    saw; every: as in marked(). In one change, so that a file damaged right now takes nothing for a yes."""
+    if not all(login_name_ok(n) and w in VAULTS for n, w in logins.items()):
+        raise ValueError("bad login or place")
+    if not all(env_name_ok(n) for n in keys):
+        raise ValueError("this key can't go to the cloud")
+    now, seen = time.time(), {n for n in have if env_name_ok(n)}
+
+    def to(prefs: dict[str, Any]) -> None:
+        # On, and not ticked now: goes off. When choices were lost, each one that isn't ticked: nobody knows which were off.
+        off = set(marked(prefs, seen, every)) | (seen if prefs.pop("lost", None) else set())
+        prefs["moves"].update({n: {"where": w, "at": now} for n, w in logins.items()})
+        prefs["env"] = sorted((set(prefs["env"]) - off) | keys)
+        prefs["env_off"] = sorted((set(prefs["env_off"]) | off) - keys)
+
+    _change_prefs(home, to)
 
 
 def set_where(home: Path, name: str, where: str, now: float | None = None) -> None:
     """Keep a login in the cloud vault or on devices only; the next pass moves it."""
     if not login_name_ok(name) or where not in VAULTS:
         raise ValueError("bad login or place")
-    prefs = read_prefs(home)
-    prefs["moves"][name] = {"where": where, "at": time.time() if now is None else now}
-    _save_prefs(home, prefs)
+    _change_prefs(home, lambda prefs: prefs["moves"].update({name: {"where": where, "at": time.time() if now is None else now}}))
 
 
 def set_env(home: Path, name: str, on: bool) -> None:
     """Mark (or unmark) a .env key for the cloud."""
     if not env_name_ok(name):
         raise ValueError("this key can't go to the cloud")
-    prefs = read_prefs(home)
-    prefs["env"] = sorted(set(prefs["env"]) - {name} | ({name} if on else set()))
-    prefs["env_off"] = sorted(set(prefs["env_off"]) - {name} | (set() if on else {name}))
-    _save_prefs(home, prefs)
+
+    def to(prefs: dict[str, Any]) -> None:
+        prefs["env"] = sorted(set(prefs["env"]) - {name} | ({name} if on else set()))
+        prefs["env_off"] = sorted(set(prefs["env_off"]) - {name} | (set() if on else {name}))
+
+    _change_prefs(home, to)
 
 
 def take_every_key(home: Path, new_account: bool) -> None:
     """Before a yes to every key: none is switched off any more. new_account: this account was never told where the
     sign-ins go, so what was chosen for them in another account doesn't count here."""
-    prefs = read_prefs(home)
-    prefs["env_off"] = []
-    if new_account:
-        prefs["moves"] = {}
-    _save_prefs(home, prefs)
+    def to(prefs: dict[str, Any]) -> None:
+        prefs["env_off"] = []
+        prefs.pop("lost", None)
+        if new_account:
+            prefs["moves"] = {}
+
+    _change_prefs(home, to)
 
 
 # ---------------------------------------------------------------------------------------------------------- a pass
@@ -551,7 +606,10 @@ class LoginSync:
                 synced.pop(name, None)
                 report.deleted_here.append(name)
                 return
-            where = move["where"] if move else (r.where if r is not None else self.new)
+            # r is a deleted one here: where it was says nothing of a new sign-in when the choices are lost
+            where = move["where"] if move else "devices" if prefs.get("lost") else r.where if r is not None else self.new
+            if where not in ios and prefs.get("lost"):
+                return  # the user may have chosen to keep it here
             if where not in ios:
                 where = "cloud"
             _put(ios[where], name, mine, self.side, now)
@@ -629,6 +687,8 @@ class LoginSync:
                 if name in sent:
                     gone.add(name)  # no longer in this PC's .env
                 continue
+            if name in prefs.get("held", ()):
+                continue  # whether it is still meant to go there isn't known
             sha = _sha(value.encode())
             if sent.get(name) != sha or taken_out(name):
                 items.write_json(io, ENV + name, {"v": VERSION, "name": name, "value": value, "at": now,
@@ -733,4 +793,4 @@ def overview(ios: dict[str, items.VaultIO], folder: Path, home: Path, env_keys: 
     on = set(marked(prefs, env_keys, every_key))
     env = [{"name": k, "marked": k in on, "in_cloud": k in in_cloud}
            for k in sorted(set(env_keys) | in_cloud | on) if env_name_ok(k)]
-    return {"logins": logins, "env": env}
+    return {"logins": logins, "env": env, "lost": bool(prefs.get("lost"))}

@@ -634,6 +634,7 @@ def handle_slash(text: str, agent: Agent, router: Router, ctx: ToolContext, cfg:
         if sid:
             try:
                 sess.delete_copies(sid)
+                sess.forget_name(sid, own=False)
                 sess.save(sid, agent.messages, ctx.cwd)
                 sess.archive_path(sid).unlink(missing_ok=True)
                 sess.checkpoints_path(sid).unlink(missing_ok=True)

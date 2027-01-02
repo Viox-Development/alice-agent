@@ -2761,7 +2761,7 @@ class Agent:
             if doubt and ans == "a":
                 self.permissions.allow_in_doubt(name, version)
             elif doubt and ans == "p":
-                self.ui.info(_("a permission rule can't be read, so nothing is saved for good; allowed just this once"), "warn")
+                self.ui.info(_("a permission rule or the limits of this tool can't be read, so nothing is saved for good; allowed just this once"), "warn")
             elif ans == "a":
                 self.permissions.always_allow.add(name)
             elif ans == "p" and self.cloud and risk not in (DANGER, SEND):
@@ -2785,7 +2785,7 @@ class Agent:
                 self._log_outward(tool, args, summary, "rejected")
                 self._note_denial()
                 if doubt and isinstance(self.ui, NullUI):
-                    return ToolResult("A file with the user's permission rules can't be read, and nobody is here to approve this "
+                    return ToolResult("A file with the user's permission rules or a tool's limits can't be read, and nobody is here to approve this "
                                       "call. Don't try the same thing in another form; say in your result that the file has to "
                                       "be corrected first.", is_error=True)
                 return ToolResult("The user denied this call. Don't try the same thing again; find another way or ask the user.",

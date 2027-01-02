@@ -68,8 +68,9 @@ sayfasından yeniden başlat.
 
 ## ALICE bir dosyanın bozuk olduğunu söylüyor
 
-Elektrik kesilince ya da disk dolunca zamanlanmış görevlerinin, kurallarının, uyandırmalarının, izlemelerinin veya diz
-tahtası notlarının dosyası bozulabilir. O zaman ALICE:
+Elektrik kesilince ya da disk dolunca ALICE'in senin için tuttuğu bir dosya bozulabilir: zamanlanmış görevler, kurallar,
+uyandırmalar, izlemeler, notlar, sohbet adları ve sabitlemeler, uygulama notları, akışlar, diz tahtası notları ya da bir
+sohbette Geri al için gerekenler. O zaman ALICE:
 
 - önce dosyayı kopyalar. Kopya `~/.alice` içinde, asıl dosyanın yanında durur, örneğin `tasks.damaged-20270102-093000.json`.
   Bu kopyayı hiç silmez;
@@ -83,6 +84,16 @@ Sohbetler de aynı şekilde korunur. Sohbet, bozulan yerden önceki mesajlarla d
 söyleyen bir satır çıkar (`~/.alice` içinde `sessions/….json.damaged-…`). İzin modu da kaybolduysa sen bir mod seçene
 kadar ALICE orada bir şey yapmadan önce sorar. Sohbeti silersen ya da boşaltırsan kopyaları da
 silinir.
+
+İki dosya bir şeyi korur. Bunlardan biri bozulursa eksik olan "hayır" sayılır:
+
+- **ALICE'in yazdığı araçların sınırları** (`selftools.json`): Sınırları kaybolan araç her kullanımdan önce sorar. Kapatılmış
+  olan da sorarak geri gelir. Yeniden sınır vermek için ALICE'e aracı kaldırtıp yeniden yazdır.
+- **Buluta neyin gidebileceği** (`sync/logins-prefs.json`): Adıyla açılmamış hiçbir anahtar oraya gitmez, orada olan olduğu gibi
+  kalır, yeni bir giriş yalnızca kendi cihazlarında kalır. Ayarlar → Bağlantılar → **Bulut ve telefon** sayfasında yeniden
+  seç.
+
+Sildiğin bir not ya da sohbet, bozuk kopyalardan da silinir.
 
 Dosya yalnızca o anda açılamıyorsa, örneğin başka bir program tutuyorsa, ALICE hiçbir şeyi değiştirmez ve yeniden dener.
 

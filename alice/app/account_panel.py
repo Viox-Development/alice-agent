@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from alice import state_file
 from alice.account import client as cl
 from alice.account import device
 from alice.i18n import _
@@ -201,6 +202,8 @@ class AccountPanel:
             return out
         except device.DeviceKeyError as e:
             return {"ok": False, "error": _("This PC's keys can't be read: {error}", error=e)}
+        except state_file.Closed as e:
+            return {"ok": False, "error": str(e)}
         finally:
             if not free:
                 self._h.doing.release()
@@ -365,11 +368,9 @@ class AccountPanel:
         ticked = {str(x) for x in d.get("logins") or []}
         every = migration.all_keys(home, c.account)
         try:
-            for name in lg.AuthDir(cliproxy.home() / "auths").list():
-                lg.set_where(home, name, "cloud" if name in ticked else "devices")
             keys = {str(x) for x in d.get("keys") or []}
-            for name in keys | set(lg.marked(lg.read_prefs(home), read_env(), every)):  # on, and not ticked now: goes off
-                lg.set_env(home, name, name in keys)
+            lg.give(home, {name: "cloud" if name in ticked else "devices" for name in lg.AuthDir(cliproxy.home() / "auths").list()},
+                    keys, read_env(), every)
         except ValueError as e:
             raise cl.AccountClientError(str(e)) from None
         # after a yes to every key, taking some back leaves the word for later ones; taking all back ends it
@@ -623,17 +624,24 @@ class AccountPanel:
         if action == "upload_start":
             migration.start(home, c.account, every_key=migration.all_keys(home, c.account))
         elif action == "upload_stop":
-            if migration.all_keys(home, c.account):  # the list goes on showing what is in the cloud by now
+            every = migration.all_keys(home, c.account)
+            migration.stop(home, c.account)  # first: whatever happens to the list below
+            if every:  # the list goes on showing what is in the cloud by now
                 from alice.config import read_env
                 from alice.sync import logins as lg
 
-                for name in lg.marked(lg.read_prefs(home), read_env(), True):
-                    lg.set_env(home, name, True)
-            migration.stop(home, c.account)
+                try:
+                    prefs = lg.read_prefs(home)
+                    for name in [] if prefs.get("lost") else lg.marked(prefs, read_env(), True):  # lost: no guess becomes a yes
+                        lg.set_env(home, name, True)
+                except Exception:  # noqa: BLE001 - it has stopped; only the list is less complete
+                    log.warning("the list of keys could not be written", exc_info=True)
         out: dict[str, Any] = {"state": migration.state(home, c.account)}
         if out["state"] == "on":
             out.update(migration.choices(home, c.account))
-            if migration.all_keys(home, c.account):
+            from alice.sync import logins as lg
+
+            if migration.all_keys(home, c.account) and not lg.read_prefs(home).get("lost"):
                 out["all_keys"] = True
         if action == "upload" and d.get("preview") is True:
             from alice.sync import items
