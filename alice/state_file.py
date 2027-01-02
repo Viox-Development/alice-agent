@@ -445,7 +445,7 @@ def blank(text: str, gone: Callable[[str], bool]) -> str:
             return m[0]
         return '""' if gone(value) else m[0]
 
-    return re.sub(r'"(?:[^"\\]|\\.)*("|$)', one, text, flags=re.S)
+    return re.sub(r'"(?:[^"\\]|\\.)*("|\\?$)', one, text, flags=re.S)
 
 
 def change_value(text: str, key: str, to: Callable[[Any], Any], cut: Callable[[str], str] = lambda _text: "{}") -> str:

@@ -662,6 +662,12 @@ def test_a_removed_app_note_takes_no_other_from_the_copy(indent):
     assert left.count('"one"') == 1 and all(w in left for w in ('"zz"', '"two"', '"thr', '"Excel"', '"c1"'))
 
 
+def test_a_large_piece_of_odd_text_is_looked_through_at_once():
+    piece = "\"" + "\\\"" * 40_000 + "\\"
+    began = time.monotonic()
+    assert state_file.blank(piece, lambda _w: True) == piece and time.monotonic() - began < 5  # it took 19 s
+
+
 def test_half_an_emoji_does_not_stop_a_delete():
     path = app_notes.path()
     path.parent.mkdir(parents=True, exist_ok=True)
