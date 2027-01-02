@@ -14,6 +14,7 @@ from alice.happened import Happening
 from alice.i18n import _
 from alice.providers.thinking import from_background
 from alice.tools import monitor
+from alice.tools.base import ToolContext
 from alice.watch_rules import END, PROBLEM
 
 COMMAND_TIME = 600.0  # s a command may take
@@ -118,6 +119,9 @@ class WakeHost:
         if not folder or not Path(folder).is_dir():  # `git clean` must not run in whatever folder ALICE was started in
             self.notify(_("A command failed"), f"{w.description or w.task}: " + _("the folder of its chat is gone, so it did not run"), w.sid, "warn")
             return
+        if self._denied(w.task, chat.ctx if chat is not None else ToolContext(cwd=Path(folder), config=self.state.cfg)):
+            self.notify(_("A command failed"), f"{w.description or w.task}: " + _("a permission rule forbids it now, so it did not run"), w.sid, "warn")
+            return
         self.wakes.running(w, 1)
         payload = {"wake": w.id, "events": [{k: v for k, v in h.row().items() if k not in ("key", "by")} for h in events]}
 
@@ -129,6 +133,14 @@ class WakeHost:
                     self.notify(_("A command failed"), f"{w.description or w.task}: {r.stderr or r.stdout or r.code}", w.sid, "warn")
 
         threading.Thread(target=run, daemon=True, name=f"alice-wake-command-{w.id}").start()
+
+    @staticmethod
+    def _denied(command: str, ctx: ToolContext) -> bool:
+        """A rule the user added after they approved it holds too."""
+        from alice.permissions import Permissions
+        from alice.tools.wake import TOOLS
+
+        return bool(Permissions().matching_rule(TOOLS[0], {"action": "add", "then": "command", "task": command}, ctx, "deny"))
 
     def _gone(self, sid: str) -> bool:
         return sid in self.state.deleted_sids or self.state._gone(sid)

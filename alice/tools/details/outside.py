@@ -556,7 +556,8 @@ while a game of its list runs (DCS, War Thunder), so '!flight' is 'not in such a
 - question: one yes/no question about the event for the fast model, for what no pattern can say. Asked last.
 then: chat (go on here; if you are busy, it waits for the end of the turn), new_chat (a task in its own chat, which reports \
 here), notify (only tell the user, no model at all; it comes at night and in a game too, unless hours or modes say otherwise), command (runs the shell command in task, as a hook does: in the chat's folder, outside \
-the sandbox, with the event as JSON on stdin; if it fails, the user is told). task is what you read then: write it so that it is clear weeks later.
+the sandbox, with the event as JSON on stdin; if it fails, the user is told; the permission \
+rules for run_command hold for it, also later, when it runs). task is what you read then: write it so that it is clear weeks later.
 It works once and ends, unless every=true. Then events within `pause` minutes become one, and more than `per_hour` wake-ups \
 in an hour, or four times as many in a day, pause it (not a command on a hook event): what you do may be what wakes you. Don't let a wake on commands start such a command itself. \
 A task it started (new_chat) does not wake it again.

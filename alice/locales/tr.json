@@ -4175,6 +4175,7 @@
  "a newer sign-in was started": "daha yeni bir giriş başlatıldı",
  "a number": "numara",
  "a number, like 30": "bir sayı, örneğin 30",
+ "a permission rule forbids it now, so it did not run": "bir izin kuralı artık bunu yasaklıyor, bu yüzden çalışmadı",
  "a project can have at most {n} agents": "bir projede en çok {n} ajan olur",
  "a pull request looks like owner/repo#12": "pull request şöyle yazılır: sahip/depo#12",
  "a rule": "kural",

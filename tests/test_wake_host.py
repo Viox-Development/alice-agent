@@ -355,3 +355,88 @@ def test_a_command_on_a_hook_event_runs_as_often_as_a_hook(tmp_path):
         e.look()
     assert ran.count("hook") == 40 and ran.count("message") == 6 and f.status() == "circle"
     assert told[0][0] == "Paused: a command ran too often"
+
+
+# ------------------------------------------------------------------ permission rules
+@pytest.fixture
+def rules(state, monkeypatch):
+    """The user's rules in config.toml, and a question to the permissions about a wake call."""
+    from alice.permissions import Permissions
+    from alice.tools.wake import WakeTool
+
+    monkeypatch.setitem(state.ctx.config.data, "permissions", {"deny": ["run_command(*rm -rf*)"], "ask": ["run_command(git push*)"]})
+    return lambda args, mode="auto": Permissions(mode).decide(WakeTool(), args, state.ctx)
+
+
+@pytest.mark.parametrize("mode", ["auto", "ask", "yolo"])
+def test_a_denied_command_cannot_be_set_up_or_turned_on_again(state, rules, mode):
+    add = {"action": "add", "on": "hook", "target": "Stop", "then": "command"}
+    assert rules({**add, "task": "rm -rf x"}, mode) == "deny"
+    assert rules({**add, "task": "cd x && rm -rf ."}, mode) == "deny"
+    assert rules({**add, "task": "ruff check ."}, mode) == ("allow" if mode == "yolo" else "ask")
+    saved = state.wakes.wakes.add(Wake("command", "rm -rf x", then="command", sid=state.sid))
+    assert rules({"action": "resume", "id": saved.id}, mode) == "deny"
+    assert rules({"action": "pause", "id": saved.id}, mode) != "deny" and rules({"action": "remove", "id": saved.id}, mode) != "deny"
+
+
+def test_plain_words_are_no_command(state, rules):
+    for then in ("chat", "new_chat", "notify"):
+        args = {"action": "add", "on": "command", "then": then, "task": "Tell me why rm -rf x was in the log"}
+        assert rules(args, "yolo") == "allow" and rules(args) != "deny"
+    w = state.wakes.wakes.add(Wake("command", "Look who ran rm -rf x", sid=state.sid))
+    assert rules({"action": "resume", "id": w.id}, "yolo") == "allow"
+
+
+def test_an_ask_rule_for_commands_asks_here_too(state, rules):
+    from alice.permissions import Permissions
+    from alice.tools.wake import WakeTool
+
+    push = {"action": "add", "on": "command", "then": "command", "task": "git push"}
+    assert rules(push) == "ask"
+    state.ctx.config.data["permissions"]["allow"] = ["wake(*)"]  # without the ask rule this one would open it
+    assert rules(push) == "ask" and rules({**push, "task": "git status"}) == "allow"
+    assert Permissions().matching_rule(WakeTool(), push, state.ctx, "ask") == "run_command(git push*)"
+
+
+def test_a_rule_added_later_stops_a_saved_command(state, rules, monkeypatch):
+    told, ran = [], []
+    state.wakes.notify = lambda *a: told.append(a[1])
+    monkeypatch.setattr("alice.hooks.Hooks.run", lambda self, *a, **k: ran.append(self.hooks[0].command) or [])
+    w = Wake("command", "make clean", then="command", sid=state.sid)
+    state.wakes.act(w, [], "x")
+    until(lambda: ran)
+    state.ctx.config.data["permissions"]["deny"].append("run_command(make clean*)")
+    assert state.wakes.act(w, [], "x") == ""
+    time.sleep(0.1)
+    assert ran == ["make clean"] and "a permission rule forbids it now" in told[0]
+    monkeypatch.setattr(state, "find_chat", lambda sid: None)  # its chat is closed
+    monkeypatch.setattr(sess, "load_cwd", lambda sid: str(state.ctx.cwd))
+    state.wakes.act(w, [], "x")
+    time.sleep(0.1)
+    assert len(ran) == 1 and len(told) == 2
+
+
+def test_a_command_that_writes_her_own_settings_counts_as_such(state):
+    from alice.permissions import _own_safety
+    from alice.tools.wake import WakeTool
+
+    for name in ("hooks.toml", "config.toml", ".env"):
+        args = {"action": "add", "on": "command", "then": "command", "task": f"echo x >> ~/.alice/{name}"}
+        assert _own_safety(WakeTool(), args, state.ctx)
+        saved = state.wakes.wakes.add(Wake("command", args["task"], then="command", sid=state.sid))
+        assert _own_safety(WakeTool(), {"action": "resume", "id": saved.id}, state.ctx)
+        assert not _own_safety(WakeTool(), {**args, "then": "chat"}, state.ctx)
+    assert not _own_safety(WakeTool(), {"action": "add", "then": "command", "task": "ruff check ."}, state.ctx)
+
+
+def test_after_outside_content_such_a_command_is_asked_about_whatever_was_allowed_before(state):
+    from alice.permissions import Permissions
+    from alice.tools.wake import WakeTool
+
+    state.ctx.config.data["permissions"] = {"allow": ["wake"]}
+    guard.mark(state.ctx, "web page")
+    try:
+        assert Permissions("auto").decide(WakeTool(), {"action": "add", "on": "command", "then": "command", "task": "git status"}, state.ctx) == "ask"
+    finally:
+        guard.clear(state.ctx)
+        state.ctx.config.data.pop("permissions")
