@@ -27,6 +27,7 @@ from alice import leave
 from evals.screen import apart, jobs, score
 from evals.screen.cases import JOBS, Job
 from evals.screen.standin import HABITS
+from tests.temp_folders import clear
 
 LISTS = (jobs, apart)  # importing them fills JOBS
 BASELINE = Path(__file__).with_name("baseline")  # <habit>.json: how GitHub's Windows did last, for the pull requests
@@ -352,4 +353,5 @@ if __name__ == "__main__":
     sys.stdout.reconfigure(encoding="utf-8")  # type: ignore[union-attr]
     code = main()
     sys.stdout.flush()
+    clear()
     leave.at_once(code)  # ALICE's own threads don't end by themselves
