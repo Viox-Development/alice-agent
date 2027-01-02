@@ -244,6 +244,15 @@ def test_another_alice_that_still_runs_keeps_its_watches(workdir, monkeypatch):
     assert not watch_store.held_elsewhere(row)
 
 
+def test_a_broken_store_does_not_keep_the_app_from_starting(workdir):
+    chat = Chat(workdir)
+    watch_store.put({"id": 1, "sid": SID, "owner": ["x", "y"]})
+    watches = Watches(SimpleNamespace(cfg=chat.cfg, deliver=chat.deliver, _gone=lambda sid: False))
+    watches.start()
+    watches.stop()
+    assert mon.running(SID) == [] and mon._observers == []
+
+
 def test_a_store_that_cannot_be_read_is_not_written_over(workdir, monkeypatch):
     watch_store.put({"id": 1})
     watch_store.path().write_text("{broken", encoding="utf-8")

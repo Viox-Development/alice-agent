@@ -53,7 +53,10 @@ class Watches:
     def start(self) -> None:
         """When the real app starts, not in tests: nothing may go on there that an earlier test left behind."""
         self._off = monitor.observe(self.reported)
-        monitor.resume_saved(self.state.cfg, self.state.deliver, self.state._gone)
+        try:
+            monitor.resume_saved(self.state.cfg, self.state.deliver, self.state._gone)
+        except Exception:  # noqa: BLE001 - a broken watches.json must not keep ALICE from starting
+            log.exception("the saved watches could not go on")
 
     def stop(self) -> None:
         monitor.pause_all()
