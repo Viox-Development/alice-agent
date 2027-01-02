@@ -287,7 +287,7 @@ class Hooks:
 
     def has(self, event: str) -> bool:
         self._reload()  # A hook added from the UI or chat takes effect right away in the open chat too
-        return any(h.event == event for h in self.hooks)
+        return any(h.event == event and (not h.url or self.http_on) for h in self.hooks)
 
     def waits(self, event: str) -> bool:
         """Is there a hook for it that ALICE waits for?"""

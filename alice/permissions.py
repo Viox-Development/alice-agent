@@ -661,16 +661,19 @@ def _own_safety(tool: Any, args: dict[str, Any], ctx: ToolContext) -> bool:
     code = "\n".join(v for v in (args.get("command"), args.get("python"), args.get("stdin")) if isinstance(v, str) and v)
     if code:
         text = code.replace("\\", "/")
-        if m := _SETS_SETTING.search(text):
-            return "alice" in text.lower() and scope(m.group(1)) == HOST
+        alice = "alice" in text.lower()
+        if alice and any(scope(m.group(1)) == HOST for m in _SETS_SETTING.finditer(text)):
+            return True  # any of them: a harmless one in front must not hide the next
+        # A worktree of ALICE's is a project like any other, as long as the path doesn't climb out of it.
+        text = re.sub(r"(?i)\.alice/worktrees/(?!\S*\.\.)", "", text)
         names = "|".join(re.escape(n) for n in _SAFETY_FILES)
-        named = re.search(rf"(?i)(?<![\w.-])({names})(?![\w-])", text)
+        named = re.search(rf"(?i)(?<![\w.-])({names})(?![\w-]|\.\w)", text)
         if named and not re.search(r"(?i)\.alice\b|\balice_home\b", text):
             try:  # `echo x >> hooks.toml` in the folder itself (a worktree below it is a project like any other)
                 named = Path(ctx.resolve(str(args.get("cwd") or "."))).resolve() == alice_home().resolve()
             except (OSError, ValueError):
                 named = None
-        return bool(named or _SETS_IN_CODE.search(text)) and not _read_only_run(args, ctx)
+        return bool(named or alice and _SETS_IN_CODE.search(text)) and not _read_only_run(args, ctx)
     try:
         own = alice_home().resolve()
         return any(Path(ctx.resolve(p)).name.lower() in _SAFETY_FILES and (

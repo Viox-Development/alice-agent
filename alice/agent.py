@@ -2628,7 +2628,7 @@ class Agent:
     def _parallel_ok(self, prep: tuple[Tool, dict[str, Any], str]) -> bool:
         tool, args, _summary = prep
         # Hooks must run in order for every call: the parallel path skips _execute, and _prepare leaves PreToolUse out.
-        if self.hooks.has("PreToolUse") or self.hooks.waits("PostToolUse"):
+        if self.hooks.has("PreToolUse") or self.hooks.waits("PostToolUse"):  # has: also one that only sends the event
             return False
         try:
             return bool(tool.parallel_for(self.ctx, args)) and self.permissions.decide(tool, args, self.ctx) == "allow"

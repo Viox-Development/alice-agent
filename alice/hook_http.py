@@ -23,15 +23,20 @@ import itertools
 import json
 import os
 import re
+import threading
 import urllib.error
 import urllib.request
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from typing import Any
 from urllib.parse import urlsplit
+
+from alice.filelock import file_lock
 
 FIELDS = ("tool", "cwd", "args", "result", "is_error", "prompt", "reply", "kind", "id", "name", "ok", "code", "secs", "status",
           "summary", "risk", "session", "messages")
 FORMATS = ("json", "text", "discord")
+_keeping = threading.Lock()
 MAX_TEXT = 2000  # characters of one value
 MAX_ITEMS = 50
 _NAME = re.compile(r"\$\{([A-Za-z_][A-Za-z0-9_]*)\}")
@@ -64,7 +69,7 @@ def _check(url: str) -> None:
         host, _port = u.hostname or "", u.port
     except ValueError:
         raise ValueError("the address is not valid") from None  # never with the address in it
-    if re.search(r"[\s\x00-\x1f\x7f]", url) or not host:
+    if re.search(r"[\s\x00-\x1f\x7f\"']", url) or not host:
         raise ValueError("the address is not valid")
     if u.username is not None or u.password is not None:
         raise ValueError("put no name or password in the address")
@@ -101,6 +106,17 @@ def check(url: str, fields: Iterable[str], form: str) -> None:
             raise ValueError(f"unknown field: {f} (fields: {', '.join(FIELDS)}; args.path for one argument)")
 
 
+@contextmanager
+def saving() -> Iterator[None]:
+    """Hold this from keep() until the hook is saved. Two windows saving at once must not take the same name (one hook
+    would send to the other's address) or clear a name the other is about to use."""
+    from alice.config import alice_home
+
+    alice_home().mkdir(parents=True, exist_ok=True)
+    with _keeping, file_lock(alice_home() / "hook-urls.lock"):
+        yield
+
+
 def keep(url: str) -> str:
     """Put an address typed in Settings into ~/.alice/.env and give back the ${NAME} to save: hooks.toml can be read by
     the model and is easily shared, .env is neither."""
@@ -115,6 +131,15 @@ def keep(url: str) -> str:
         name = next(f"HOOK_URL_{n}" for n in itertools.count(1) if f"HOOK_URL_{n}" not in saved | dict(os.environ))
         set_env_value(name, url)
     return f"${{{name}}}"
+
+
+def forget_unused(urls: Iterable[str]) -> None:
+    """Clear the addresses keep() saved that no hook uses any more. Not right when a hook is deleted: Undo needs it."""
+    from alice.config import read_env, set_env_value
+
+    used = {n for url in urls for n in _NAME.findall(url)}
+    for name in [k for k in read_env() if re.fullmatch(r"HOOK_URL_\d+", k) and k not in used]:
+        set_env_value(name, "")
 
 
 def label(url: str) -> str:

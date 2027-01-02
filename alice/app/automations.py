@@ -118,7 +118,7 @@ class Automations:
         from alice import hook_http
         from alice import hooks as hk
 
-        cfg_rows = hk._parse(dict(((getattr(self.cfg, "data", None) or {}).get("hooks")) or {}))
+        cfg_rows = self._config_hooks()
         row = lambda h, i: {"index": i, "event": h.event, "matcher": h.matcher, "command": h.label,  # noqa: E731
                             "timeout": h.timeout, "fixed": i < 0, "background": not h.waited, "last": h.last(),
                             "fields": list(h.fields), "http": bool(h.url)}
@@ -127,17 +127,31 @@ class Automations:
                 "hook_events": list(hk.EVENTS), "hook_background": [e for e in hk.EVENTS if e not in (*hk.CAN_BLOCK, *hk.TELLS)],
                 "hooks_path": str(hk.hooks_path())}
 
+    def _config_hooks(self) -> list[Any]:
+        from alice import hooks as hk
+
+        return hk._parse(dict(((getattr(self.cfg, "data", None) or {}).get("hooks")) or {}))
+
     def _hook_add(self, d: dict[str, Any]) -> dict[str, Any]:
         from alice import hook_http
         from alice import hooks as hk
 
         url, fields, form = str(d.get("url") or "").strip(), _fields(d.get("fields")), str(d.get("format") or "json")
-        if url:
-            hook_http.check(url, fields, form)
-            url = hook_http.keep(url)
-        hk.add_hook(str(d.get("event", "")), str(d.get("command", "")), str(d.get("matcher", "")),
-                    float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"), _at(d),
-                    d.get("background") is True, url, fields, form)
+
+        def add(address: str) -> None:
+            hk.add_hook(str(d.get("event", "")), str(d.get("command", "")), str(d.get("matcher", "")),
+                        float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"), _at(d),
+                        d.get("background") is True, address, fields, form)
+
+        if not url:
+            add("")
+            return {"ok": True}
+        hook_http.check(url, fields, form)
+        with hook_http.saving():
+            try:
+                add(hook_http.keep(url))
+            finally:  # a hook that was refused, and the ones deleted before, leave no address behind
+                hook_http.forget_unused(h.url for h in hk.file_hooks() + self._config_hooks())
         return {"ok": True}
 
     def _hook_rm(self, d: dict[str, Any]) -> dict[str, Any]:

@@ -142,7 +142,7 @@ def test_the_address_can_come_from_the_env_file(server, monkeypatch):
 @pytest.mark.parametrize(("url", "why"), [
     ("http://example.com/x", "https://"), ("ftp://example.com", "https://"), ("file:///etc/passwd", "not valid"),
     ("https://", "not valid"), ("https://a b.com", "not valid"), ("https://me:pw@example.com", "password"),
-    ("https://[bad", "not valid"), ("https://x.dev:port/", "not valid"), ("http://10.evil.com", "https://"),
+    ("https://[bad", "not valid"), ("https://x.dev/it's", "not valid"), ("https://x.dev:port/", "not valid"), ("http://10.evil.com", "https://"),
     ("http://127.0.0.1.evil.com", "https://"), ("  ", "empty")])
 def test_addresses_that_are_refused(url, why):
     with pytest.raises(ValueError, match=why):
@@ -169,6 +169,30 @@ def test_it_never_blocks_and_survives_the_file():
     assert hk._parse({"Stop": [{"type": "http", "command": "calc"}]}) == []  # no address: not a command instead
     (h,) = hk._parse({"Stop": [{"type": "http", "url": SECRET, "fields": "name"}]})
     assert h.fields == ("name",)
+
+
+def test_two_windows_saving_at_once_keep_both_addresses():
+    a = Automations(None, NS(data={}))
+    threads = [threading.Thread(target=a.action, args=("hook_add", {"event": "TaskEnd", "url": f"https://x.dev/{n}"}))
+               for n in range(8)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join(30)
+    hooks = hk.file_hooks()
+    assert {hh._filled(h.url) for h in hooks} == {f"https://x.dev/{n}" for n in range(8)}
+    a.action("hook_rm", {"index": 0})
+    assert len(read_env()) == 8  # Undo still needs it
+    assert a.action("hook_add", {"event": "TaskEnd", "url": "https://x.dev/new"})["ok"] and len(read_env()) == 8
+
+
+def test_a_hook_that_is_turned_off_costs_nothing(workdir):
+    agent, _, _ = make_agent(workdir)
+    agent.tools["peek"].parallel_safe = True
+    prep = (agent.tools["peek"], {"path": "a"}, "peek")
+    for cfg, free in ((None, True), (ON, False)):
+        agent.hooks = hk.Hooks([hk.Hook("PreToolUse", "", url=SECRET)], cfg=cfg)
+        assert agent._parallel_ok(prep) is free
 
 
 def test_a_hook_written_wrong_by_hand_says_so_and_sends_nothing(server):
@@ -221,6 +245,8 @@ def test_settings_add_show_and_undo(server):
     assert hk.file_hooks()[0].url == "${HOOK_URL_1}"
     assert hh.keep(SECRET) == "${HOOK_URL_1}" and hh.keep(server.url) == "${HOOK_URL_2}" and hh.keep("${X}") == "${X}"
     assert not a.action("hook_add", {**add, "url": "http://example.com"})["ok"]
+    assert not a.action("hook_add", {**add, "url": "https://x.dev/1", "matcher": "("})["ok"]
+    assert set(read_env()) == {"HOOK_URL_1"}  # the refused one left nothing behind
     hk.add_hook("TaskEnd", "", url=server.url, fields=("name",))
     assert a.action("hook_test", {"index": 1}) == {"ok": True, "code": 0, "stdout": "", "stderr": ""}
     assert json.loads(server.got[0][2])["name"] == "pytest -q"
