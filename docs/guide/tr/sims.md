@@ -40,6 +40,8 @@ izler. Yerini değiştirdiysen söyle: `alice vision region X Y GENİŞLİK YÜK
 
 * "İniş listesi" adım adım okur, tamam deyince devam eder. Kendi listelerin `~/.alice/checklists/` klasörüne, her adım
   bir `-` satırı olacak şekilde `.md` dosyası olarak girer.
+* Listeler F-16C'nin. DCS'te F/A-18C uçururken motor çalıştırma, kalkış, iniş ve iniş sonrası için Hornet'in kendi
+  listelerini okur. Kendi Hornet listelerin `~/.alice/checklists/fa18c/` klasörüne girer.
 * "Dizliği hazırla" frekansları, noktaları ve brifingi yazar. "Not al: tanker 251.0" uçuşta bir satır ekler.
 
 ## Sesli komutlar (DCS)

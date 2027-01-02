@@ -72,7 +72,7 @@ include = ["alice*"]
 
 [tool.setuptools.package-data]
 "alice.app" = ["static/*"]
-"alice.sims" = ["*.lua", "checklists/*.md", "checklists/en/*.md"]
+"alice.sims" = ["*.lua", "checklists/**/*.md"]
 "alice.connect" = ["builtin/*.toml"]
 "alice" = ["apps.toml", "locales/*.json", "locales/*.toml", "extension/**/*"]
 "alice.providers" = ["data/*.json"]
