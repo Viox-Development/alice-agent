@@ -82,6 +82,8 @@ def cleanup(ctx: ToolContext) -> None:
     said = len(getattr(agent, "messages", None) or []) - 1
     if said > 0 and type(getattr(agent, "ui", None)) is not NullUI:  # a chat somebody wrote in, not a job of ALICE's
         hooks.tell(ctx, "SessionEnd", lambda: {"session": str(ctx.state.get("session_id") or ""), "messages": said})
+    if callable(off := ctx.state.pop("watch_hooks_off", None)):
+        off()
     shell.cleanup(ctx)
     st = ctx.state.pop("core_store", None)
     if st is not None:

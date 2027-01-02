@@ -781,6 +781,8 @@ it can't replace a hook. For how you should behave or write use standing_rule, f
 These only tell the hook something. Nobody waits for it and what it prints is not used, so they can't block:
 - TaskEnd: a background command, a standing task or a task in its own chat has ended. stdin has kind, name, ok, result.
 - SubagentStop: a subagent has ended. stdin has id, name, status and result.
+- Watch: a watch you started with monitor reports something. stdin has name, level (problem, progress, seen or end), ended \
+and result.
 - PermissionRequest: the user gets a permission question, a subagent's too. stdin has tool, summary and risk.
 - SessionEnd: a chat is closed, also when ALICE quits. It can open again later and end again. Your own jobs don't count.
 

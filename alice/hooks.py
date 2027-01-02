@@ -19,6 +19,7 @@ Events:
 Events that only tell you something; ALICE doesn't wait for these hooks and doesn't read what they print:
   TaskEnd           a background command, a standing task or a task in its own chat has ended
   SubagentStop      a subagent has ended
+  Watch             a watch (the monitor tool) reports something
   PermissionRequest ALICE is about to ask for permission (matcher: the tool)
   SessionEnd        a chat is closed
 
@@ -67,7 +68,7 @@ from alice.i18n import _
 
 log = logging.getLogger(__name__)
 CAN_BLOCK = ("UserPromptSubmit", "PreToolUse", "Stop")
-TELLS = ("TaskEnd", "SubagentStop", "PermissionRequest", "SessionEnd")  # never waited for
+TELLS = ("TaskEnd", "SubagentStop", "Watch", "PermissionRequest", "SessionEnd")  # never waited for
 EVENTS = ("SessionStart", "UserPromptSubmit", "PreToolUse", "PostToolUse", "Stop", *TELLS)
 BLOCK = 2  # Same as Claude Code: 2 = block / give feedback
 
@@ -465,6 +466,8 @@ def sample(event: str) -> tuple[dict[str, Any], str]:
     edit: dict[str, Any] = {"args": {"path": "ornek.py"}, "result": "", "prompt": "deneme"}
     extra = {"TaskEnd": {"kind": "command", "name": "pytest -q", "ok": True, "code": 0, "secs": 90, "result": "3 passed"},
              "SubagentStop": {"id": "a1", "name": "review", "status": "done", "secs": 90, "result": "no bugs found"},
+             "Watch": {"id": 1, "kind": "file", "name": "train.log", "note": "", "level": "problem", "ended": False,
+                       "result": "[Watch #1] file train.log: PROBLEM: no new output for 8 min."},
              "PermissionRequest": {"summary": "ornek.py", "risk": "write"}, "SessionEnd": {"messages": 4}}
     return extra.get(event, edit), "edit_file" if event not in TELLS or event == "PermissionRequest" else ""
 
@@ -476,6 +479,12 @@ def part(text: str, limit: int, end: bool = False) -> str:
     words = re.split(r"(\s+)", text[-limit - 1:] if end else text[:limit + 1])
     kept = words[1:] if end else words[:-1]
     return "".join(kept).strip() or "…"
+
+
+def watched(report: Any, ctx: Any) -> None:
+    """A report of a watch (alice/tools/monitor.py, observe) for the chat of this context."""
+    tell(ctx, "Watch", lambda: {"id": report.watch, "kind": report.kind, "name": part(report.target, 300), "note": report.note,
+                                "level": report.level, "ended": report.ended, "result": part(report.text, 3000)})
 
 
 def asking(ui: Any, name: str, summary: str, risk: str) -> None:

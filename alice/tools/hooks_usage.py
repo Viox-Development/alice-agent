@@ -15,7 +15,7 @@ class HooksTool(Tool):
         "Events: PostToolUse (after a tool; exit code 2 = stderr fed back to you), PreToolUse (before a tool; 2 = "
         "block), Stop (when the answer ends; 2 = continue), UserPromptSubmit (on every message; stdout is added to "
         "the message), SessionStart (on the first message; stdout is added to the context). Only told, never waited for: TaskEnd, SubagentStop, "
-        "PermissionRequest, SessionEnd. matcher: tool name regex "
+        "Watch, PermissionRequest, SessionEnd. matcher: tool name regex "
         "(e.g. 'edit_file|write_file|multi_edit'). The command can use $ALICE_TOOL_PATH (the tool's path argument), "
         "$ALICE_TOOL, $ALICE_CWD; the event JSON comes on stdin.\n"
         "action: list | add | remove (index) | test (index: run it once with a sample event). A hook is permanent and "
@@ -24,7 +24,8 @@ class HooksTool(Tool):
         "action": {"type": "string", "enum": ["list", "add", "remove", "test"], "description": "The operation to "
                                                                                                "perform."},
         "event": {"type": "string", "enum": ["PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit",
-                                              "SessionStart", "TaskEnd", "SubagentStop", "PermissionRequest", "SessionEnd"],
+                                              "SessionStart", "TaskEnd", "SubagentStop", "Watch", "PermissionRequest",
+                                              "SessionEnd"],
                   "description": "add: the moment the hook runs."},
         "command": {"type": "string", "description": "Shell command to run. If a PostToolUse command writes "
                                                      "{\"updatedToolOutput\": \"...\"} to stdout, the tool output is "

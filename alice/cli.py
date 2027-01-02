@@ -366,6 +366,10 @@ def build(cfg: Config, cwd: Path, mode: str, verbose: bool = False) -> tuple[Age
     agent = ui.agent = Agent(cfg, router, all_tools(cfg, ctx.emit), ctx, Permissions(mode), ui, decider)
     kasa.attach(agent, "yazı")
     attach_mcp(agent, ctx, emit=lambda s: console.print(f"[dim]  {s}[/]"))
+    from alice import hooks
+    from alice.tools import monitor
+
+    ctx.state["watch_hooks_off"] = monitor.observe(lambda r: None if r.sid else hooks.watched(r, ctx))  # cleanup() ends it
     return agent, router, ctx
 
 

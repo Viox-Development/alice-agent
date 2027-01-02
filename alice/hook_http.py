@@ -34,7 +34,7 @@ from urllib.parse import urlsplit
 from alice.filelock import file_lock
 
 FIELDS = ("tool", "cwd", "args", "result", "is_error", "prompt", "reply", "kind", "id", "name", "ok", "code", "secs", "status",
-          "summary", "risk", "session", "messages")
+          "summary", "risk", "level", "note", "ended", "session", "messages")
 FORMATS = ("json", "text", "discord")
 _keeping = threading.Lock()
 MAX_TEXT = 2000  # characters of one value

@@ -106,7 +106,7 @@ def run(state: Any, d: dict[str, Any]) -> tuple[int, dict[str, Any]]:
 def _idle(state: Any, sid: str) -> Any:
     """The chat if it is open; Refused while anything in it works, waits or is planned."""
     from alice import work
-    from alice.tools import shell
+    from alice.tools import monitor, shell
 
     if not moves.kept(sid) and state.find_chat(sid) is None:
         raise Refused(404, _("No such chat."), "no_chat")
@@ -116,7 +116,7 @@ def _idle(state: Any, sid: str) -> Any:
     chat = state.find_chat(sid)
     if chat is not None and chat.ui.pending:
         raise Refused(409, _("ALICE is waiting for your answer in this chat. Answer her first, then move it."), "asks")
-    if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)) or state.resumer.planned(sid):
+    if chat is not None and (chat.busy or chat.working or shell.pending(chat.ctx)) or state.resumer.planned(sid) or monitor.running(sid):
         raise Refused(409, _("ALICE is still working in this chat. Wait until she is done, or stop her."), "busy")
     return chat
 

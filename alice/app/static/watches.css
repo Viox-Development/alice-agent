@@ -1,0 +1,10 @@
+/* The card of watched jobs over the message box (watches.js), on the desktop and the phone. */
+.wt-box { margin: 0 auto var(--at-s-2); max-height: 30vh; overflow-y: auto; background: var(--at-card); border: 1px solid var(--at-line); }
+.wt-box[hidden] { display: none; }
+.wt-row .at-row-t > b { display: flex; align-items: center; gap: var(--at-s-2); font-weight: 500; }
+.wt-dot { width: 8px; height: 8px; flex: none; border-radius: 50%; background: var(--at-green); }
+.wt-row[data-state="silent"] .wt-dot, .wt-row[data-state="problem"] .wt-dot { background: var(--at-red); }
+.wt-row[data-state="silent"] .wt-state, .wt-row[data-state="problem"] .wt-state { color: var(--at-red); }
+.wt-row .at-mono { white-space: nowrap; overflow-wrap: normal; }
+.wt-row + .wt-row { border-top: 1px solid var(--at-line); }
+#dock:has(.buddy.above:not([hidden])) .wt-box { margin-right: 58px; }  /* the little one sits in that corner in a small window */

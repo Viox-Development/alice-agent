@@ -86,6 +86,30 @@ def test_a_finished_subagent_is_told(workdir, ear):
     assert told["id"] == sub.id and told["status"] == "done" and told["result"].endswith("did it")
 
 
+def test_a_report_of_a_watch_is_told(workdir, ear):
+    from alice import cli
+    from alice.app.watches import Watches
+    from alice.tools import monitor
+
+    w = monitor.Watcher(4, "file", "train.log", "", "the training", time.time() + 60)
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"]})
+    cfg.data["hooks"] = {"Watch": [{"command": ear.command}]}
+    agent, _, ctx = cli.build(cfg, workdir, "auto")
+    try:
+        w.tell(lambda t: None, "PROBLEM: no new output", "problem")
+        (told,) = ear("Watch")
+        assert told["name"] == "train.log" and told["level"] == "problem" and told["note"] == "the training"
+        assert told["result"] == "PROBLEM: no new output" and told["ended"] is False
+    finally:
+        tools.cleanup(ctx)
+    w.tell(lambda t: None, "again")  # the terminal is closed
+    # In the app the chat's own hooks run, and the config's when the chat isn't open.
+    for chat in (NS(agent=agent), None):
+        state = NS(cfg=cfg, find_chat=lambda sid, c=chat: c)
+        Watches(state).tell_hooks(monitor.Report("s1", 4, "file", "train.log", "", "seen", (), "epoch 2", True))
+    assert idle() and [r["result"] for r in ear("Watch", 3)] == ["PROBLEM: no new output", "epoch 2", "epoch 2"]
+
+
 def test_a_permission_question_is_told_before_it_is_asked(workdir, ear, monkeypatch):
     from alice.app.server import AppUI, EventBus
     from alice.cli import RichUI
@@ -380,7 +404,7 @@ def test_settings_show_the_last_run_and_keep_background(tmp_path, monkeypatch):
     for event in hk.TELLS:
         hk.add_hook(event, "x")
         assert a.action("hook_test", {"index": len(hk.file_hooks()) - 1})["ok"]
-    assert seen[0][0]["kind"] == "command" and [t for _p, t in seen] == ["", "", "edit_file", ""]
+    assert seen[0][0]["kind"] == "command" and [t for _p, t in seen] == ["", "", "", "edit_file", ""]
 
 
 def test_the_hooks_tool_lists_how_the_last_run_went(workdir):
