@@ -34,7 +34,7 @@ from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, parse_qsl, urlencode, urlparse
 
-from alice import __version__, guard, hosts, moves, places, todos, traces
+from alice import __version__, guard, happened, hosts, moves, places, todos, traces
 from alice import session as sess
 from alice.agent import CHECK_OK, Agent, _HiddenUI, parse_args, tool_is_off
 from alice.app import chat_pictures, once
@@ -931,6 +931,7 @@ class Chat:
         self.ctx.state["deliver_to"] = app.deliver  # (chat, text): route subagent result to the initiating chat
         self.ctx.state["procs_idle"] = lambda: app._helper_gone(self)  # a background command or helper ended unannounced
         self.ctx.state["sessions"] = SessionsAPI(app, self)
+        self.ctx.state["wakes"] = app.wakes.wakes
         self.ctx.state["builtin_browser"] = app.builtin_browser  # used by browser tool and preview
         if not live:  # a spoken command from the bar doesn't carry the vault's context; `memory` opens by name
             kasa.attach(self.agent, "uygulama")
@@ -1624,12 +1625,14 @@ class AppState:
         self.cfg = cfg
         self.bus = EventBus()
         from alice.app.reply_notify import Presence, ReplyNotifier
+        from alice.app.wake_host import WakeHost
         from alice.app.watches import Watches
 
         # A finished reply or task notifies you when no ALICE page is in front (#1018); pages report via /api/focus.
         self.presence = Presence()
         self.reply_notify = ReplyNotifier(cfg.data, self.bus.publish, self.presence)
         self.watches = Watches(self)
+        self.wakes = WakeHost(self)
         if hosts.place() == hosts.WEB:
             from alice.app.web_notify import WebNotify
 
@@ -2165,6 +2168,7 @@ class AppState:
 
         workflow.stop_session(sid)
         monitor.stop_chat(sid)
+        self.wakes.wakes.drop_chat(sid)
         self.deleted_sids.add(sid)
         self.resumer.cancel(sid)  # else the chat came back when its usage limit was over
         live = self.find_chat(sid)
@@ -2525,6 +2529,7 @@ class AppState:
 
     def shutdown(self) -> None:
         self.resumer.stop()
+        self.wakes.stop()
         self.watches.stop()  # before the chats close and their background commands with them: that is no end of a job
         if self._builtin is not None:
             try:
@@ -4050,11 +4055,12 @@ class AppState:
     def watch_updates(self, first: Any = None) -> None:
         """Periodic background update check; notifies UI when an update is found. Also starts the planned
         usage-limit resumes (alice/limitwait.py), tells of tasks whose helpers ended with the last run and goes on with the
-        saved watches: these run only in the real app, not in tests."""
+        saved watches and the wakes: these run only in the real app, not in tests."""
         from alice import updater
 
         self.resumer.start()
         self.tell_lost_helpers()
+        self.wakes.start()  # before the watches: one that can't go on is an event too
         self.watches.start()
         if updater.settings(self.cfg).get("mode") == "off":
             return
@@ -4968,6 +4974,8 @@ class AppState:
         text = f"[Session finished] '{title}' ({chat.sid}){how}:\n"
         text += guard.result(str(chat.ctx.state.get("report_outside") or ""), (final or "(no answer)")[:3000])
         parent = str(chat.ctx.state.get("report_to"))
+        if not self._helpers(chat):  # else this was only a word on the way
+            happened.tell(happened.Happening("task", str(title), (final or "")[-3000:], parent, chat.sid, (chat.outcome or "done") == "done"))
         with self._report_lock:
             self._reports_coming[parent] = self._reports_coming.get(parent, 0) + 1
 

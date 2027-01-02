@@ -3,7 +3,7 @@ from __future__ import annotations
 import copy
 
 from alice.tools import (agentkit, apps, companions, blender, browser, computer, core, crawl, desktop, diagnostics, extras, files, findfiles, flight, game, github, guidetool, drawtool, soundtool, sketch, play,
-                         gmail, groups, hands, home, images, meta, monitor, nowtool, patch, permshare, hooks_usage, phonecall, preview, react, review, selftool, sessions, shell, system,
+                         gmail, groups, hands, home, images, meta, monitor, nowtool, patch, permshare, hooks_usage, phonecall, preview, react, review, selftool, sessions, shell, system, wake,
                          tasks, timelinetool, web, workflow, worktools)
 from alice.tools.details import DETAILS, FLOWING_DETAILS
 from alice.tools.base import Tool, ToolContext, ToolError, ToolResult
@@ -13,7 +13,7 @@ def builtin_tools() -> list[Tool]:
     found: list[Tool] = [*files.TOOLS, *patch.TOOLS, *shell.TOOLS, *web.TOOLS, *crawl.TOOLS, *system.TOOLS, *computer.TOOLS, *hands.TOOLS, *sketch.TOOLS, *play.TOOLS, *desktop.TOOLS,
             *browser.TOOLS, *blender.TOOLS, *meta.TOOLS, *groups.TOOLS, *core.TOOLS, *flight.TOOLS, *extras.TOOLS,
             *diagnostics.TOOLS, *tasks.TOOLS, *github.TOOLS, *home.TOOLS, *apps.TOOLS, *gmail.TOOLS, *game.TOOLS, *findfiles.TOOLS,
-            *selftool.TOOLS, *review.TOOLS, *monitor.TOOLS, *sessions.TOOLS, *react.TOOLS, *permshare.TOOLS, *hooks_usage.TOOLS, *preview.TOOLS, *nowtool.TOOLS, *timelinetool.TOOLS, *phonecall.TOOLS, *agentkit.TOOLS, *companions.TOOLS, *workflow.TOOLS, *worktools.TOOLS, *images.TOOLS, *guidetool.TOOLS, *drawtool.TOOLS, *soundtool.TOOLS]
+            *selftool.TOOLS, *review.TOOLS, *monitor.TOOLS, *wake.TOOLS, *sessions.TOOLS, *react.TOOLS, *permshare.TOOLS, *hooks_usage.TOOLS, *preview.TOOLS, *nowtool.TOOLS, *timelinetool.TOOLS, *phonecall.TOOLS, *agentkit.TOOLS, *companions.TOOLS, *workflow.TOOLS, *worktools.TOOLS, *images.TOOLS, *guidetool.TOOLS, *drawtool.TOOLS, *soundtool.TOOLS]
     for t in found:
         t.details = DETAILS.get(t.name, "")
     return found

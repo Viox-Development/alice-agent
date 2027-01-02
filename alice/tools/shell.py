@@ -19,7 +19,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Callable
 
-from alice import hosts, winconsole
+from alice import happened, hosts, winconsole
 from alice.tools import elsewhere
 from alice.tools.base import DANGER, EXEC, Tool, ToolContext, ToolError, ToolResult, obj, smart_truncate, truncate
 
@@ -337,6 +337,7 @@ class BgProc:
     err: Path | None = None  # stderr of a command that was moved here while it ran (a background one has a single log)
     notify: bool = True  # tell the chat when it ends (not if it was stopped, or the model already saw the end)
     waiting: int = 0  # process_wait calls watching it right now
+    stopped: bool = False  # process_stop ended it: that is no end anybody waits for
     reason: str = ""  # why it was moved to the background: user | message | stop | timeout ("": started there)
     git: dict[str, str] | None = None  # sandboxed: the repository's hooks and settings before it ran (alice/gitsafe.py)
     folder: Path | None = None
@@ -685,7 +686,7 @@ class ProcessStop(Tool):
         p = procs.get(pid)
         if not p:
             raise ToolError(f"pid {pid} was not started by ALICE; use process_kill for other processes")
-        p.notify = False
+        p.notify, p.stopped = False, True
         kill_tree(pid)
         _reap(p.popen)
         # The description promises the last output: the model stops a server to read what it printed (the error
@@ -802,9 +803,13 @@ def _watch(ctx: ToolContext, proc: BgProc) -> None:
 
     def run() -> None:
         code = proc.popen.wait()
+        taken = not proc.stopped and not ctx.state.get("procs_closed") and happened.tell(happened.Happening(
+            "command", proc.command[:500], proc.text()[-3000:], sid, str(proc.pid), code == 0, code))
         time.sleep(1.0)  # a process_wait/process_output that is just returning tells it first
         if proc.notify and not proc.waiting and not ctx.state.get("procs_closed") and callable(deliver):
             proc.notify = False
+            if taken:
+                return  # a wake brings it to this chat, with what is to be done (alice/core/wakes.py)
             secs = int(time.time() - proc.started)
             report = (f"[Command pid={proc.pid} finished: exit code {code}, {secs} s]\n{proc.command[:300]}\n"
                       f"--- end of output ---\n{proc.text()[-3000:]}")

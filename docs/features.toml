@@ -127,6 +127,14 @@ code = ["alice/tools/monitor.py", "alice/watch_rules.py", "alice/watch_store.py"
 docs = ["docs/guide/coding.md#long-jobs"]
 
 [[feature]]
+id = "wakes"
+name = "When this happens, do that"
+area = "Using ALICE"
+summary = "Wakes ALICE when a command, a task or a watch ends, a file arrives or a time comes, if your condition holds."
+code = ["alice/core/wakes.py", "alice/happened.py", "alice/app/wake_host.py", "alice/tools/wake.py"]
+docs = ["docs/guide/coding.md#when-this-happens-do-that"]
+
+[[feature]]
 id = "eval"
 name = "Evals"
 area = "Using ALICE"

@@ -36,7 +36,7 @@ DEFAULTS = {"default": "low", "fast": "off", "voice": "off", "live-think": "medi
 
 _TARGET_RX = re.compile(r"(?<![\w.+])\+\s?(\d{1,6}(?:[.,]\d{1,3})?)\s?([km])\b", re.I)
 # Messages ALICE's own background work sends to the chat: their text is a result, not something the user typed.
-BACKGROUND_HEADS = ("[Workflow ", "[Subagent ", "[Session finished]", "[Command ")
+BACKGROUND_HEADS = ("[Workflow ", "[Subagent ", "[Session finished]", "[Command ", "[Watch #", "[Wake #")
 
 
 def from_background(text: str) -> bool:

@@ -646,7 +646,7 @@ def _changes(tool: Any, args: dict[str, Any]) -> bool:
 
 
 # What decides what ALICE may do: her settings and keys, her hooks, a project's rules.
-_SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json", "watches.json"})
+_SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json", "watches.json", "wakes.json"})
 _SETS_SETTING = re.compile(r"(?i)\bconfig\s+(?:set|unset|reset)\s+[\"']?([\w.-]+)")
 
 

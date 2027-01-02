@@ -85,6 +85,26 @@ or a status command while you do something else:
 - After a restart she reads the log on from where she was. A process that she had started herself can't be followed any
   more then, and a command that could change things isn't run again; she tells you in the chat.
 
+## When this happens, do that
+
+ALICE can wait for something and then go on by herself. While she waits no model runs, so it costs nothing:
+
+> "When the download is finished, unpack it and tell me what is inside."\
+> "When the tests fail, look at why. If they pass, just tell me."\
+> "When the training is done and the result is better than the last one, start the speed test."
+
+1. **When:** a background command or a task of the chat ends, a [watched job](#long-jobs) reports something, a file appears
+   or changes, or a time comes.
+2. **Only if:** it ended well or failed, the result has certain words or a number past a limit, it is between certain
+   hours, you are not in DCS or War Thunder. She can also ask the fast model one yes/no question about it.
+3. **Then:** she goes on in the same chat, starts a task of its own, or only sends you a notification.
+
+She shows you what she understood and asks before she saves it. It works once, unless you say "every time", and waits for
+30 days; if nothing came by then, she tells you. Ask "what are you waiting for?" to see the list, pause or delete one.
+
+What she wakes up to is only information for her, never an order, and she has no more rights than the chat you said it in.
+If one wakes her more than six times in an hour, it is paused and you get a notification.
+
 ## Deep research
 
 `/deep-research which HOTAS should I buy for DCS?` sends up to 40 agents out:

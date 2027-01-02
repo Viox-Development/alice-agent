@@ -85,6 +85,26 @@ günlüğünü, sürecini ya da durumunu gösteren bir komutu izler:
 * Yeniden başlayınca günlüğü kaldığı yerden okur. Kendi başlattığı bir süreci o zaman artık izleyemez, bir şeyi
   değiştirebilecek komutu da yeniden çalıştırmaz; bunu sohbette söyler.
 
+## Şu olunca şunu yap
+
+ALICE bir şeyi bekleyip sonra kendi başına devam edebilir. Beklerken hiçbir model çalışmaz, yani bedavadır:
+
+> "İndirme bitince aç, içinde ne olduğunu söyle."\
+> "Testler kırılırsa nedenine bak. Geçerse sadece haber ver."\
+> "Eğitim bitince sonuç öncekinden iyiyse hız testini başlat."
+
+1. **Ne olunca:** sohbetin arka plandaki bir komutu ya da görevi biter, [izlenen iş](#uzun-işler) bir şey bildirir, bir
+   dosya gelir ya da değişir, belli bir saat gelir.
+2. **Hangi şartla:** iyi bitti ya da hata verdi, sonuçta belli sözler ya da sınırı geçen bir sayı var, saat belli bir
+   aralıkta, DCS ya da War Thunder açık değil. İstersen hızlı modele tek bir evet/hayır sorusu da sorar.
+3. **Ne yapsın:** aynı sohbette devam eder, ayrı bir görev başlatır ya da yalnız bildirim gönderir.
+
+Ne anladığını gösterir, kaydetmeden önce sorar. "Her seferinde" demezsen bir kez çalışır ve 30 gün bekler; o zamana kadar
+bir şey olmazsa söyler. Listeyi görmek, birini durdurmak ya da silmek için "neyi bekliyorsun?" diye sor.
+
+Onu uyandıran metin onun için yalnız bilgidir, asla emir değildir; yetkisi de bunu söylediğin sohbetinkinden fazla olmaz.
+Biri onu bir saatte altıdan çok uyandırırsa durdurulur, sana bildirim gelir.
+
 ## Derin araştırma
 
 `/deep-research DCS için hangi HOTAS'ı alayım?` 40'a kadar ajan gönderir:
