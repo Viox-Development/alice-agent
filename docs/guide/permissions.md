@@ -58,6 +58,9 @@ Permissions and safety and `alice doctor` show it until it is corrected. A mista
 Until it is corrected, **Always allow in this project** counts only that once, and nothing is written to the file. The same
 holds for `[permissions]` in `config.toml`.
 
+ALICE can't notice a rule that is written right but says something else than you meant, such as `run_comand(...)`. After you
+write a limit, try it once.
+
 A rule in plain words works too. Tell her "never push to main", "always ask before you mail someone" or "you don't have to
 ask for that from now on": she shows the rule on a card, and once you accept it, it holds in every chat until you take it
 back. Such a rule tells her how to act; it doesn't switch off an approval or the check below.

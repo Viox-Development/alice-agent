@@ -58,6 +58,9 @@ güvenlik ve `alice doctor` hatayı düzeltilene kadar gösterir. Bir hata hiçb
 Düzeltilene kadar **Bu projede hep izin ver** yalnız o seferlik sayılır ve dosyaya hiçbir şey yazılmaz. Aynısı
 `config.toml` içindeki `[permissions]` için de geçerli.
 
+Biçimi doğru olan ama demek istediğinden başka bir şey söyleyen kuralı, örneğin `run_comand(...)`, ALICE fark edemez. Bir
+sınır yazdıktan sonra onu bir kez dene.
+
 Düz sözle söylediğin kural da olur. "Main'e asla push yapma", "birine mail atmadan önce hep sor" ya da "bundan sonra bunu
 sormana gerek yok" de: kuralı bir kartta gösterir, kabul edince sen geri alana kadar her sohbette geçerli olur. Böyle bir
 kural ona nasıl davranacağını söyler; onayı ya da aşağıdaki denetimi kapatmaz.
