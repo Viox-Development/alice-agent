@@ -13,6 +13,7 @@ import pytest
 
 from alice import hook_runs, tools
 from alice import hooks as hk
+from alice.agent import NullUI
 from alice.app.automations import Automations
 from alice.tools import shell
 from alice.tools.base import ToolContext, ToolError
@@ -85,13 +86,27 @@ def test_a_finished_subagent_is_told(workdir, ear):
     assert told["id"] == sub.id and told["status"] == "done" and told["result"].endswith("did it")
 
 
-def test_a_permission_question_is_told_before_it_is_asked(workdir, ear):
-    agent, _, ui = make_agent(workdir, mode="ask", answer="n")
+def test_a_permission_question_is_told_before_it_is_asked(workdir, ear, monkeypatch):
+    from alice.app.server import AppUI, EventBus
+    from alice.cli import RichUI
+
+    agent, _, _ = make_agent(workdir, mode="ask")
+    agent.ctx.state["agent"] = agent
     agent.hooks = hk.Hooks([ear.hook("PermissionRequest", matcher="save"), ear.hook("PermissionRequest", matcher="other")])
+    ui = AppUI(EventBus())
+    ui.agent, agent.ui = agent, ui
+    agent.cancel.set()  # the question is answered with no
     agent._prepare(call("save", {"path": "x.txt"}))
-    assert ui.asked  # the question came without waiting for the hook
     (told,) = ear("PermissionRequest")
-    assert told["tool"] == "save" and told["args"] == {"path": "x.txt"} and idle() and len(ear("PermissionRequest")) == 1
+    assert told["tool"] == "save" and told["risk"] and "x.txt" in told["summary"] and idle()
+    monkeypatch.setattr("alice.cli.console", NS(print=lambda *a: None, input=lambda *a: "n"))
+    term = RichUI()
+    term.agent = agent
+    assert term.ask_permission("save", "x", "write") == "n" and len(ear("PermissionRequest", 2)) == 2
+    # A question nobody gets to see is not one: the task answers it itself.
+    agent.ui = NullUI(approve="n")
+    agent._prepare(call("save", {"path": "x.txt"}))
+    assert idle() and len(ear("PermissionRequest", 2)) == 2
 
 
 def test_the_end_of_a_chat_is_told_and_given_a_moment(workdir, ear):
@@ -107,7 +122,7 @@ def test_the_end_of_a_chat_is_told_and_given_a_moment(workdir, ear):
 
 
 def test_closing_does_not_wait_long_for_a_slow_hook(workdir, monkeypatch):
-    monkeypatch.setattr(tools, "SESSION_END_WAIT", 0.1)
+    monkeypatch.setattr(tools, "HOOKS_WAIT", 0.1)
     agent, _, _ = make_agent(workdir, script=[])
     agent.ctx.state["agent"] = agent
     agent.messages.append({"role": "user", "content": "hi"})
@@ -117,8 +132,11 @@ def test_closing_does_not_wait_long_for_a_slow_hook(workdir, monkeypatch):
     t0 = time.monotonic()
     tools.cleanup(agent.ctx)
     assert time.monotonic() - t0 < 5
+    monkeypatch.setattr(tools, "HOOKS_WAIT", 60)
+    tools.cleanup(agent.ctx)  # the next chat doesn't wait for the same hook again
+    assert time.monotonic() - t0 < 10
     go.set()
-    assert idle()
+    assert idle() and not hook_runs.later._slow
 
 
 def test_a_standing_task_and_a_task_in_its_own_chat_are_told(workdir, monkeypatch):
@@ -148,6 +166,39 @@ def test_a_standing_task_and_a_task_in_its_own_chat_are_told(workdir, monkeypatc
         w.state.shutdown()
 
 
+def test_a_standing_task_that_got_no_answer_is_not_ok(workdir, monkeypatch):
+    from alice.agent import Agent
+    from alice.core.tasks import Task, make_task_agent
+    from alice.providers.router import Router
+
+    told = []
+    monkeypatch.setattr(hk, "tell", lambda ctx, event, payload, tool="": told.append((event, payload()["ok"])))
+    monkeypatch.setattr(Agent, "run_turn", lambda self, text, **k: setattr(self, "halt_reason", "error") or "no model answered")
+    cfg = make_config({"brain": ["a:m"], "fast": ["a:m"]})
+    run = make_task_agent(cfg, router_factory=lambda: Router(cfg, provider_factory=lambda pc: FakeProvider("a", [])))
+    run(Task("Issues", "watch them"), "go", "auto", "deny", {})
+    assert told == [("TaskEnd", False)]  # and no SessionEnd: a job of ALICE's is no chat
+
+
+def test_a_one_shot_run_gives_its_background_hooks_a_moment(workdir, ear):
+    agent, _, _ = make_agent(workdir)
+    agent.ctx.state["agent"] = agent
+    agent.hooks = hk.Hooks([ear.hook("PostToolUse", background=True)], workdir)
+    agent.hooks.run("PostToolUse", {}, "save")
+    tools.HOOKS_WAIT, before = 20, tools.HOOKS_WAIT
+    try:
+        tools.cleanup(agent.ctx)
+    finally:
+        tools.HOOKS_WAIT = before
+    assert not hook_runs.later._jobs and len(ear("PostToolUse")) == 1
+
+
+def test_a_text_is_cut_between_words():
+    assert hk.part("one two three", 9) == "one two" and hk.part("one two three", 9, end=True) == "two three"
+    assert hk.part("one two three", 8, end=True) == "three" and hk.part("short", 9) == "short"
+    assert hk.part("x" * 20, 5) == hk.part("x" * 20, 5, end=True) == "…"  # half a key is no good to anyone
+
+
 def test_an_event_goes_on_when_its_hooks_can_not_be_started(workdir, monkeypatch):
     agent, _, _ = make_agent(workdir)
     agent.ctx.state["agent"] = agent
@@ -175,6 +226,19 @@ def test_a_background_hook_costs_no_time_and_keeps_its_order(workdir, monkeypatc
     assert not seen and hooks.has("PostToolUse") and not hooks.waits("PostToolUse")
     go.set()
     assert idle() and [n for n, _t in seen] == [0, 1, 2, 3, 4] and {t for _n, t in seen} == {"alice-hook"}
+
+
+def test_a_hook_that_gets_no_thread_or_no_json_does_not_break_the_turn(monkeypatch):
+    hooks = hk.Hooks([hk.Hook("PostToolUse", "log", background=True)])
+    loop: dict = {}
+    loop["self"] = loop
+    assert hooks.run("PostToolUse", loop, "save") == []
+    with monkeypatch.context() as m:
+        m.setattr(hook_runs.threading, "Thread", lambda **k: NS(start=lambda: (_ for _ in ()).throw(RuntimeError("no room"))))
+        assert hooks.run("PostToolUse", {}, "save") == [] and "left out" in hooks.hooks[0].last()["error"]
+    monkeypatch.setattr(hk.Hooks, "_run_one", lambda self, h, p, t: hk.HookResult(h, 0, "", ""))
+    hooks.run("PostToolUse", {}, "save")
+    assert idle() and hooks.hooks[0].last()["fails"] == 0  # the next one runs
 
 
 def test_too_many_waiting_runs_are_left_out_and_say_so(monkeypatch):
@@ -246,6 +310,28 @@ def test_the_third_failure_in_a_row_is_said_once(workdir, monkeypatch):
     monkeypatch.setattr(hook_runs, "note", lambda *a: True)
     codes.append(1)
     agent.hooks.run("PostToolUse", {}, "save")
+
+
+def test_a_failure_nobody_saw_is_still_said(monkeypatch):
+    for _ in range(5):
+        assert hook_runs.note("x", 1, 0.1, "boom", can_tell=False) is False
+    assert hook_runs.note("x", 1, 0.1, "boom") is True and hook_runs.note("x", 1, 0.1, "boom") is False
+
+
+def test_a_history_that_can_not_be_read_right_now_is_not_thrown_away(monkeypatch):
+    hook_runs.note("x", 0, 0.1)
+    before = hook_runs.path().read_bytes()
+    with monkeypatch.context() as m:
+        m.setattr(hook_runs.Path, "read_text", lambda *a, **k: (_ for _ in ()).throw(PermissionError()))
+        m.setattr(hook_runs.Path, "read_bytes", lambda *a: (_ for _ in ()).throw(PermissionError()))
+        hook_runs.note("y", 0, 0.1)
+    assert hook_runs.path().read_bytes() == before
+
+
+def test_a_timeout_does_not_write_the_command_down():
+    hook = hk.Hook("PostToolUse", f'{PYTHON} -c "import time; time.sleep(30)" --token sk-test-0000', timeout=1)
+    hk.Hooks([hook]).run("PostToolUse", {}, "save")
+    assert "did not finish" in hook.last()["error"] and "sk-test" not in hook_runs.path().read_text("utf-8")
 
 
 def test_a_broken_or_full_history_does_not_stop_a_hook(monkeypatch):

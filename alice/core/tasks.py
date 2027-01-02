@@ -642,11 +642,12 @@ def make_task_agent(cfg: Any, router_factory: Callable[[], Any] | None = None) -
         agent.role = task.role if task.role in ROLES else "brain"
         text, ok, start = "", False, time.time()
         try:
-            text, ok = agent.run_turn(prompt) or "", True
+            text = agent.run_turn(prompt) or ""
+            ok = not agent.halt_reason  # without an answer from a model the text is the agent's own notice
         finally:
             state.update({k: ctx.state.get(k) for k in ("task_asks", "task_notes") if ctx.state.get(k)})
             hooks.tell(ctx, "TaskEnd", lambda: {"kind": "standing", "name": task.name, "ok": ok,
-                                                "secs": int(time.time() - start), "result": text[:3000]})
+                                                "secs": int(time.time() - start), "result": hooks.part(text, 3000)})
             cleanup(ctx)
             decider.close()
             router.close()

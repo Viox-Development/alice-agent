@@ -842,8 +842,8 @@ def _tell_hooks(ctx: ToolContext, proc: BgProc) -> None:
         code = proc.popen.wait()
         if not proc.stopped and not ctx.state.get("procs_closed"):
             hooks.tell(ctx, "TaskEnd", lambda: {
-                "kind": "command", "name": proc.command[:300], "ok": code == 0, "code": code,
-                "secs": int(time.time() - proc.started), "result": proc.text()[-3000:]})
+                "kind": "command", "name": hooks.part(proc.command, 300), "ok": code == 0, "code": code,
+                "secs": int(time.time() - proc.started), "result": hooks.part(proc.text(), 3000, end=True)})
 
     threading.Thread(target=run, daemon=True, name=f"alice-end-{proc.pid}").start()
 

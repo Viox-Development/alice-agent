@@ -317,6 +317,7 @@ class AppUI:
         return self._ask_user(name, summary, risk, cancelled)
 
     def _ask_user(self, name: str, summary: str, risk: str, cancelled: Any = None) -> str:
+        hooks.asking(self, name, summary, risk)
         pid = secrets.token_hex(6)
         ev = threading.Event()
         self._events[pid] = ev
@@ -4958,7 +4959,7 @@ class AppState:
         else:
             hooks.tell(chat.ctx, "TaskEnd", lambda: {
                 "kind": "task", "name": str(chat.ctx.state.get("report_title") or chat.sid), "ok": outcome == "done",
-                "result": (final or chat.last_final or "")[:3000]})
+                "result": hooks.part(final or chat.last_final or "", 3000)})
         self._tell_parent(chat, final or chat.last_final, how)
         return True
 
