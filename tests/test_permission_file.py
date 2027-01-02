@@ -278,7 +278,7 @@ def test_nothing_is_saved_over_it(write, ctx, text, known):
         except perm.NotSaved as e:
             assert str(e).startswith("Nothing was changed.")
         except IndexError:
-            pass
+            pass  # this file shows no deny rule that could be deleted
         assert path.read_bytes() == text.encode()
     with pytest.raises(ToolError, match="Nothing was changed"):
         PermissionsTool().run(ctx, "apply", rules=["run_command(ls*)"])
