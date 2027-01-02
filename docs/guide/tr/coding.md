@@ -69,6 +69,22 @@ undercover = "off"          # on: commit ve yorumlarda ALICE geçmez; auto: yaln
 
 Saklamaya değer iş akışını projede `.alice/workflows/` klasörüne koyar; adını söyleyince yeniden çalıştırır.
 
+## Uzun işler
+
+Derleme, indirme ya da model eğitimi saatler sürebilir. ALICE'e göz kulak olmasını söyle; sen başka şey yaparken işin
+günlüğünü, sürecini ya da durumunu gösteren bir komutu izler:
+
+> "Eğitimi başlat ve izle. Takılırsa ya da saniyede 70 token'ın altına düşerse haber ver."
+
+* **Sorunlar** sohbete gelir: çıktı durur, bir sayı sınırın dışında kalır, hata çıkar, iş erken biter. Önde ALICE
+  penceresi yoksa bildirim de gelir.
+* **İlerleme**, mesela biten bir adım, yalnız sohbete gelir. Yolunda giden iş bundan başka ses çıkarmaz.
+* Mesaj kutusunun üstündeki **kart** neyi izlediğini, son çıktıyı ve kalan süreyi gösterir. **İzlemeyi bırak** yalnız
+  izlemeyi bitirir, iş sürer.
+* İş bitene kadar izler, en çok bir hafta. Başlamadan önce kurallarını günlükteki eski satırlarda deneyebilir.
+* Yeniden başlayınca günlüğü kaldığı yerden okur. Kendi başlattığı bir süreci o zaman artık izleyemez, bir şeyi
+  değiştirebilecek komutu da yeniden çalıştırmaz; bunu sohbette söyler.
+
 ## Derin araştırma
 
 `/deep-research DCS için hangi HOTAS'ı alayım?` 40'a kadar ajan gönderir:

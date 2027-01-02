@@ -494,6 +494,15 @@ def no_marks_left(monkeypatch):
 
 
 @pytest.fixture(autouse=True)
+def no_watches_left(monkeypatch):
+    """The app's watches and who listens to them live in the module: one that an earlier test left would report into the next."""
+    from alice.tools import monitor
+
+    monkeypatch.setattr(monitor, "_chats", {})
+    monkeypatch.setattr(monitor, "_observers", [])
+
+
+@pytest.fixture(autouse=True)
 def isolated_home(tmp_path, monkeypatch):
     home = tmp_path / "alice-home"
     leave_behind(home)
