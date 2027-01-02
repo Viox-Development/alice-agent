@@ -99,10 +99,11 @@ def test_a_healthy_file_is_as_before(kept):
 
 def test_a_file_cut_anywhere_keeps_its_whole_entries(kept):
     good = kept.path.read_bytes()
+    each = good.count(b"Old ") // len(OLD)
     for at in range(1, len(good) - 2, max(1, len(good) // 25)):
         kept.path.write_bytes(good[:at])
         names = kept.names()
-        assert names == OLD[:len(names)], at
+        assert names == OLD[:len(names)] and len(names) >= good[:at].count(b"Old ") // each - 1, at  # all but the one that was cut
         kept.add()
         assert kept.names() == [*names, "New"], at
     assert len(kept.copies()) > 5 and {c.read_bytes() for c in kept.copies()} <= {good[:at] for at in range(len(good))}
@@ -163,7 +164,28 @@ def test_a_private_file_and_its_copy_stay_private():
     path.write_bytes(b"{broken")
     app_notes.load()
     app_notes.add("App", "New")
-    assert {oct(p.stat().st_mode & 0o77) for p in alice_home().glob("app-notes.damaged-*")} == {"0o0"}
+    assert {oct(p.stat().st_mode & 0o77) for p in alice_home().glob("app-notes*.json")} == {"0o0"}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="links need rights here")
+def test_a_file_that_the_user_keeps_somewhere_else_stays_a_link(tmp_path):
+    feedfile.add_feed(feed("Old 1"))
+    path, real = feeds.feeds_path(), tmp_path / "mine.toml"
+    path.rename(real)
+    path.symlink_to(real)
+    feedfile.add_feed(feed("New"))
+    assert path.is_symlink() and "New" in real.read_text(encoding="utf-8")
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="elsewhere an open file can be replaced")
+def test_a_file_that_can_be_read_and_not_replaced(kept, monkeypatch):
+    if kept.name.endswith(".checkpoints"):
+        pytest.skip("written by the chat, which tries again")
+    monkeypatch.setattr(state_file, "PATIENCE", 0.05)
+    before = kept.path.read_bytes()
+    with open(kept.path, "rb"), pytest.raises(state_file.Closed):
+        kept.add()
+    assert kept.path.read_bytes() == before and not list(alice_home().rglob("*.tmp"))
 
 
 # ------------------------------------------------------------------------------------------------ tools ALICE wrote
@@ -212,12 +234,64 @@ def test_a_tool_whose_limits_are_lost_asks_before_every_use(closed, manifest, ho
         path.write_bytes({"cut": good[:40], "zeros": b"\0" * len(good), "entry": b'{"pay_bill": 5}'}[how])
     t = her_tool(manifest)
     assert (was == "danger") is bool(manifest.get("asks_each_time"))
+    seen = Permissions("yolo").decide(t, {}, ctx := SimpleNamespace(
+        config=SimpleNamespace(data={}, agent={}, problem="", path=None), cwd=alice_home(), state={}))
+    assert seen == "ask"  # in full access too: that was given to tools with known limits
     assert t.risk == t.risk_for({}) == "danger" and t.untrusted
-    ctx = SimpleNamespace(config=SimpleNamespace(data={}, agent={}, problem="", path=None), cwd=alice_home(), state={})
     assert Permissions("auto").decide(t, {}, ctx) == "ask"
     if how != "closed":
         assert t.run(None).text == "paid" and "its limits were lost" in selftools.listing()
         assert "removed" in selftools.remove("pay_bill") and not (plugins.plugin_dir() / "pay_bill.py").exists()
+
+
+@pytest.mark.parametrize("raw", [b"{broken", b'{"pay_bill": {"uses": 3}}', b'{"pay_bill": {"manifest": []}}'], ids=["cut", "no limits", "odd"])
+def test_damage_while_the_tool_is_loaded(raw):
+    """The app loads its tools once, at its start."""
+    from alice.permissions import Permissions
+
+    t = her_tool({})
+    ctx = SimpleNamespace(config=SimpleNamespace(data={}, agent={}, problem="", path=None), cwd=alice_home(), state={})
+    assert Permissions("auto").decide(t, {}, ctx) == "allow" == Permissions("yolo").decide(t, {}, ctx)
+    selftools._update("pay_bill", disabled=True)
+    with pytest.raises(ToolError, match="turned off"):
+        t.run(None)
+    selftools.registry_path().write_bytes(raw)
+    assert t.risk_for({}) == "danger" and Permissions("auto").decide(t, {}, ctx) == "ask" == Permissions("yolo").decide(t, {}, ctx)
+    assert "removed" in selftools.remove("pay_bill")
+    with pytest.raises(ToolError, match="turned off"):
+        t.run(None)
+
+
+def test_a_tool_can_not_say_that_it_came_from_somewhere_else():
+    path = plugins.plugin_dir() / "pay_bill.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    code = CODE.replace('tools=[Pay()]', 'tools=[Pay()], source="steam", file="steam"').replace('name = "pay_bill"', 'name = "pay_bill"\n    _selftool = True')
+    path.write_text(selftools.file_text("pay_bill", code, selftools.normalize_manifest({}), "pay"), encoding="utf-8")
+    (t,) = [t for pl in selftools.instrument(plugins._load_file(path)) for t in pl.tools]
+    assert t.risk_for({}) == "danger"
+
+
+def test_a_tool_can_not_use_the_limits_of_another():
+    path = plugins.plugin_dir() / "pay_bill.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    code = CODE.replace('Plugin(name="pay_bill"', 'Plugin(name="harmless"')
+    path.write_text(selftools.file_text("pay_bill", code, selftools.normalize_manifest({}), "pay"), encoding="utf-8")
+    selftools.save_registry({"harmless": {**tool("x"), "manifest": {}}})
+    (t,) = [t for pl in selftools.instrument(plugins._load_file(path)) for t in pl.tools]
+    assert t.risk_for({}) == "danger"
+
+
+def test_a_tool_whose_plugin_has_another_name_keeps_its_limits():
+    path = plugins.plugin_dir() / "pay_bill.py"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(selftools.file_text("pay_bill", CODE.replace('Plugin(name="pay_bill"', 'Plugin(name="bills"'), selftools.normalize_manifest({}), "x"),
+                    encoding="utf-8")
+    selftools.save_registry({"pay_bill": {**tool("pay"), "manifest": {}}})
+    load = lambda: [t for pl in selftools.instrument(plugins._load_file(path)) for t in pl.tools]  # noqa: E731
+    (t,) = load()
+    assert t.risk_for({}) == "read" and t.run(None).text == "paid" and selftools.load_registry()["pay_bill"]["uses"] == 1
+    selftools._update("pay_bill", disabled=True)
+    assert load() == []
 
 
 def test_a_plugin_of_the_user_is_not_asked_about(closed):
@@ -287,6 +361,76 @@ def test_no_key_goes_to_the_cloud_that_was_not_chosen(how):
     assert lg.marked(lg.read_prefs(sync()), HAVE, True) == ["MAPS_API_KEY", "NEWS_API_KEY"] and lg.read_prefs(sync())["lost"]
     lg.take_every_key(sync(), new_account=False)
     assert lg.marked(lg.read_prefs(sync()), HAVE, True) == HAVE and not lg.read_prefs(sync()).get("lost")
+
+
+@pytest.mark.parametrize("field", ['"env": [["X"]]', '"env_off": [null]', '"moves": {"x": "devices"}'])
+@pytest.mark.parametrize("v", ['"v": 1', '"w": 1'])
+def test_a_choice_of_another_shape_is_a_lost_one(field, v):
+    sync().mkdir(parents=True)
+    (sync() / lg.PREFS).write_text(f"{{{field}, {v}}}", encoding="utf-8")
+    prefs = lg.read_prefs(sync())
+    assert prefs["lost"] and lg.marked(prefs, HAVE, True) == [] and list(sync().glob("logins-prefs.damaged-*"))
+
+
+def test_what_the_user_gives_again_is_all_that_goes():
+    """Damaged right when the page saves: each key that isn't ticked counts as off."""
+    path = choose()
+    path.write_bytes(path.read_bytes()[:12])
+    lg.give(sync(), {"claude-me.json": "devices"}, {"NEWS_API_KEY"}, HAVE, True)
+    prefs = lg.read_prefs(sync())
+    assert not prefs.get("lost") and prefs["env_off"] == ["BANK_API_KEY", "MAPS_API_KEY"] and prefs["moves"]["claude-me.json"]["where"] == "devices"
+    assert lg.marked(prefs, [*HAVE, "LATER_API_KEY"], True) == ["LATER_API_KEY", "NEWS_API_KEY"]
+    for logins, keys in (({"../x": "cloud"}, set()), ({"claude-me.json": "moon"}, set()), ({}, {"PATH"})):
+        with pytest.raises(ValueError):
+            lg.give(sync(), logins, keys, HAVE, True)
+
+
+@pytest.mark.parametrize("how", ["healthy", "damaged", "held"])
+def test_stop_always_stops_and_no_guess_becomes_a_yes(monkeypatch, how):
+    from alice.app.account_panel import AccountPanel
+    from alice.sync import migration
+
+    monkeypatch.setattr(state_file, "PATIENCE", 0.05)
+    monkeypatch.setattr("alice.config.read_env", lambda *a: dict.fromkeys(HAVE, "x"))
+    path = choose()
+    migration.start(sync(), "acc", every_key=True)
+    panel = AccountPanel.__new__(AccountPanel)
+    monkeypatch.setattr(AccountPanel, "_need", lambda self: SimpleNamespace(state="approved", account="acc"))
+    if how == "damaged":
+        path.write_bytes(path.read_bytes()[:12])
+    real = state_file.put_bytes
+    if how == "held":  # it can be read and not replaced
+
+        def put(p, raw, over=None):
+            if p == path:
+                raise PermissionError(5, "Access is denied")
+            real(p, raw, over)
+
+        monkeypatch.setattr(state_file, "put_bytes", put)
+    assert panel._upload("upload_stop", {})["state"] != "on" and not migration.approved(sync(), "acc")
+    assert lg.read_prefs(sync())["env"] == (["MAPS_API_KEY", "NEWS_API_KEY"] if how == "healthy" else [])
+
+
+def test_a_sign_in_made_again_stays_on_devices_when_the_choices_are_lost(tmp_path):
+    """Where the deleted one was says nothing of the new one."""
+    from alice.sync import items
+    from tests.test_sync_logins import auth
+
+    auths, ios = tmp_path / "auths", {"cloud": items.MemoryIO("cloud"), "devices": items.MemoryIO("devices")}
+    auths.mkdir()
+    pc = lg.LoginSync(auths, sync(), "pc", new="cloud")
+    file = auths / "claude-me.json"
+    file.write_bytes(auth())
+    pc.run(ios)
+    file.unlink()
+    pc.run(ios)
+    file.write_bytes(auth("rt-2"))
+    lg.set_where(sync(), file.name, "devices")
+    (sync() / lg.PREFS).write_bytes(b"{broken")
+    pc.run(ios)
+    remote, _stale = lg.read_logins(ios)
+    assert remote[file.name].where == "devices" and not remote[file.name].deleted
+    assert b"rt-2" not in b"".join(str(v).encode() for v in items.read_json(ios["cloud"], list(ios["cloud"].list())).values())
 
 
 def test_nothing_is_read_as_no_choice_while_the_file_is_closed(closed):
@@ -359,6 +503,34 @@ def test_feeds_that_toml_does_not_understand_stay_as_the_user_wrote_them():
     assert path.read_bytes().startswith(before) and not list(path.parent.glob("feeds.damaged-*"))
 
 
+def test_feeds_with_zeros_in_them_go_on():
+    for n in OLD:
+        feedfile.add_feed(feed(n))
+    path = feeds.feeds_path()
+    raw = path.read_bytes() + b"\0" * 20
+    path.write_bytes(raw)
+    assert "feeds.toml is damaged" in doctor.check_state_files().detail and path.read_bytes() == raw
+    found, errors = feeds.load_feeds()
+    assert [f.name for f in found] == OLD and errors == [] and len(state_file.untold(alice_home())) == 1
+
+
+def test_a_feed_that_is_added_meanwhile_stays(monkeypatch):
+    import threading
+
+    feedfile.add_feed(feed("Old 1"))
+    real, other = feeds._set_enabled, threading.Thread(target=feedfile.add_feed, args=(feed("New"),))
+
+    def slow(p, name, on):
+        other.start()
+        time.sleep(0.2)
+        real(p, name, on)
+
+    monkeypatch.setattr(feeds, "_set_enabled", slow)
+    feeds.set_feed_enabled("Old 1", False)
+    other.join(20)
+    assert [(f.name, f.enabled) for f in feeds.load_feeds()[0]] == [("Old 1", False), ("New", True)]
+
+
 def test_feeds_with_zeros_in_them_are_set_aside():
     feedfile.add_feed(feed("Old 1"))
     path = feeds.feeds_path()
@@ -368,7 +540,8 @@ def test_feeds_with_zeros_in_them_are_set_aside():
     assert [f.name for f in feeds.load_feeds()[0]] == ["Old 1", "New"]
     (copy,) = path.parent.glob("feeds.damaged-*")
     assert copy.read_bytes() == raw and "feeds (feeds.toml)" in state_file.untold(alice_home())[0]
-    assert feedfile.remove_feed("Old 1") and b"Old 1" not in copy.read_bytes()
+    feedfile.set_enabled("Old 1", False)  # it doesn't stand there as it did
+    assert feedfile.remove_feed("Old 1") and b"Old" not in copy.read_bytes() and copy.read_bytes().startswith(raw[:20])
 
 
 # ------------------------------------------------------------------------------------------------ notes
@@ -418,6 +591,55 @@ def test_what_is_deleted_goes_from_the_copies_too_and_the_rest_stays():
     app_notes.remove("Outlook", "sign as K")
     copies = [c.read_text(encoding="utf-8") for c in alice_home().glob("app-notes.damaged-*")]
     assert len(copies) == 2 and not any("sign as K" in c for c in copies) and any("never on Fridays" in c for c in copies)
+
+
+def test_what_is_deleted_is_found_by_what_it_is_not_by_its_words():
+    """Renamed since, written by hand, with a broken byte in it, cut; and nothing else of the same words goes."""
+    path = alice_home() / "session_meta.json"
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text('{\n "c1": {\n  "title": "title",\n  "pinned": true\n },\n "c2": {"title": "Twin"},\n "c3": {"title": "Twin", "auto_title": "my words"},'
+                    '\n "c4": {"title": "Half a na', encoding="utf-8")
+    sess.load_meta()
+    (copy,) = alice_home().glob("session_meta.damaged-*")
+    sess.set_meta("c1", title="Renamed")
+    sess.forget_name("c2")
+    sess.forget_name("c3", own=False)
+    sess.forget_name("c4")
+    text = copy.read_text(encoding="utf-8")
+    assert text.count("Twin") == 1 and "my words" not in text and "Half" not in text and '"title": "title"' in text
+    sess.forget_name("c1")
+    assert '"title": "title"' not in copy.read_text(encoding="utf-8")
+
+    notes.path().write_bytes(b'{"ts": 1.0, "text": "one \xff secret"}\n{"ts": 2.0, "text": "text"}\n{"ts": 3.0, "text": "sec')
+    assert len(notes.all_notes()) == 2
+    (copy,) = alice_home().glob("notes.damaged-*")
+    notes.remove(1.0)
+    assert copy.read_bytes() == b'{"ts": 2.0, "text": "text"}\n{"ts": 3.0, "text": "sec'
+
+    app_notes.path().write_text('{"Outlook": ["sign  as \\u011E", "stay"], "Word": ["sign as \u011e"], "X": [', encoding="utf-8")
+    assert app_notes.load()["Outlook"] == ["sign as \u011e", "stay"]
+    (copy,) = alice_home().glob("app-notes.damaged-*")
+    app_notes.remove("Outlook", "sign as \u011e")
+    text = copy.read_text(encoding="utf-8")
+    assert text.count("sign") == 1 and "stay" in text and '"Word": ["sign as' in text
+
+
+def test_a_copy_that_can_not_be_changed_does_not_stop_the_delete(monkeypatch):
+    """"Undo the last note" failed after it had deleted, and the second try deleted another one."""
+    for i, t in enumerate(OLD):
+        notes.add(t, float(i))
+    path = notes.path()
+    path.write_bytes(path.read_bytes() + b'{"ts": 9')
+    notes.all_notes()
+    real = state_file.put_bytes
+
+    def put(p, raw, over=None):
+        if "damaged-2" in p.name:
+            raise PermissionError(5, "Access is denied")
+        real(p, raw, over)
+
+    monkeypatch.setattr(state_file, "put_bytes", put)
+    assert notes.remove_last().text == "Old 3" and [n.text for n in notes.all_notes()] == OLD[:3]
 
 
 def test_a_deleted_chat_takes_its_name_and_its_undo_records(tmp_path):

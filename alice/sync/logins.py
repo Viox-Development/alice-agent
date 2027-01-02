@@ -397,7 +397,8 @@ def read_prefs(home: Path) -> dict[str, Any]:
 
 def entry(row: Any) -> tuple[str, Any]:
     k, v = row
-    if k == "v" and v != VERSION or k == "moves" and not isinstance(v, dict) or k in ("env", "env_off") and not isinstance(v, list):
+    if k == "v" and v != VERSION or k == "moves" and not (isinstance(v, dict) and all(isinstance(m, dict) for m in v.values())) \
+            or k in ("env", "env_off") and not (isinstance(v, list) and all(isinstance(n, str) for n in v)):
         raise ValueError("not a choice")
     return k, v
 
@@ -441,9 +442,23 @@ def _change_prefs(home: Path, to: Callable[[dict[str, Any]], None]) -> None:
     state_file.change(home / PREFS, entry, rows, form=state_file.DICT, home=home.parent, mark=_lost)
 
 
-def chosen(home: Path) -> None:
-    """The user has just said of every key and every sign-in where it goes: nothing is missing any more."""
-    _change_prefs(home, lambda prefs: prefs.pop("lost", None))
+def give(home: Path, logins: dict[str, str], keys: set[str], have: Iterable[str], every: bool) -> None:
+    """The user said in one go where each sign-in goes, and which keys may go to the cloud. have: the keys of this PC that they
+    saw; every: as in marked(). In one change, so that a file damaged right now takes nothing for a yes."""
+    if not all(login_name_ok(n) and w in VAULTS for n, w in logins.items()):
+        raise ValueError("bad login or place")
+    if not all(env_name_ok(n) for n in keys):
+        raise ValueError("this key can't go to the cloud")
+    now, seen = time.time(), {n for n in have if env_name_ok(n)}
+
+    def to(prefs: dict[str, Any]) -> None:
+        # On, and not ticked now: goes off. When choices were lost, each one that isn't ticked: nobody knows which were off.
+        off = set(marked(prefs, seen, every)) | (seen if prefs.pop("lost", None) else set())
+        prefs["moves"].update({n: {"where": w, "at": now} for n, w in logins.items()})
+        prefs["env"] = sorted((set(prefs["env"]) - off) | keys)
+        prefs["env_off"] = sorted((set(prefs["env_off"]) | off) - keys)
+
+    _change_prefs(home, to)
 
 
 def set_where(home: Path, name: str, where: str, now: float | None = None) -> None:
@@ -591,7 +606,8 @@ class LoginSync:
                 synced.pop(name, None)
                 report.deleted_here.append(name)
                 return
-            where = move["where"] if move else (r.where if r is not None else "devices" if prefs.get("lost") else self.new)
+            # r is a deleted one here: where it was says nothing of a new sign-in when the choices are lost
+            where = move["where"] if move else "devices" if prefs.get("lost") else r.where if r is not None else self.new
             if where not in ios and prefs.get("lost"):
                 return  # the user may have chosen to keep it here
             if where not in ios:

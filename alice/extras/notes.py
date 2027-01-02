@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import re
 import time
 import unicodedata
 from collections.abc import Callable
@@ -98,8 +99,18 @@ def _remove(which: Callable[[list[Note]], Note | None]) -> Note | None:
         return [n for n in notes if n is not hit]
 
     _change(to)
-    state_file.forget(path(), [n.text for n in gone])
+    if gone:
+        state_file.forget(path(), lambda text: "\n".join(line for line in text.split("\n") if not _of(gone[0].ts, line)))
     return gone[0] if gone else None
+
+
+def _of(ts: float, line: str) -> bool:
+    """Is this line, whole or damaged, the note of that time?"""
+    m = re.search(r'"ts"\s*:\s*"?(-?[\d.]+(?:[eE][+-]?\d+)?)', line)
+    try:
+        return m is not None and abs(float(m[1]) - ts) < 1e-6
+    except ValueError:
+        return False
 
 
 def restore(ts: float, text: str) -> Note:

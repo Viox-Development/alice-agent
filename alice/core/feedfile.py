@@ -146,8 +146,22 @@ def remove_feed(name: str, path: Path | None = None) -> bool:
 
     p = path or feeds_path()
     _change(p, to)
-    state_file.forget(p, [], [b.strip("\n").replace("\n", nl).encode() for b in gone for nl in ("\n", "\r\n")])
+    if gone:
+        state_file.forget(p, lambda text: _without(text, name))
     return bool(gone)
+
+
+def _without(text: str, name: str) -> str:
+    """A damaged copy without that feed, also when it stood otherwise then. Zeros can stand anywhere in it."""
+    nl = "\r\n" if "\r\n" in text else "\n"
+    pre, blocks = _split(text.replace("\r\n", "\n"))
+    keep = [b for b in blocks if _name(b.replace("\0", "")) != name]
+    return (pre + "".join(keep)).replace("\n", nl) if len(keep) != len(blocks) else text
+
+
+def without_zeros(path: Path) -> None:
+    """Set a file with zeros in it aside and go on with the rest. Raises state_file.Closed."""
+    _change(path, lambda text: text or "")
 
 
 def set_enabled(name: str, on: bool, path: Path | None = None) -> bool:

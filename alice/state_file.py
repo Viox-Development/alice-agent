@@ -26,7 +26,7 @@ import sys
 import threading
 import time
 from collections.abc import Callable, Iterator
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any, NamedTuple, TypeVar
 
@@ -206,8 +206,17 @@ def _put(path: Path, rows: Any, over: bytes | None, text: Callable[..., str]) ->
     put_bytes(path, raw, over)
 
 
+def _put_whole(path: Path, rows: list[Any], form: Form) -> None:
+    try:
+        _put(path, rows, None, form.text)
+    except OSError as e:  # it can be read and not replaced, or the disk is full
+        raise Closed(path) from e
+
+
 def put_bytes(path: Path, raw: bytes, over: bytes | None = None) -> None:
     """over: what the file holds now. Raises _Writing when it doesn't any more."""
+    if path.is_symlink():  # the user keeps the file somewhere else
+        path = path.resolve()
     tmp = path.with_name(f"{path.name}.{os.getpid()}.{threading.get_ident()}.tmp")
     try:
         tmp.write_bytes(raw)
@@ -218,11 +227,13 @@ def put_bytes(path: Path, raw: bytes, over: bytes | None = None) -> None:
 
 
 def _same_rights(path: Path, other: Path) -> None:
-    """A file that only the user may read stays one."""
+    """A file that only the user may read stays one, and a new one begins as one."""
+    if sys.platform == "win32":
+        return  # there only "read-only" is copied, and then the temporary file can't be taken away
     try:
         shutil.copymode(path, other)
-    except OSError:
-        pass  # a new file: as the system makes them
+    except FileNotFoundError:
+        other.chmod(0o600)
 
 
 def _instead(path: Path, over: bytes | None, do: Callable[[], Any]) -> None:
@@ -378,7 +389,7 @@ def save(path: Path, rows: list[Any], form: Form = LIST) -> None:
             return
         except OSError as e:
             raise Closed(path) from e
-        _put(path, rows, None, form.text)
+        _put_whole(path, rows, form)
 
     when_calm(path, write)
 
@@ -394,24 +405,41 @@ def change(path: Path, make: Callable[[Any], T], to: Callable[[list[T]], list[An
             raise Closed(path) from e
         new = to(rows)
         if new is not None:
-            _put(path, new, None, form.text)
+            _put_whole(path, new, form)
 
     when_calm(path, write)
 
 
-def forget(path: Path, words: list[str], parts: list[bytes] | None = None) -> None:
-    """The user deleted something from the file: it goes from the damaged copies too, and the rest stays. words: as texts in
-    JSON; parts: as they stand."""
-    marks = {json.dumps(w, ensure_ascii=a).encode("utf-8", "surrogatepass"): b'""' for w in words if w for a in (False, True)}
-    marks |= {p: b"" for p in parts or [] if p}
-    copies = list(path.parent.glob(_copy_name(path, "*"))) if marks else []
-    with alone(path) if copies else nullcontext():
-        for copy in copies:
-            raw = new = read(copy)
-            for m, instead in marks.items():
-                new = new.replace(m, instead)
-            if new != raw:
-                put_bytes(copy, new)
+def forget(path: Path, without: Callable[[str], str]) -> None:
+    """The user deleted something from the file: it goes from the damaged copies too. without() gives a copy's text without it.
+    The delete itself is done by now, so a copy that can't be changed stops nothing."""
+    for copy in path.parent.glob(_copy_name(path, "*")):
+        try:
+            with alone(path):
+                raw = read(copy)
+                new = without(raw.decode("utf-8", "surrogateescape")).encode("utf-8", "surrogateescape")
+                if new != raw:
+                    put_bytes(copy, new)
+        except OSError:
+            log.warning("what was deleted could not be taken out of %s", copy, exc_info=True)
+
+
+def change_value(text: str, key: str, to: Callable[[Any], Any]) -> str:
+    """The text of a JSON object, damaged or not, with another value for a key of it: to() gets the value, or None when it can't
+    be read, and then what stands there up to the next key goes."""
+    decoder, at = json.JSONDecoder(strict=False), 0
+    for name in {json.dumps(key), json.dumps(key, ensure_ascii=False)}:
+        at = 0
+        while m := re.compile(re.escape(name) + r"\s*:\s*").search(text, at):
+            try:
+                value, end = decoder.raw_decode(text, m.end())
+            except (ValueError, RecursionError):
+                value, following = None, re.compile(r'\n "').search(text, m.end())
+                end = following.start() if following else len(text)
+            new = json.dumps(to(value), ensure_ascii=False, indent=1)
+            text = text[:m.end()] + new + text[end:]
+            at = m.end() + len(new)
+    return text
 
 
 # ------------------------------------------------------------------------------------------------ telling the user
@@ -467,7 +495,10 @@ def text(note: dict[str, Any], home: Path | None = None) -> str:
 def problem(path: Path, make: Callable[[Any], Any] | None = None, form: Form = LIST) -> str:
     """What is wrong with the file as it is now, for a look that changes nothing. "": nothing."""
     try:
-        _read(path, make, form)
+        if path.suffix != ".toml":
+            _read(path, make, form)
+        elif b"\0" in (raw := read(path)):  # the user's own text: only zeros in it are damage (alice/core/feedfile.py)
+            raise _Damaged(raw, [], None)
     except FileNotFoundError:
         return ""
     except _Damaged:
@@ -498,11 +529,6 @@ def _over(note: dict[str, Any], home: Path) -> bool:
     if note.get("done"):
         return True
     at = _place(str(note.get("file")), home)
-    if at.suffix == ".toml":  # the user's own text: only zeros in it are damage (alice/core/feedfile.py)
-        try:
-            return b"\0" not in read(at)
-        except OSError:
-            return False
     form = LINES if at.suffix == ".jsonl" else LIST if at.name in LISTS else DICT
     return not problem(at, form=form)
 

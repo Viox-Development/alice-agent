@@ -67,10 +67,12 @@ def add(app: str, note: str) -> str:
 def remove(app: str, note: str = "") -> int:
     """Take one note away, or with no note all of that app's. How many went."""
     gone: list[str] = []
+    name = ""
 
     def to(entries: list[tuple[str, list[str]]]) -> list[Any] | None:
+        nonlocal name
         rows = dict(entries)
-        key = next((k for k in rows if norm(k) == norm(app)), "")
+        name = key = next((k for k in rows if norm(k) == norm(app)), "")
         keep = [n for n in rows.get(key, []) if note and norm(note) not in norm(n)]
         gone.extend(n for n in rows.get(key, []) if n not in keep)
         if keep:
@@ -80,7 +82,9 @@ def remove(app: str, note: str = "") -> int:
         return list(rows.items()) if gone else None
 
     state_file.change(path(), entry, to, form=state_file.DICT)
-    state_file.forget(path(), gone)
+    if gone:
+        rest = lambda notes: [n for n in notes if " ".join(str(n).split()) not in gone] if isinstance(notes, list) else []  # noqa: E731
+        state_file.forget(path(), lambda text: state_file.change_value(text, name, rest))
     return len(gone)
 
 

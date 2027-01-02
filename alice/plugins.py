@@ -52,6 +52,7 @@ class Plugin:
     cleanup: Callable[["ToolContext"], None] | None = None
     version: str = ""
     source: str = ""  # where it was loaded from (informational)
+    file: str = ""  # the file it came from, set by _load_file whatever the plugin says
 
     @property
     def group(self) -> str:
@@ -115,7 +116,10 @@ def _load_file(path: Path) -> list[Plugin]:
     except BaseException:
         sys.modules.pop(modname, None)
         raise
-    return _from_module(mod, str(path))
+    found = _from_module(mod, str(path))
+    for p in found:
+        p.file = str(target)
+    return found
 
 
 def _candidates(settings: dict[str, Any]) -> list[Path]:

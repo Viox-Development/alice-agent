@@ -25,6 +25,7 @@ import re
 import subprocess
 import sys
 import time
+import weakref
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from typing import Any
@@ -50,6 +51,7 @@ WRITE_CALLS = {"os.remove", "os.unlink", "os.rmdir", "os.rename", "os.replace", 
               "shutil.rmtree", "shutil.move", "shutil.copy", "shutil.copy2", "shutil.copyfile", "shutil.copytree",
               "shutil.unpack_archive", "shutil.make_archive"}
 
+_ours: weakref.WeakSet[Any] = weakref.WeakSet()  # the run() of each tool that is counted and limited already
 _PENDING: dict[str, dict[str, Any]] = {}  # tools that passed the test and await approval (for the process lifetime)
 
 
@@ -357,24 +359,35 @@ def instrument(loaded: list[Any]) -> list[Any]:
         reg = {}
     out = []
     for pl in loaded:
-        info = reg.get(pl.name)
-        if info is None and _hers(Path(getattr(pl, "source", ""))):
-            for t in pl.tools:
-                t.untrusted = True
-                _wrap(pl.name, t, True)
+        file = Path(getattr(pl, "file", ""))
+        hers = _hers(file)
+        name = file.stem if hers else pl.name  # the list knows hers by the name of the file, whatever the plugin says
+        info = reg.get(name)
+        if info is None and not hers:
             out.append(pl)
             continue
-        if info is None:
-            out.append(pl)
-            continue
-        if info.get("disabled"):
+        if info is not None and info.get("disabled"):
             continue
         for t in pl.tools:
-            m = normalize_manifest(info.get("manifest"))
-            _by_manifest(t, m)
-            _wrap(pl.name, t, m["asks_each_time"])
+            if _limits(info) is None:
+                t.untrusted = True
+            else:
+                _by_manifest(t, normalize_manifest(info["manifest"]))  # type: ignore[index]
+            _wrap(name, t, _limits(info) is None or normalize_manifest(info["manifest"])["asks_each_time"])  # type: ignore[index]
         out.append(pl)
     return out
+
+
+def _limits(info: dict[str, Any] | None) -> dict[str, Any] | None:
+    return info["manifest"] if info is not None and isinstance(info.get("manifest"), dict) else None
+
+
+def _lost(name: str) -> bool:
+    """Are the limits of this tool unknown now? Asked at each use: the list can be damaged while the tool is loaded."""
+    try:
+        return _limits(load_registry().get(name)) is None
+    except OSError:
+        return True
 
 
 def _hers(path: Path) -> bool:
@@ -416,11 +429,13 @@ def _by_manifest(tool: Any, m: dict[str, Any]) -> None:
 def _wrap(plugin: str, tool: Any, ask: bool) -> None:
     from alice.tools.base import DANGER, ToolError
 
-    if getattr(tool, "_selftool", False):
+    if tool.run in _ours:  # not a mark on the tool: its code could set that itself
         return
     if ask:
         tool.risk = DANGER
-        tool.risk_for = lambda args: DANGER  # type: ignore[method-assign]
+    declared = tool.risk_for
+    tool.risk_for = lambda args: DANGER if ask or _lost(plugin) else declared(args)  # type: ignore[method-assign]
+    tool.limits_lost = lambda: _lost(plugin)  # asked about in full access too (Permissions.doubt)
     orig = tool.run
 
     def run(ctx, **kw):
@@ -446,6 +461,7 @@ def _wrap(plugin: str, tool: Any, ask: bool) -> None:
             record(plugin)
         return res
 
+    _ours.add(run)
     tool.run = run
     tool._selftool = True
 
@@ -498,5 +514,6 @@ def remove(name: str) -> str:
         dst = plugins.plugin_dir() / "_kaldirilan"
         dst.mkdir(exist_ok=True)
         src.replace(dst / f"{name}-{time.strftime('%Y%m%d%H%M%S')}.py")
-    _update(name, disabled=True, removed=time.strftime("%Y-%m-%d %H:%M"))
+    # Also when its entry was lost: the tool may still be loaded, and only the list says that it is off.
+    _change(name, lambda info: {**(info or {"manifest": {}}), "disabled": True, "removed": time.strftime("%Y-%m-%d %H:%M")})
     return f"{name} removed (the file is in the _kaldirilan folder)"

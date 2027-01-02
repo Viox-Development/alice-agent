@@ -305,7 +305,7 @@ def check_state_files() -> Check:
         "tasks.json": (ScheduledTask.from_dict,), "rules.json": (RuleSet.entry,), "rules-removed.json": (str,), "wakes.json": (Wake.from_dict,),
         "watches.json": (watch_store.entry,), "kneeboard-notes.json": (kneeboard.entry,), "notes.jsonl": (notes.entry, state_file.LINES),
         "session_meta.json": (session.meta_entry, state_file.DICT), "app-notes.json": (app_notes.entry, state_file.DICT),
-        "selftools.json": (selftools.entry, state_file.DICT), f"sync/{logins.PREFS}": (logins.entry, state_file.DICT)}
+        "feeds.toml": (), "selftools.json": (selftools.entry, state_file.DICT), f"sync/{logins.PREFS}": (logins.entry, state_file.DICT)}
     now = [text for file, how in files.items() if (text := state_file.problem(home / file, *how))]
     now += [_("{file} is damaged. ALICE keeps a copy of it when she opens it next.", file=f.name) for f in session.damaged_now()[:10]]
     if kept := state_file.notes(home):

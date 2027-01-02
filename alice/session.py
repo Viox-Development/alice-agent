@@ -387,8 +387,14 @@ def delete_copies(session_id: str) -> None:
         _left[str(path)] = _file_sig(path)
         _rescued.pop(session_id, None)
         _points_unread.discard(session_id)
-    row = load_meta().get(session_id) or {}
-    state_file.forget(_meta_path(), [str(row.get(k) or "") for k in ("title", "auto_title")])
+
+
+def forget_name(session_id: str, own: bool = True) -> None:
+    """The chat's row goes from the damaged copies of the names; own=False: only the title that ALICE made of its words."""
+    def to(row: Any) -> Any:
+        return {} if own or not isinstance(row, dict) else {k: v for k, v in row.items() if k != "auto_title"}
+
+    state_file.forget(_meta_path(), lambda text: state_file.change_value(text, session_id, to))
 
 
 def damaged_now() -> list[Path]:
@@ -811,31 +817,22 @@ def save_checkpoints(session_id: str, checkpoints: dict[int, dict[str, bytes | N
 
 
 def load_checkpoints(session_id: str) -> dict[int, dict[str, bytes | None]]:
-    import base64
-
     rows = state_file.load(checkpoints_path(session_id), _point, form=state_file.FLAT, home=alice_home())
     if rows is None:
         _points_unread.add(session_id)
         return {}
     _points_unread.discard(session_id)
-    out: dict[int, dict[str, bytes | None]] = {}
-    for k, row in rows:
-        try:
-            out[int(k)] = {p: (None if v is None else base64.b64decode(v)) for p, v in row.items()}
-        except (ValueError, TypeError):
-            continue
-    return out
+    return dict(rows)
 
 
 _points_unread: set[str] = set()  # the chats whose undo records couldn't be opened when the chat was
 
 
-def _point(entry: Any) -> tuple[str, dict[str, str | None]]:
+def _point(entry: Any) -> tuple[int, dict[str, bytes | None]]:
+    import base64
+
     k, row = entry
-    int(k)
-    if not isinstance(row, dict) or not all(v is None or isinstance(v, str) for v in row.values()):
-        raise ValueError("not a rewind point")
-    return k, row
+    return int(k), {p: (None if v is None else base64.b64decode(v)) for p, v in row.items()}
 
 
 def _points_open(session_id: str) -> None:

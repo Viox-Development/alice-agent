@@ -500,6 +500,8 @@ class Permissions:
 
     def doubt(self, tool: Tool, args: dict[str, Any], ctx: ToolContext) -> bool:
         """May a rule that can't be read be about this call? Then the user is asked, and nobody else (only_user)."""
+        if callable(lost := getattr(tool, "limits_lost", None)) and lost():
+            return True  # a tool ALICE wrote, whose limits are in a damaged file (alice/selftools.py)
         try:
             risk = tool.risk_for(args)
             files = self.files(ctx)
