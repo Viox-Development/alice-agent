@@ -71,7 +71,19 @@ def attach_mcp(agent, ctx: ToolContext, emit=lambda s: None, host: str | None = 
     return len(tools)
 
 
+HOOKS_WAIT = 1.5  # s; closing ALICE gives a background chat two seconds
+
+
 def cleanup(ctx: ToolContext) -> None:
+    from alice import hooks
+    from alice.agent import NullUI
+
+    agent = ctx.state.get("agent")
+    said = len(getattr(agent, "messages", None) or []) - 1
+    if said > 0 and type(getattr(agent, "ui", None)) is not NullUI:  # a chat somebody wrote in, not a job of ALICE's
+        hooks.tell(ctx, "SessionEnd", lambda: {"session": str(ctx.state.get("session_id") or ""), "messages": said})
+    if callable(off := ctx.state.pop("watch_hooks_off", None)):
+        off()
     shell.cleanup(ctx)
     st = ctx.state.pop("core_store", None)
     if st is not None:
@@ -83,6 +95,8 @@ def cleanup(ctx: ToolContext) -> None:
     from alice.mcp import close_all
 
     close_all(ctx.state.pop("mcp_servers", []))
+    if isinstance(getattr(agent, "hooks", None), hooks.Hooks):  # `alice -p` ends right after this
+        agent.hooks.finish(HOOKS_WAIT)
 
 
 __all__ = ["Tool", "ToolContext", "ToolError", "ToolResult", "all_tools", "attach_mcp", "builtin_tools", "cleanup"]

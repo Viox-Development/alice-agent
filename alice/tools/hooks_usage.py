@@ -11,21 +11,22 @@ class HooksTool(Tool):
     name = "hooks"
     description = (
         "Manages the user's hooks: shell commands that run by themselves at certain moments (like Claude Code hooks). "
-        "For requests like 'run ruff after every file edit', 'run the tests when done and continue if they're "
-        "broken', 'add the git status to every message'.\n"
+        "For requests like 'run ruff after every file edit', 'run the tests when done', 'message me when a job ends'.\n"
         "Events: PostToolUse (after a tool; exit code 2 = stderr fed back to you), PreToolUse (before a tool; 2 = "
         "block), Stop (when the answer ends; 2 = continue), UserPromptSubmit (on every message; stdout is added to "
-        "the message), SessionStart (on the first message; stdout is added to the context). matcher: tool name regex "
+        "the message), SessionStart (on the first message; stdout is added to the context). Only told, never waited for: TaskEnd, SubagentStop, "
+        "Watch, PermissionRequest, SessionEnd. matcher: tool name regex "
         "(e.g. 'edit_file|write_file|multi_edit'). The command can use $ALICE_TOOL_PATH (the tool's path argument), "
         "$ALICE_TOOL, $ALICE_CWD; the event JSON comes on stdin.\n"
-        "action: list | add (event, command, matcher, timeout, on_failure) | remove (index) | test (index: run the "
-        "hook once with a sample event and show the result). A hook is permanent and runs in every conversation: tell "
-        "the user what it will do before adding it.")
+        "action: list | add | remove (index) | test (index: run it once with a sample event). A hook is permanent and "
+        "runs in every conversation: tell the user what it will do before adding it.")
     parameters = obj({
         "action": {"type": "string", "enum": ["list", "add", "remove", "test"], "description": "The operation to "
                                                                                                "perform."},
         "event": {"type": "string", "enum": ["PostToolUse", "PreToolUse", "Stop", "UserPromptSubmit",
-                                              "SessionStart"], "description": "add: the moment the hook runs."},
+                                              "SessionStart", "TaskEnd", "SubagentStop", "Watch", "PermissionRequest",
+                                              "SessionEnd"],
+                  "description": "add: the moment the hook runs."},
         "command": {"type": "string", "description": "Shell command to run. If a PostToolUse command writes "
                                                      "{\"updatedToolOutput\": \"...\"} to stdout, the tool output is "
                                                      "replaced with it (e.g. to hide secrets)."},
@@ -36,6 +37,8 @@ class HooksTool(Tool):
                        "description": "add: what happens if the hook itself breaks (times out/doesn't run). For "
                                       "checking PreToolUse hooks use 'block' (if it breaks, the tool doesn't go "
                                       "through)."},
+        "background": {"type": "boolean", "description": "add: for PostToolUse and SessionStart, don't wait for the hook; "
+                                                         "what it prints is not used then. For hooks that only log or notify."},
         "index": {"type": "integer", "description": "remove/test: the number from list."},
     }, ["action"])
     risk = READ
@@ -51,24 +54,23 @@ class HooksTool(Tool):
         return f"hook {a}" + (f" #{args['index']}" if "index" in args else "")
 
     def run(self, ctx: ToolContext, action: str = "list", event: str = "", command: str = "", matcher: str = "",
-            timeout: float = 30.0, index: int = -1, on_failure: str = "ignore") -> ToolResult:
+            timeout: float = 30.0, index: int = -1, on_failure: str = "ignore", background: bool = False) -> ToolResult:
         from alice import hooks as hk
 
         try:
             if action == "add":
-                h = hk.add_hook(event, command, matcher, timeout, on_failure)
-                return ToolResult(f"added ({hk.hooks_path()}): {h.event} [{h.matcher or 'every tool'}] {h.command}. "
+                h = hk.add_hook(event, command, matcher, timeout, on_failure, background=background is True)
+                return ToolResult(f"added ({hk.hooks_path()}): {h.event} [{h.matcher or 'every tool'}] {h.label}. "
                                   "Applies right away, open chats included.")
             if action == "remove":
                 h = hk.remove_hook(int(index))
-                return ToolResult(f"removed: {h.event} {h.command}")
+                return ToolResult(f"removed: {h.event} {h.label}")
             if action == "test":
                 rows = hk.file_hooks()
                 if not 0 <= int(index) < len(rows):
                     raise ToolError(f"no such hook: {index}")
                 h = rows[int(index)]
-                r = hk.Hooks([h], ctx.cwd)._run_one(h, {"args": {"path": "ornek.py"}, "result": "", "prompt": "deneme"},
-                                                    "edit_file")
+                r = hk.Hooks([h], ctx.cwd, ctx.config)._run_one(h, *hk.sample(h.event))
                 return ToolResult(f"exit code {r.code}" + (" (blocks / gives feedback)" if r.blocked else "")
                                   + (f"\nstdout: {r.stdout}" if r.stdout else "") + (f"\nstderr: {r.stderr}" if r.stderr
                                                                                      else ""))
@@ -77,14 +79,30 @@ class HooksTool(Tool):
         return ToolResult(describe_hooks(ctx))
 
 
+def _last_run(h: Any) -> str:
+    """ · last run 2 Jan 14:03, 0.4 s, exit 1, failed 3 times in a row: <error>"""
+    import time
+
+    r = h.last()
+    if not r:
+        return " · never ran"
+    when = lambda ts: time.strftime("%Y-%m-%d %H:%M", time.localtime(float(ts or 0)))  # noqa: E731
+    out = f" · last run {when(r.get('at'))}, {r.get('secs')} s, exit {r.get('code')}"
+    if r.get("fails"):
+        return out + f", failed {r['fails']} times in a row: {r.get('error')}"
+    return out + (f" (last error {when(r.get('error_at'))}: {r['error']})" if r.get("error") else "")
+
+
 def describe_hooks(ctx: ToolContext) -> str:
     from alice import hooks as hk
 
     rows = hk.file_hooks()
     cfg_rows = hk._parse(dict(((getattr(ctx.config, "data", None) or {}).get("hooks")) or {}))
-    out = [f"{i}. {h.event} [{h.matcher or 'every tool'}] {h.command} (timeout {h.timeout:g} s)"
+    later = lambda h: "" if h.waited else ", in the background"  # noqa: E731
+    out = [f"{i}. {h.event} [{h.matcher or 'every tool'}] {h.label} (timeout {h.timeout:g} s{later(h)}){_last_run(h)}"
            for i, h in enumerate(rows)]
-    out += [f"-. {h.event} [{h.matcher or 'every tool'}] {h.command} (in config.toml; it can't be removed from here)"
+    out += [f"-. {h.event} [{h.matcher or 'every tool'}] {h.label} (in config.toml; it can't be removed from here{later(h)})"
+            + _last_run(h)
             for h in cfg_rows]
     return "\n".join(out) if out else "no hooks"
 

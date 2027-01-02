@@ -98,6 +98,47 @@ command = "pytest -q -x || (echo tests are broken 1>&2 && exit 2)"
 | `PreToolUse` | before a tool runs | stops the tool |
 | `PostToolUse` | after a tool ran | gives her your error text |
 | `Stop` | she is about to finish | sends her back to work, three times at most |
+| `TaskEnd` | a background command, a standing task or a task in its own chat has ended | |
+| `SubagentStop` | a subagent has ended | |
+| `Watch` | a [watch on a long job](coding.md#long-jobs) reports something | |
+| `PermissionRequest` | you get a permission question | |
+| `SessionEnd` | a chat is closed, also when ALICE quits | |
+
+ALICE doesn't wait for hooks of the last five events and doesn't use what they print. Write `background = true` to get the
+same for a `PostToolUse` or `SessionStart` hook that only logs or notifies: it then costs no time. The other three can
+block, so she always waits for them. Background runs of one hook keep their order.
+
+For example, a script that sends you a message when a long job is done. It reads what ended from standard input:
+
+```toml
+[[hooks.TaskEnd]]
+command = "python C:/Users/you/notify.py"
+```
+
+`TaskEnd` gives `kind` (`command`, `standing` or `task`), `name`, `ok` and `result`, `SubagentStop` gives `name`,
+`status` and `result`, and `Watch` gives `name`, `level` (`problem`, `progress`, `seen` or `end`), `ended` and `result`.
+
+A command can use `$ALICE_TOOL_PATH` (the tool's path, command or address), `$ALICE_TOOL`, `$ALICE_EVENT` and
+`$ALICE_CWD` (the working folder), written the same way on Windows, macOS and Linux. Put them in double quotes, since a
+path can hold spaces. On Windows `%ALICE_TOOL_PATH%` works too.
+
+Write each name as an argument of its own, as in the example. Don't put it inside code, as in
+`python -c "open('$ALICE_TOOL_PATH')"`: there a file name can become part of the code. A script can read the variable from
+the environment or the event from standard input; both hold the exact value.
+
+On Windows hooks run in `cmd.exe`, and ALICE makes sure that no value runs as a command there:
+
+- A `"` in the value arrives as `'` and a line break as a space. No Windows file name holds them, but a command can.
+- When a value can't be passed safely, the hook doesn't run. That happens when it names a variable that exists, such as
+  `%PATH%`, when it is longer than about 7000 characters, or when it holds characters like `&` and the name stands inside a
+  longer text or after `cmd /c`, `start`, `for` or `set`. A `PreToolUse` hook then stops the tool, since it could not
+  check it.
+- Inside `bash -c`, `wsl`, `ssh` and `powershell -Command` the `$` names are left to that shell. Give it a script file
+  instead: `bash check.sh "$ALICE_TOOL_PATH"`.
+- A batch file must not write `%ALICE_TOOL_PATH%` itself. Pass the path to it and use `"%~1"`.
+
+A `PreToolUse` hook that decides what is allowed should read the event from standard input: that is the exact value, whatever
+it holds.
 
 A command can use `$ALICE_TOOL_PATH` (the tool's path, command or address), `$ALICE_TOOL`, `$ALICE_EVENT` and
 `$ALICE_CWD` (the working folder), written the same way on Windows, macOS and Linux. Put them in double quotes, since a
@@ -125,7 +166,36 @@ The event comes as JSON on standard input. What `SessionStart` and `UserPromptSu
 exit code 0, a `PreToolUse` hook may print JSON as in Claude Code (`updatedInput`, `permissionDecision`,
 `additionalContext`).
 
-A hook that breaks is ignored, unless it has `on_failure = "block"`. Hooks in a repository you cloned never run.
+### Send an event to an address
+
+A hook can send the event to Discord, [ntfy](https://ntfy.sh) or a server of your own, without a script. First turn on
+**Send events to web addresses** in Settings → ALICE → Tools (`http_hooks = true` under `[agent]`). It is off by default,
+since an event can hold private things.
+
+```toml
+[[hooks.TaskEnd]]
+type = "http"
+url = "${DISCORD_WEBHOOK}"
+fields = ["name", "ok"]
+format = "discord"
+```
+
+- `url` is the address, or a name from `~/.alice/.env`. A webhook address is a secret, so the second is better; Settings
+  puts an address you type there by itself. It must be `https`; `http` works only inside your own network.
+- Only the name of the event and the `fields` you list are sent. `args.path` sends one argument. Long values are cut, and
+  keys and the values in your `.env` file are masked.
+- `format` is `json` (the default), `text` for ntfy, or `discord`.
+
+ALICE never waits for such a hook, doesn't read the answer and doesn't follow a redirect to another address. So it can't
+block anything. Her own hooks tool can't add one, and when she tries to change the file or the switch in another way, you
+are asked.
+
+### When a hook fails
+
+Settings → ALICE → Tools shows the last run of each hook, how long it took, its exit code and its last error.
+
+A hook that breaks is ignored, unless it has `on_failure = "block"`. When it breaks three times in a row, ALICE says so
+in the chat, at most once a day. Hooks in a repository you cloned never run.
 
 ## MCP servers
 

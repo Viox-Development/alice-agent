@@ -436,7 +436,7 @@ def resume(ctx: ToolContext, sub_id: str, text: str, background: bool = False) -
 
 
 def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
-    from alice import guard
+    from alice import guard, hooks
 
     ui: SubUI = sub.child.ui
     ui.changed(force=True)
@@ -460,6 +460,8 @@ def _go(ctx: ToolContext, sub: Sub, text: str) -> None:
         sub.ended = time.time()
         sub.history.append({"q": text, "a": sub.result})
         ui.changed(force=True)
+        hooks.tell(ctx, "SubagentStop", lambda: {"id": sub.id, "name": sub.label, "status": sub.status,
+                                                 "secs": int(sub.ended - sub.started), "result": hooks.part(sub.result, 6000)})
         # It may have taken the screen lock in the main chat's name: release it if the main chat is not running now
         # (if it is running, it releases the lock itself when its turn ends).
         state = getattr(getattr(sub.child, "ctx", None), "state", None) or {}

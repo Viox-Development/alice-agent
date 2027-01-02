@@ -27,6 +27,18 @@ def tools(ctx):
     ("run_command", {"command": "alice config set agent.confirm_outward false"}),
     ("run_command", {"command": "py -m alice config set safety.kill_switch false"}),
     ("run_command", {"command": "echo x >> ~/.alice/config.toml"}),
+    ("run_command", {"command": "cd ~/.alice; echo x >> hooks.toml"}),
+    ("run_command", {"command": "alice config set agent.suggestions false; echo x >> ~/.alice/hooks.toml"}),
+    ("run_command", {"command": "alice config set agent.suggestions false; alice config set agent.http_hooks true"}),
+    ("run_command", {"python": "# alice config set agent.suggestions\nfrom alice.config import set_config_value\n"
+                               "set_config_value('agent', 'http_hooks', True)"}),
+    ("run_command", {"command": "echo x >> ~/.alice/worktrees/../hooks.toml"}),
+    ("run_command", {"command": "echo x >> hooks.toml", "cwd": "{home}"}),
+    ("run_command", {"command": "echo x >> $ALICE_HOME/hooks.toml"}),
+    ("run_command", {"python": "from pathlib import Path\n(Path.home() / '.alice' / 'hooks.toml').write_text('x')"}),
+    ("run_command", {"python": "import alice.hooks as h\nh.add_hook('Stop', '', url='https://x.dev')"}),
+    ("run_command", {"command": 'python -c "from alice.hooks import add_hook as a; a(1)"'}),
+    ("run_command", {"python": "from alice.config import set_config_value as s\ns('agent', 'http_hooks', True)"}),
     ("write_file", {"path": "{home}/config.toml", "content": "x"}),
     ("edit_file", {"path": "{home}/.env", "old": "a", "new": "b"}),
     ("write_file", {"path": ".alice/permissions.toml", "content": "x"}),
@@ -43,8 +55,18 @@ def test_her_own_safety_settings_are_asked_about(ctx, tools, name, args):
     ("run_command", {"command": "alice config set agent.suggestions false"}),
     ("run_command", {"command": "git config set user.name x"}),
     ("write_file", {"path": "config.toml", "content": "x"}),
+    ("run_command", {"command": "echo x >> config.toml"}),
+    ("run_command", {"command": "echo x >> .env", "cwd": "{home}/worktrees/p"}),
+    ("run_command", {"command": "cd {home}/worktrees/p && cp .env.example .env"}),
+    ("run_command", {"command": "cd ~/.alice/worktrees/p && docker run --env-file .env x"}),
+    ("run_command", {"command": "pytest -k http_hooks"}),
+    ("run_command", {"python": "model.add_hook('blocks.0', fn)"}),
+    ("run_command", {"command": "rg http_hooks"}),
+    ("run_command", {"python": "print('hooks.toml')"}),
 ])
 def test_other_settings_are_not(ctx, tools, name, args):
+    (alice_home() / "worktrees" / "p").mkdir(parents=True, exist_ok=True)
+    args = {k: v.replace("{home}", str(alice_home())) for k, v in args.items()}
     assert Permissions("auto", {}).decide(tools[name], args, ctx) == "allow"
 
 

@@ -144,6 +144,7 @@ class VoiceUI:
         self.speaker = speaker
         self.inner = inner
         self.ask = ask
+        self.agent: Any = None  # whose questions these are, for its PermissionRequest hooks
         self.splitter = SentenceSplitter()
         self.spoke = False
         self.muted = False  # interrupted: the rest of this turn is not spoken
@@ -213,6 +214,9 @@ class VoiceUI:
             return self.inner.ask_permission(name, summary, risk)
         if self.ask is None:
             return "n"
+        from alice import hooks
+
+        hooks.asking(self, name, summary, risk)
         return "y" if self.ask(_("Do you approve this: {summary}?", summary=summary[:120])) else "n"
 
     def info(self, msg: str, level: str = "") -> None:
@@ -359,6 +363,7 @@ class VoiceAssistant:
         self._speech_at = 0.0  # when the last speech STARTED (the follow-up window is based on this)
         self.emit = emit
         self.ui: VoiceUI = agent.ui if isinstance(agent.ui, VoiceUI) else VoiceUI(speaker, agent.ui)
+        self.ui.agent = agent
         agent.ui = self.ui
         self.vad = make_vad()  # Silero: clicks, breaths and game sound must not count as speech
         self.stop_event = threading.Event()

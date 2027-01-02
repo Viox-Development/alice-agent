@@ -98,6 +98,48 @@ command = "pytest -q -x || (echo testler bozuk 1>&2 && exit 2)"
 | `PreToolUse` | araç çalışmadan önce | aracı durdurur |
 | `PostToolUse` | araç çalıştıktan sonra | hata yazını ona verir |
 | `Stop` | bitirmek üzereyken | işe geri yollar, en çok üç kez |
+| `TaskEnd` | arka plandaki bir komut, sürekli görev ya da kendi sohbetindeki görev bitince | |
+| `SubagentStop` | bir alt ajan bitince | |
+| `Watch` | [uzun bir işin izlemesi](coding.md#uzun-işler) haber verince | |
+| `PermissionRequest` | sana bir izin sorusu gelince | |
+| `SessionEnd` | bir sohbet kapanınca, ALICE kapanırken de | |
+
+ALICE son beş olayın hook'larını beklemez ve yazdıklarını kullanmaz. Yalnızca kayıt tutan ya da haber veren bir
+`PostToolUse` veya `SessionStart` hook'u için de `background = true` yazabilirsin: o zaman hiç zaman almaz. Diğer üçü
+durdurabildiği için ALICE onları her zaman bekler. Bir hook'un arka plandaki çalışmaları sırasını korur.
+
+Örneğin uzun bir iş bitince sana mesaj gönderen bir betik. Neyin bittiğini standart girdiden okur:
+
+```toml
+[[hooks.TaskEnd]]
+command = "python C:/Users/you/notify.py"
+```
+
+`TaskEnd` şunları verir: `kind` (`command`, `standing` ya da `task`), `name`, `ok` ve `result`. `SubagentStop` ise `name`,
+`status` ve `result`, `Watch` ise `name`, `level` (`problem`, `progress`, `seen` ya da `end`), `ended` ve `result` verir.
+
+Komutta `$ALICE_TOOL_PATH` (aracın yolu, komutu ya da adresi), `$ALICE_TOOL`, `$ALICE_EVENT` ve `$ALICE_CWD` (çalışma
+klasörü) kullanabilirsin; Windows, macOS ve Linux'ta aynı yazılır. Yolda boşluk olabileceği için çift tırnak içine al.
+Windows'ta `%ALICE_TOOL_PATH%` da çalışır.
+
+Her adı örnekteki gibi tek başına bir argüman olarak yaz. `python -c "open('$ALICE_TOOL_PATH')"` gibi kodun içine koyma:
+orada dosya adı kodun parçası olabilir. Bir betik değişkeni ortamdan ya da olayı standart girdiden okuyabilir; ikisinde de
+değer olduğu gibidir.
+
+Windows'ta hook'lar `cmd.exe` ile çalışır ve ALICE orada hiçbir değerin komut olarak çalışmamasını sağlar:
+
+- Değerdeki `"` işareti `'` olarak, satır sonu boşluk olarak gelir. Windows'ta dosya adında bunlar olamaz, ama bir
+  komutta olabilir.
+- Değer güvenle verilemiyorsa hook çalışmaz. Bu, değerde `%PATH%` gibi var olan bir değişkenin adı geçtiğinde, değer
+  yaklaşık 7000 karakterden uzun olduğunda ya da değerde `&` gibi işaretler varken ad daha uzun bir metnin içinde veya
+  `cmd /c`, `start`, `for`, `set` sonrasında durduğunda olur. `PreToolUse` hook'u bu durumda aracı durdurur, çünkü onu
+  denetleyememiştir.
+- `bash -c`, `wsl`, `ssh` ve `powershell -Command` içinde `$` ile yazılan adlar o kabuğa bırakılır. Onun yerine betik
+  dosyası ver: `bash check.sh "$ALICE_TOOL_PATH"`.
+- Batch dosyası `%ALICE_TOOL_PATH%` yazmamalı. Yolu ona argüman olarak ver, içinde `"%~1"` kullan.
+
+Neye izin verileceğine karar veren bir `PreToolUse` hook'u olayı standart girdiden okumalı: içinde ne olursa olsun, değer
+orada olduğu gibidir.
 
 Komutta `$ALICE_TOOL_PATH` (aracın yolu, komutu ya da adresi), `$ALICE_TOOL`, `$ALICE_EVENT` ve `$ALICE_CWD` (çalışma
 klasörü) kullanabilirsin; Windows, macOS ve Linux'ta aynı yazılır. Yolda boşluk olabileceği için çift tırnak içine al.
@@ -126,7 +168,36 @@ Olay standart girdiden JSON olarak gelir. `SessionStart` ve `UserPromptSubmit` n
 olan bir `PreToolUse` hook'u Claude Code'daki gibi JSON yazabilir (`updatedInput`, `permissionDecision`,
 `additionalContext`).
 
-Bozulan hook atlanır, `on_failure = "block"` yazmadıysan. Klonladığın bir depodaki hook'lar asla çalışmaz.
+### Olayı bir adrese gönder
+
+Bir hook olayı betik olmadan Discord'a, [ntfy](https://ntfy.sh)'ye ya da kendi sunucuna gönderebilir. Önce Ayarlar → ALICE →
+Araçlar içinde **Olayları web adreslerine gönder** seçeneğini aç (`[agent]` altında `http_hooks = true`). Olayda özel
+bilgiler olabileceği için baştan kapalıdır.
+
+```toml
+[[hooks.TaskEnd]]
+type = "http"
+url = "${DISCORD_WEBHOOK}"
+fields = ["name", "ok"]
+format = "discord"
+```
+
+- `url` adresin kendisi ya da `~/.alice/.env` içindeki bir addır. Webhook adresi gizli olduğu için ikincisi daha iyidir;
+  Ayarlar'a yazdığın adresi ALICE oraya kendisi koyar. Adres `https` olmalı; `http` yalnızca kendi ağının içinde çalışır.
+- Yalnızca olayın adı ve yazdığın `fields` alanları gönderilir. `args.path` tek bir argümanı gönderir. Uzun değerler
+  kısaltılır, anahtarlar ve `.env` dosyandaki değerler gizlenir.
+- `format` şunlardan biridir: `json` (varsayılan), ntfy için `text` ya da `discord`.
+
+ALICE böyle bir hook'u beklemez, gelen cevabı okumaz ve başka adrese yönlendirmeyi izlemez. Bu yüzden hiçbir şeyi
+durduramaz. ALICE'in kendi hook aracı böyle bir hook ekleyemez; dosyayı ya da bu ayarı başka yoldan değiştirmek isterse
+sana sorulur.
+
+### Hook bozulunca
+
+Ayarlar → ALICE → Araçlar her hook'un son çalışmasını, ne kadar sürdüğünü, çıkış kodunu ve son hatasını gösterir.
+
+Bozulan hook atlanır, `on_failure = "block"` yazmadıysan. Üst üste üç kez bozulursa ALICE bunu sohbette söyler, en çok
+günde bir kez. Klonladığın bir depodaki hook'lar asla çalışmaz.
 
 ## MCP sunucuları
 

@@ -341,6 +341,7 @@ class BgProc:
     reason: str = ""  # why it was moved to the background: user | message | stop | timeout ("": started there)
     git: dict[str, str] | None = None  # sandboxed: the repository's hooks and settings before it ran (alice/gitsafe.py)
     folder: Path | None = None
+    stopped: bool = False  # by process_stop or the Stop in the status bar: it did not end by itself
 
     def pieces(self) -> list[str]:
         """The output and, of a command that was moved here, what it wrote to stderr."""
@@ -511,6 +512,7 @@ class RunCommand(Tool):
             proc = procs[pop.pid] = BgProc(pop.pid, command, pop, log, time.time(), notify=can_background(ctx),
                                            git=git_before, folder=Path(wd))
             _record_sent(proc)
+            _tell_hooks(ctx, proc)
             time.sleep(1.5)
             head = log.read_bytes().decode("utf-8", errors="replace")[-2000:]
             state = "running" if pop.poll() is None else f"finished (code {pop.returncode})"
@@ -780,6 +782,7 @@ def _to_background(ctx: ToolContext, job: FgJob, limit: int, git: dict[str, str]
             f"the command you were running when the user pressed Stop goes on in the background: pid={proc.pid} "
             f"{job.command[:200]} (process_output, process_stop)")
     _record_sent(proc)
+    _tell_hooks(ctx, proc)
     _watch(ctx, proc)
     tail = truncate(proc.text().strip(), min(limit, 4000)) or "(no output yet)"
     return ToolResult(f"moved to the background, pid={proc.pid}: {_MOVED.get(job.request, job.request)}. It is still running. A message "
@@ -834,6 +837,20 @@ def _record_sent(proc: BgProc) -> None:
             actionlog.log("run_command", said, "sent")
 
     threading.Thread(target=run, daemon=True, name=f"alice-sent-{proc.pid}").start()
+
+
+def _tell_hooks(ctx: ToolContext, proc: BgProc) -> None:
+    """The user's TaskEnd hooks hear when a background command ends by itself, also where no chat is told."""
+    from alice import hooks
+
+    def run() -> None:
+        code = proc.popen.wait()
+        if not proc.stopped and not ctx.state.get("procs_closed"):
+            hooks.tell(ctx, "TaskEnd", lambda: {
+                "kind": "command", "name": hooks.part(proc.command, 300), "ok": code == 0, "code": code,
+                "secs": int(time.time() - proc.started), "result": hooks.part(proc.text(), 3000, end=True)})
+
+    threading.Thread(target=run, daemon=True, name=f"alice-end-{proc.pid}").start()
 
 
 def pending(ctx: ToolContext) -> bool:
@@ -981,7 +998,7 @@ def cleanup(ctx: ToolContext) -> None:
     ctx.state["procs_closed"] = True
     kill_foreground(ctx)
     for p in list(ctx.state.get("bg_procs", {}).values()):
-        p.notify = False
+        p.notify, p.stopped = False, True
         if p.popen.poll() is None:
             kill_tree(p.pid)
             _reap(p.popen)

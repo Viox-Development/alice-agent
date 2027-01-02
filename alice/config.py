@@ -54,6 +54,8 @@ default_model = ""
 # Ask before messages/posts/emails that go to someone else (Discord, WhatsApp, Gmail...) in auto mode too?
 # A sent message can't be taken back; think twice before setting this to false.
 confirm_outward = true
+# May a hook send events to a web address (type = "http" in [[hooks...]])? They can hold private things, so this is off.
+http_hooks = false
 # "auto": the model gets the core tools and loads the other groups when a job needs them; "all": every definition every time.
 tool_groups = "auto"
 # Permission questions of agents ALICE starts (task subagents, project agents, workflow agents):
@@ -265,7 +267,15 @@ deny = []     # e.g. ["run_command(*rm -rf*)", "write_file(*.env)"]
 # matcher = "edit_file|write_file|multi_edit"
 # command = "ruff format \"$ALICE_TOOL_PATH\""    # written like this on Windows too; keep the double quotes
 # Events: SessionStart, UserPromptSubmit, PreToolUse, PostToolUse, Stop. Exit code 2 = block / give feedback to the
-# model (stderr). You can also use a separate file: ~/.alice/hooks.toml
+# model (stderr). TaskEnd, SubagentStop, Watch, PermissionRequest and SessionEnd only tell the hook something: ALICE
+# doesn't wait for it. background = true does the same for PostToolUse and SessionStart. You can also use a separate file:
+# ~/.alice/hooks.toml
+# Send an event to an address instead (only with http_hooks = true in [agent]); only the fields named here are sent:
+# [[hooks.TaskEnd]]
+# type = "http"
+# url = "${DISCORD_WEBHOOK}"     # from ~/.alice/.env
+# fields = ["name", "ok"]
+# format = "discord"             # json | text (ntfy) | discord
 
 # Long-term memory: the beyin vault in ~/.alice/kasa (Markdown notes, fully local; the Memory page shows it). ALICE
 # reads and writes it through its memory tool and beyin's hooks. false: no vault, no memory tool.

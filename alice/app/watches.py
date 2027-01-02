@@ -5,8 +5,10 @@ from __future__ import annotations
 
 import logging
 from pathlib import PurePath
+from types import SimpleNamespace
 from typing import Any
 
+from alice import hooks
 from alice.i18n import _
 from alice.tools import monitor
 from alice.watch_rules import PROBLEM, Event
@@ -53,7 +55,7 @@ class Watches:
     def start(self) -> None:
         """When the real app starts, not in tests: nothing may go on there that an earlier test left behind."""
         if self._off is None:
-            self._off = monitor.observe(self.reported)
+            self._off = [monitor.observe(fn) for fn in (self.reported, self.tell_hooks)]
         try:
             monitor.resume_saved(self.state.cfg, self.state.deliver, self.state._gone)
         except Exception:  # noqa: BLE001 - a broken watches.json must not keep ALICE from starting
@@ -62,7 +64,8 @@ class Watches:
     def stop(self) -> None:
         monitor.pause_all()
         if self._off is not None:
-            self._off()
+            for off in self._off:
+                off()
             self._off = None
 
     def view(self, sid: str) -> dict[str, Any]:
@@ -76,6 +79,13 @@ class Watches:
             return {"ok": False, "error": _("This watch is over already.")}
         monitor.stop_watch(w)
         return {"ok": True}
+
+    def tell_hooks(self, r: monitor.Report) -> None:
+        """An observer of its own: a hook that can't start doesn't cost the user the notification."""
+        chat = self.state.find_chat(r.sid) if r.sid else None
+        # A chat that isn't open right now has the same hooks: they come from the user's config.
+        agent = chat.agent if chat is not None else SimpleNamespace(hooks=hooks.Hooks.from_config(self.state.cfg))
+        hooks.watched(r, SimpleNamespace(state={"agent": agent}))
 
     def reported(self, r: monitor.Report) -> None:
         if r.level != PROBLEM or not r.sid:

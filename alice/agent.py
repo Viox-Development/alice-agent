@@ -605,6 +605,8 @@ class Agent:
             from alice.hooks import Hooks
 
             self.hooks = Hooks([], ctx.cwd) if self.cloud else Hooks.from_config(config, ctx.cwd)
+            if not is_child and type(ui) is not NullUI:  # somebody sees what this chat says
+                self.hooks.tell = lambda text: self.ui.info(text, "warn")
         except Exception:  # noqa: BLE001 - a broken hook setting must not make the agent unable to start
             from alice.hooks import Hooks
 
@@ -2502,6 +2504,7 @@ class Agent:
                 self.ui.tool_start(calls[i]["id"], tool.name, summary)
                 res = self._await(fut)
                 self._note_read(tool, args, res)
+                self._tell_hooks(tool, args, res)
                 results[i] = self._keep(calls[i], self._fence(tool, res))
                 self.ui.tool_end(calls[i]["id"], tool.name, res)
                 i += 1
@@ -2540,6 +2543,7 @@ class Agent:
                     for idx, (tool, args, _summary) in batch:
                         res = self._await(futures[idx])
                         self._note_read(tool, args, res)
+                        self._tell_hooks(tool, args, res)
                         results[idx] = self._keep(calls[idx], self._fence(tool, res))
                         self.ui.tool_end(calls[idx]["id"], tool.name, res)
                 finally:
@@ -2616,10 +2620,16 @@ class Agent:
             return None  # final form differs: runs again on the normal path
         return tool, args, summary, fut
 
+    def _tell_hooks(self, tool: Tool, args: dict[str, Any], res: ToolResult) -> None:
+        """PostToolUse for a call that skipped _execute: only hooks nobody waits for can be there (_parallel_ok)."""
+        if self.hooks.has("PostToolUse"):
+            self.hooks.run("PostToolUse", {"args": args, "result": res.text[:200_000], "is_error": res.is_error}, tool.name)
+
     def _parallel_ok(self, prep: tuple[Tool, dict[str, Any], str]) -> bool:
         tool, args, _summary = prep
-        if self.hooks.has("PreToolUse") or self.hooks.has("PostToolUse"):
-            return False  # hooks must run in order for every call (the parallel path skips _execute)
+        # Hooks must run in order for every call: the parallel path skips _execute, and _prepare leaves PreToolUse out.
+        if self.hooks.has("PreToolUse") or self.hooks.waits("PostToolUse"):  # has: also one that only sends the event
+            return False
         try:
             return bool(tool.parallel_for(self.ctx, args)) and self.permissions.decide(tool, args, self.ctx) == "allow"
         except Exception:  # noqa: BLE001 - bad argument: the sequential path reports it to the model as an error

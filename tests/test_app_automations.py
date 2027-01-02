@@ -96,7 +96,8 @@ def test_hook_add_list_remove_from_the_page(tmp_path):
                                  "timeout": "", "on_failure": ""})["ok"]
     (row,) = a.view()["hooks"]
     assert row == {"index": 0, "event": "PostToolUse", "matcher": "edit_file", "command": "ruff check",
-                   "timeout": 30.0, "fixed": False}
+                   "timeout": 30.0, "fixed": False, "background": False, "last": {},
+                   "http": False, "fields": []}
     assert hk.file_hooks()[0].on_failure == "ignore"
     assert a.view()["hooks_path"] == str(hk.hooks_path())
     assert a.action("hook_rm", {"index": 0})["ok"] and a.view()["hooks"] == []
