@@ -206,8 +206,9 @@ function sxWakes(page, rows, call, after) {
 }
 // A sample event: what came, and how it ended where that can be said.
 function sxWakeTry(out, w, call) {
-  const ends = w.on !== "file" && w.on !== "time", says = el("div");
-  const what = sxField(w.on === "file" ? _("Name of a file that arrives") : _("What the result says"), "");
+  const ends = ["command", "task", "watch", "pr"].includes(w.on), says = el("div");
+  const bare = ["time", "program_starts", "program_ends", "measure"].includes(w.on);  // nothing about it can be written
+  const what = sxField(w.on === "file" ? _("Name of a file that arrives") : w.on === "message" ? _("What the message says") : _("What the result says"), "");
   const run = (fine) => async () => {
     const r = await call("wake_test", w.on === "file" ? { id: w.id, name: what.value, fine } : { id: w.id, sample: what.value, fine });
     says.replaceChildren();
@@ -217,9 +218,9 @@ function sxWakeTry(out, w, call) {
   };
   const acts = ends ? sxActions(sxBtn(_("It ended well"), run(true)), sxBtn(_("It failed"), run(false))) : sxActions(sxBtn(_("Play it"), run(true)));
   const box = el("div", "sx-try");
-  box.append(sxText("p", "sx-hint", _("Plays a made-up event. Nothing is done and no model is asked.")), ...(w.on === "time" ? [] : [what]), acts, says);
+  box.append(sxText("p", "sx-hint", _("Plays a made-up event. Nothing is done and no model is asked.")), ...(bare ? [] : [what]), acts, says);
   out.appendChild(box);
-  if (w.on !== "time") what.focus();
+  if (!bare) what.focus();
 }
 
 /* ================================================================== the reports */

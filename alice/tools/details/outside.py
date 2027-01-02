@@ -527,20 +527,29 @@ speed test'. Until then no model runs, so waiting for days costs nothing. It goe
 ### Which tool
 - To hear that a background command, subagent or task ended, you need nothing: it is reported to you anyway.
 - A line in a log, silence, a job that gets slow: monitor. A wake can then act on what the watch reports (on=watch).
-- A measurement past a limit (temperature, disk, heart rate): rules.
+- Only to tell the user about a measurement past a limit (temperature, disk, heart rate): rules. To do something then: on=measure.
 - A plain time ('every morning at 8'): schedule. Take on=time here only with a condition, or to go on in this chat.
 
 ### add
 Say in one sentence what you understood before you call it; the user confirms it, because nobody is asked when it happens.
 - on: command (a background command of this chat ends), task (a task this chat started ends), watch (a monitor watch of this \
-chat reports), file (appears or changes, and is no longer being written), time (cron).
+chat reports), message (a feed brings something: feeds tool; its quiet hours don't count here), file (appears or changes, and \
+is no longer being written), time (cron), program_starts, program_ends, measure (a measurement of the core passes a limit and, \
+after that, once more only when it was back), pr (all checks of a pull request are through, for each commit once, or it is \
+merged or closed; through the GitHub connection, every two minutes).
 - target: which one. Empty for command, task and watch: any of this chat. For file a path, a folder or a pattern, for time \
-a cron with 5 fields.
-- match: a regular expression for the command line, the task's title, the watch's note or the file's name.
+a cron with 5 fields, for a program its name ('blender'), for measure its key ('pc.gpu.temp', 'pc.disk.*.free_gb'; a wrong one \
+is answered with those there are), for pr 'owner/repo#12' or, in a folder of that repository, '#12', for message the feed's name.
+- match: a regular expression for the command line, the task's title, the watch's note, the file's name or the message's title, \
+which usually names the sender.
+- measure needs number with below or above, and may have minutes: past the limit for so long.
 Checks, all of which must hold; they run without a model:
-- result: ok or fail. For a command its exit code decides, for a watch a PROBLEM is fail and the end of the job ok.
+- result: ok or fail. For a command its exit code decides, for a watch a PROBLEM is fail and the end of the job ok, for a \
+pull request passed or merged is ok, failed or closed is fail.
 - contains: a regular expression in the output or report.
 - number: the last number the pattern finds, below or above a limit, or better (higher, lower) than at the event before.
+- after: only within `hours` after something else, which has the same fields: after={"on": "program_ends", "target": "blender", \
+"hours": 2}. It counts from when the wake was set up.
 - hours, modes: with wait=true (default) an event outside them waits and is done when they come. The mode flight is on \
 while a game of its list runs (DCS, War Thunder), so '!flight' is 'not in such a game'.
 - question: one yes/no question about the event for the fast model, for what no pattern can say. Asked last.
@@ -551,6 +560,8 @@ pause it: what you do may be what wakes you. Don't let a wake on commands start 
 Examples:
 - on=file target='C:/Users/ada/Downloads/*.zip' task='Unpack the new archive next to it and say what is inside'
 - on=command match='pytest' result=fail task='Look at why the tests failed and propose a fix'
+- on=pr target='#12' result=fail task='Look at why the checks failed'; and a second one with result=ok then=notify
+- on=message target='mail' match='school' modes=['!flight'] every=true task='Sum it up'
 - on=watch target='3' result=ok number={"pattern": "final score ([\\d.]+)", "better": "higher"} task='Start the speed test'
 
 ### test

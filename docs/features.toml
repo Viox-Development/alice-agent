@@ -130,8 +130,8 @@ docs = ["docs/guide/coding.md#long-jobs"]
 id = "wakes"
 name = "When this happens, do that"
 area = "Using ALICE"
-summary = "Wakes ALICE when a command, a task or a watch ends, a file arrives or a time comes, if your condition holds."
-code = ["alice/core/wakes.py", "alice/happened.py", "alice/app/wake_host.py", "alice/tools/wake.py"]
+summary = "Wakes ALICE when a command ends, a file or a message arrives, a program starts or the checks of a pull request fail, if your condition holds."
+code = ["alice/core/wakes.py", "alice/core/wake_eyes.py", "alice/owner.py", "alice/happened.py", "alice/app/wake_host.py", "alice/tools/wake.py"]
 docs = ["docs/guide/coding.md#when-this-happens-do-that"]
 
 [[feature]]

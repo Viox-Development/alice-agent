@@ -103,9 +103,12 @@ The request may be in any language. Reply with one word, task or rule or wake, f
 WAKE_PROMPT = """Convert the user's request into a trigger for a desktop assistant (ALICE): when something happens, and only if
 a condition holds, she does a job. Now: {now}. The user's home folder: {home}.
 Reply ONLY with JSON; leave out what the request does not say:
-{{"on": "file" (a file appears or changes) | "time" | "task" (one of her tasks ends) | "command" (a background command ends),
-  "target": "<file: absolute path, folder or pattern like {home}/Downloads/*.zip; time: 5-field cron>",
-  "match": "<regular expression for the file's name or the task's title>",
+{{"on": "file" (a file appears or changes) | "time" | "task" (one of her tasks ends) | "command" (a background command ends)
+    | "program_starts" | "program_ends" | "pr" (the checks of a pull request end, or it is merged or closed)
+    | "message" (one of the feeds brings something: {feeds}),
+  "target": "<file: absolute path, folder or pattern like {home}/Downloads/*.zip; time: 5-field cron; program_*: its name, like blender;
+    pr: owner/repo#12; message: the feed's name>",
+  "match": "<regular expression for the file's name, the task's title or the sender of a message>",
   "result": "ok" | "fail", "contains": "<regular expression in the result>",
   "hours": "<only then, like 08:00-22:00>", "modes": ["!flight"] (not while DCS or War Thunder runs),
   "question": "<a yes/no question about the event, only if no pattern can decide it>",
@@ -147,12 +150,15 @@ class Automations:
         """Like a rule: the user sees what was understood before it is saved."""
         from alice.decider import extract_json
         from alice.providers.router import AllProvidersFailed
-        from alice.tools.wake import built
+        from alice.tools.wake import built, unknown
 
         text = str(d.get("text", "")).strip()
         if not text:
             return {"ok": False, "error": _("empty")}
-        ask = WAKE_PROMPT.format(now=datetime.now().strftime("%Y-%m-%d %A %H:%M"), home=Path.home().as_posix(), text=text)
+        from alice.core.feeds import load_feeds
+
+        feeds = ", ".join(f.name for f in load_feeds()[0] if f.enabled) or "none"
+        ask = WAKE_PROMPT.format(feeds=feeds, now=datetime.now().strftime("%Y-%m-%d %A %H:%M"), home=Path.home().as_posix(), text=text)
         try:
             res = self.router.chat("fast", [{"role": "user", "content": ask}], temperature=0, max_tokens=800)
             data = extract_json(res.text)
@@ -163,6 +169,8 @@ class Automations:
         if not isinstance(data, dict):
             return _unreadable(_("a job for when something happens"), ValueError(str(res.text)[:200]))
         w = built({"then": "new_chat", **data, "description": text}, self.main_chat())
+        if w.target and unknown(self.wakes, w):
+            return {"ok": False, "error": _("{name} can't be looked at. Check its name and the connection.", name=w.target)}
         return {"ok": True, "wake": asdict(w), "view": wake_view(w)}
 
     def _wake_add(self, d: dict[str, Any]) -> dict[str, Any]:
@@ -193,6 +201,7 @@ class Automations:
 
     def _wake_test(self, d: dict[str, Any]) -> dict[str, Any]:
         """Plays one sample event: would it fire, and what would ALICE read? Nothing is done and no model is asked."""
+        from alice.core.wakes import ENDS
         from alice.happened import Happening
 
         w = self.wakes.get(str(d.get("id", "")))
@@ -200,7 +209,7 @@ class Automations:
             return {"ok": False, "error": _("this one is gone already")}
         ok = bool(d.get("fine", True))
         h = Happening(w.on, str(d.get("name") or ""), str(d.get("sample") or ""), w.sid, w.target.lstrip("#"),
-                      None if w.on in ("file", "time") else ok)
+                      ok if w.on in ENDS else None)
         says, _sep, reads = self.wakes.test(w, h).partition("\n")
         return {"ok": True, "says": says, "reads": reads if w.then != "notify" else w.task}
 

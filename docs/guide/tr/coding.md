@@ -91,12 +91,18 @@ ALICE bir şeyi bekleyip sonra kendi başına devam edebilir. Beklerken hiçbir 
 
 > "İndirme bitince aç, içinde ne olduğunu söyle."\
 > "Testler kırılırsa nedenine bak. Geçerse sadece haber ver."\
-> "Eğitim bitince sonuç öncekinden iyiyse hız testini başlat."
+> "Eğitim bitince sonuç öncekinden iyiyse hız testini başlat."\
+> "Ben oyundayken okulumdan mesaj gelirse çıkmamı bekle, sonra özetle."
 
-1. **Ne olunca:** sohbetin arka plandaki bir komutu ya da görevi biter, [izlenen iş](#uzun-işler) bir şey bildirir, bir
-   dosya gelir ya da değişir, belli bir saat gelir.
+1. **Ne olunca:**
+   - sohbetin arka plandaki bir komutu ya da görevi biter ya da [izlenen iş](#uzun-işler) bir şey bildirir,
+   - bir dosya gelir ya da değişir, belli bir saat gelir,
+   - bir program açılır ya da kapanır, ekran kartının sıcaklığı gibi bir ölçüm sınırı geçer,
+   - bir pull request'in kontrolleri geçer ya da kırılır, ya da birleştirilir,
+   - bir [akıştan](feeds.md) mesaj gelir.
 2. **Hangi şartla:** iyi bitti ya da hata verdi, sonuçta belli sözler ya da sınırı geçen bir sayı var, saat belli bir
-   aralıkta, DCS ya da War Thunder açık değil. İstersen hızlı modele tek bir evet/hayır sorusu da sorar.
+   aralıkta, DCS ya da War Thunder açık değil ya da az önce başka bir şey oldu. İstersen hızlı modele tek bir evet/hayır
+   sorusu da sorar.
 3. **Ne yapsın:** aynı sohbette devam eder, ayrı bir görev başlatır ya da yalnız bildirim gönderir.
 
 Ne anladığını gösterir, kaydetmeden önce sorar. "Her seferinde" demezsen bir kez çalışır ve 30 gün bekler; o zamana kadar

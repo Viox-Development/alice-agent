@@ -91,12 +91,18 @@ ALICE can wait for something and then go on by herself. While she waits no model
 
 > "When the download is finished, unpack it and tell me what is inside."\
 > "When the tests fail, look at why. If they pass, just tell me."\
-> "When the training is done and the result is better than the last one, start the speed test."
+> "When the training is done and the result is better than the last one, start the speed test."\
+> "When a message from my school comes while I'm in a game, wait until I'm out and then sum it up."
 
-1. **When:** a background command or a task of the chat ends, a [watched job](#long-jobs) reports something, a file appears
-   or changes, or a time comes.
+1. **When:**
+   - a background command or a task of the chat ends, or a [watched job](#long-jobs) reports something,
+   - a file appears or changes, or a time comes,
+   - a program starts or ends, or a measurement such as the temperature of the graphics card passes a limit,
+   - the checks of a pull request pass or fail, or it is merged,
+   - a [feed](feeds.md) brings a message.
 2. **Only if:** it ended well or failed, the result has certain words or a number past a limit, it is between certain
-   hours, you are not in DCS or War Thunder. She can also ask the fast model one yes/no question about it.
+   hours, you are not in DCS or War Thunder, or something else happened shortly before. She can also ask the fast model one
+   yes/no question about it.
 3. **Then:** she goes on in the same chat, starts a task of its own, or only sends you a notification.
 
 She shows you what she understood and asks before she saves it. It works once, unless you say "every time", and waits for

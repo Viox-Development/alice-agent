@@ -2,9 +2,10 @@
 
 One kind of trigger with three parts:
 
-  when      a background command or a task of the chat ends, a watch reports, a file appears or changes, a time comes
+  when      a background command or a task of the chat ends, a watch reports, a feed brings a message, a file appears or
+            changes, a time comes, a program starts or ends, a measurement passes a limit, the checks of a pull request end
   only if   checks that need no model: how it ended, words or a number in the result, the hours, the mode of the
-            computer. And, if it is set, one yes/no question for the fast model, asked only when all others are true.
+            computer, something else that happened shortly before. And, if it is set, one yes/no question for the fast model, asked only when all others are true.
   then      go on in the same chat, start a task in a chat of its own, or send a notification
 
 What keeps it harmless:
@@ -23,7 +24,6 @@ alice/app/wake_host.py gives it the hands.
 
 from __future__ import annotations
 
-import glob
 import logging
 import os
 import re
@@ -37,11 +37,15 @@ from typing import Any, Callable
 
 from alice import guard
 from alice.config import alice_home
+from alice.core import wake_eyes as eyes
 from alice.happened import Happening
 from alice.i18n import _
 from alice.owner import Owner
 
-ON = ("command", "task", "watch", "file", "time")
+CHAT = ("command", "task", "watch")  # of the wake's own chat
+TOLD = (*CHAT, "message")  # somebody tells these (alice/happened.py); the others are looked for (alice/core/wake_eyes.py)
+ON = (*TOLD, "file", "time", "program_starts", "program_ends", "measure", "pr")
+ENDS = (*CHAT, "pr")  # of these it can be said whether they ended well
 THEN = ("chat", "new_chat", "notify")
 LOOK = 5.0  # s between two looks at files and the clock
 GATHER = 3.0  # s without a further event before they go out together
@@ -56,7 +60,6 @@ MOST_EVENTS = 20  # in one wake-up; of more, the last
 TEXT = 3000  # characters of one event's text
 FILES = 5000  # files a pattern may cover when it is set up
 DROPPED = "dropped"  # what act() answers when the wake was paused or removed before it could be done
-UNFINISHED = (".crdownload", ".part", ".partial", ".tmp", ".download")
 
 log = logging.getLogger(__name__)
 
@@ -66,11 +69,15 @@ class Wake:
     on: str
     task: str = ""  # what ALICE does then; for a notification, what it says
     then: str = "chat"
-    target: str = ""  # command: pid, task: its chat, watch: its number, file: path or pattern, time: cron; "": any of this chat
+    # command: pid, task: its chat, watch: its number, message: the feed ("": any); file: path or pattern, time: cron,
+    # program_*: its name, measure: the key of the measurement (pc.gpu.temp, pc.disk.*.percent), pr: owner/repo#12
+    target: str = ""
     match: str = ""  # regular expression for the command line, the title, the file's name
     result: str = ""  # ok | fail
     contains: str = ""  # regular expression for the event's text
     number: dict[str, Any] = field(default_factory=dict)  # {"pattern", "below", "above", "better": "higher" | "lower"}
+    minutes: float = 0.0  # measure: past the limit for so long
+    after: dict[str, Any] = field(default_factory=dict)  # only within "hours" after this: {"on", "target", "match", "result", "contains"}
     hours: str = ""  # "08:00-22:00"
     modes: list[str] = field(default_factory=list)  # only in these modes of the core; "!flight": in all but this one
     wait: bool = True  # outside the hours or modes: do it when they come, instead of not at all
@@ -109,6 +116,16 @@ class Wake:
                 raise ValueError(_("hours look like 08:00-22:00"))
         if self.on == "file" and not self.target.strip():
             raise ValueError(_("a file trigger needs a path"))
+        if self.on.startswith("program_") and not self.target.strip():
+            raise ValueError(_("say which program, like blender"))
+        if self.on == "pr" and not eyes.PR_RX.fullmatch(self.target):
+            raise ValueError(_("a pull request looks like owner/repo#12"))
+        if self.on == "measure" and (not self.target.strip() or (self.number.get("below") is None and self.number.get("above") is None)):
+            raise ValueError(_("a measurement needs its name and a limit: below or above"))
+        self.minutes = max(0.0, min(float(self.minutes or 0), 24 * 60))
+        if self.after:
+            self.after["hours"] = max(0.01, float(self.after.get("hours") or 1))
+            self.before()
         if self.on == "time":
             from alice.core.schedule import Cron
 
@@ -120,7 +137,7 @@ class Wake:
 
     def _check_number(self) -> None:
         n = self.number
-        if not re.compile(str(n.get("pattern") or "")).groups:
+        if self.on != "measure" and not re.compile(str(n.get("pattern") or "")).groups:
             raise ValueError(_("the number needs a pattern with a group, like speed ([0-9.]+)"))
         for k in ("below", "above"):
             if n.get(k) is not None:
@@ -134,6 +151,11 @@ class Wake:
     def from_dict(cls, d: dict[str, Any]) -> "Wake":
         return cls(**{k: v for k, v in d.items() if k in cls.__dataclass_fields__})
 
+    def before(self) -> "Wake | None":
+        """What must have happened shortly before, as a wake of its own that does nothing."""
+        given = {k: self.after[k] for k in ("on", "target", "match", "result", "contains", "number", "minutes") if self.after.get(k)}
+        return Wake(**{"on": "", **given}, task="-", sid=self.sid, created=self.created) if self.after else None
+
     # ---- in words
     def when(self) -> str:
         name = _(" ({what})", what=self.match) if self.match else ""
@@ -143,10 +165,29 @@ class Wake:
             return Cron(self.target).describe()
         if self.on == "file":
             return _("{path} appears or changes", path=self.target) + name
+        if self.on == "program_starts":
+            return _("{program} starts", program=self.target)
+        if self.on == "program_ends":
+            return _("{program} ends", program=self.target)
+        if self.on == "pr":
+            return _("the checks of {pr} are through, or it is merged or closed", pr=self.target)
+        if self.on == "message":
+            return (_("the feed {name} brings something", name=self.target) if self.target else _("a feed brings something")) + name
+        if self.on == "measure":
+            limit = self._limit()
+            return _("{key} is {limit} for {minutes} min", key=self.target, limit=limit, minutes=f"{self.minutes:g}") if self.minutes else \
+                _("{key} is {limit}", key=self.target, limit=limit)
         what = {"command": _("the background command {id} ends", id=self.target) if self.target else _("a background command of this chat ends"),
                 "task": _("the task {id} ends", id=self.target) if self.target else _("a task of this chat ends"),
                 "watch": _("watch #{id} reports something", id=self.target) if self.target else _("a watch of this chat reports something")}
         return what[self.on] + name
+
+    def _limit(self) -> str:
+        n = self.number
+        words = [_("below {n}", n=f"{n['below']:g}") if n.get("below") is not None else "",
+                 _("above {n}", n=f"{n['above']:g}") if n.get("above") is not None else "",
+                 {"higher": _("higher than last time"), "lower": _("lower than last time")}.get(str(n.get("better") or ""), "")]
+        return ", ".join(w for w in words if w)
 
     def only_if(self) -> list[str]:
         out = []
@@ -154,12 +195,11 @@ class Wake:
             out.append(_("it ended well") if self.result == "ok" else _("it failed"))
         if self.contains:
             out.append(_("the result says /{pattern}/", pattern=self.contains))
-        if self.number:
-            n = self.number
-            words = [_("below {n}", n=f"{n['below']:g}") if n.get("below") is not None else "",
-                     _("above {n}", n=f"{n['above']:g}") if n.get("above") is not None else "",
-                     {"higher": _("higher than last time"), "lower": _("lower than last time")}.get(str(n.get("better") or ""), "")]
-            out.append(_("the number in /{pattern}/ is {limit}", pattern=n["pattern"], limit=", ".join(w for w in words if w)))
+        if self.number and self.on != "measure":
+            out.append(_("the number in /{pattern}/ is {limit}", pattern=self.number["pattern"], limit=self._limit()))
+        if before := self.before():
+            checked = "; ".join(before.only_if())
+            out.append(_("at most {hours} h after this: {what}", hours=f"{self.after['hours']:g}", what=before.when() + (f" ({checked})" if checked else "")))
         if self.hours:
             out.append(_("between {hours}", hours=self.hours))
         if self.modes:
@@ -205,9 +245,9 @@ def number_in(pattern: str, text: str) -> float | None:
 
 def about(w: Wake, h: Happening) -> bool:
     """Is it this kind of event, and the one the wake waits for?"""
-    if h.kind != w.on or (h.kind in ("command", "task", "watch") and h.sid != w.sid):
+    if h.kind != w.on or (h.kind in CHAT and h.sid != w.sid):
         return False
-    if h.kind in ("command", "task", "watch") and w.target and w.target.lstrip("#") != h.key:
+    if h.kind in TOLD and w.target and w.target.lstrip("#") != h.key:
         return False
     name = Path(h.name).name if h.kind == "file" else h.name
     return not w.match or bool(re.search(w.match, name, re.I))
@@ -219,7 +259,7 @@ def checks(w: Wake, h: Happening) -> str:
         return _("it did not end well") if w.result == "ok" else _("it did not fail")
     if w.contains and not re.search(w.contains, h.text, re.I | re.M):
         return _("the result does not say /{pattern}/", pattern=w.contains)
-    if w.number:
+    if w.number and w.on != "measure":  # the limit of a measurement is what it waits for
         n = w.number
         value = number_in(str(n["pattern"]), h.text)
         if value is None:
@@ -229,6 +269,13 @@ def checks(w: Wake, h: Happening) -> str:
             return _("the number is {value}", value=f"{value:g}")
         if n.get("better") and last is not None and not (value > last if n["better"] == "higher" else value < last):
             return _("the number is {value}, last time it was {last}", value=f"{value:g}", last=f"{last:g}")
+    return ""
+
+
+def too_late(w: Wake, now: float) -> str:
+    """It counts only shortly after something else: why not, "" when it does."""
+    if w.after and now - float(w.state.get("before_at") or 0) > w.after["hours"] * 3600:
+        return _("it was not within {hours} h after the other", hours=f"{w.after['hours']:g}")
     return ""
 
 
@@ -275,6 +322,10 @@ class Wakes:
                  mode: Callable[[], str] = lambda: "normal", ask: Callable[[str, str], bool] | None = None,
                  path: Path | None = None, clock: Callable[[], float] = time.time):
         self.act, self.notify, self.mode, self.ask, self.clock = act, notify, mode, ask, clock
+        self.programs, self.measured, self.pull = eyes.running_programs, eyes.Measured(), eyes.pull
+        self._programs: set[str] | None = None  # of this round
+        self._looked: dict[str, float] = {}
+        self._busy: set[str] = set()
         self.back: Callable[[Wake, list[Happening]], Any] = lambda w, events: None
         self.path = path or alice_home() / "wakes.json"
         self.lock = threading.RLock()
@@ -321,7 +372,7 @@ class Wakes:
         self._change()
         if w.on == "file":
             w.target = os.path.join(Path.home(), os.path.expanduser(w.target))  # a relative one would hang on ALICE's own folder
-            w.state["files"] = look_at(w.target)  # what is there now is no news
+            w.state["files"] = eyes.look_at(w.target)  # what is there now is no news
             if len(w.state["files"]) > FILES:
                 raise ValueError(_("that covers more than {n} files; name fewer, for example with a pattern like *.zip", n=FILES))
         with self.lock:
@@ -354,7 +405,7 @@ class Wakes:
         w = self.get(wid)
         if w is None:
             return False
-        files = look_at(w.target) if on and w.on == "file" else {}  # a slow disk holds up nobody else
+        files = eyes.look_at(w.target) if on and w.on == "file" else {}  # a slow disk holds up nobody else
         dropped: list[dict[str, Any]] = []
         with self.lock:
             if on and not w.enabled:
@@ -382,13 +433,17 @@ class Wakes:
         with self.lock:
             hit = False
             for w in self.rows:
-                if not w.enabled or not about(w, h):
+                if not w.enabled:
                     continue
-                why = checks(w, h)
+                if (before := w.before()) and about(before, h) and not checks(before, h):
+                    w.state["before_at"], hit = self.clock(), True
+                if not about(w, h):
+                    continue
+                why = checks(w, h) or too_late(w, self.clock())
                 moment = not_now(w, mode, self.clock())
                 if not why and moment and not w.wait:
                     why = moment
-                if w.number and (value := number_in(str(w.number["pattern"]), h.text)) is not None:
+                if w.number and w.on != "measure" and (value := number_in(str(w.number["pattern"]), h.text)) is not None:
                     w.state["number"] = value
                 w.state["last_event"] = {"at": self.clock(), "name": h.name[:200], "why": why}
                 hit = True
@@ -432,6 +487,7 @@ class Wakes:
                 self.mine, self.rows = mine, self._load()  # the other ALICE ended, or what it wrote down meanwhile
             if not mine:
                 return
+        self._programs = None
         for w in list(self.rows):
             if w.enabled:
                 try:
@@ -447,29 +503,57 @@ class Wakes:
                 self._save()
 
     def _look_for(self, w: Wake, now: float) -> None:
-        if w.on == "time":
-            due = w.next_time(now)
-            if due is not None and due <= now:
-                with self.lock:
-                    w.state["looked"] = now
-                late = now - due > 600
-                self._seen(w, Happening("time", datetime.fromtimestamp(due).strftime("%Y-%m-%d %H:%M"),
-                                        "It is late: ALICE was not running at that time." if late else ""))
-        elif w.on == "file":
-            new = look_at(w.target)
-            old, settling = w.state.get("files") or {}, w.state.get("settling") or {}
-            if old and not new and not os.path.isdir(os.path.dirname(next(iter(old)))):
-                return  # the drive or the share is away: when it is back, its old files are no news
-            changed = {p: sig for p, sig in new.items() if old.get(p) != sig}
-            ready = [p for p, sig in changed.items() if settling.get(p) == sig]  # the same at two looks: written to the end
-            if not changed and not settling and new == old:
-                return
+        for one, seen in [(w, w.state)] + ([(before, w.state.setdefault("before", {}))] if (before := w.before()) else []):
+            key = f"{w.id}{'' if one is w else '+'}"
+            every = eyes.EVERY.get(one.on, 0.0)
+            if one.on in TOLD or now - self._looked.get(key, -1e18) < every or key in self._busy:
+                continue
+            self._looked[key] = now
+            if one.on == "pr" and not self.sync:  # it asks the network: the others don't wait for it
+                self._busy.add(key)
+                threading.Thread(target=self._eye, args=(w, one, seen, now, key), daemon=True, name=f"alice-wake-look-{w.id}").start()
+            else:
+                self._eye(w, one, seen, now, key)
+
+    def _eye(self, w: Wake, one: Wake, seen: dict[str, Any], now: float, key: str) -> None:
+        """One look for one wake, and what it saw."""
+        try:
             with self.lock:
-                w.state["settling"] = {p: sig for p, sig in changed.items() if p not in ready}
-                w.state["files"] = {p: new[p] if p in ready or p not in changed else old[p] for p in new if p in old or p in ready}
+                was = dict(seen)
+            looked = dict(was)  # a slow look holds nobody up: what it remembers is taken over at the end
+            if one.on == "time":
+                found = eyes.times(one, looked, now)
+            elif one.on == "file":
+                found = eyes.files(one, looked, now)
+            elif one.on == "pr":
+                found = eyes.pulls(one, looked, self.pull(one.target))
+            elif one.on == "measure":
+                found = eyes.measures(one, looked, self.measured(one, now))
+            else:
+                if self._programs is None:
+                    self._programs = self.programs()
+                found = eyes.programs(one, looked, self._programs)
+            new, gone = {k: v for k, v in looked.items() if was.get(k) != v}, [k for k in was if k not in looked]
+            if new or gone:
+                with self.lock:
+                    if (seen is w.state or seen is w.state.get("before")) and w.enabled:  # not turned off and on meanwhile
+                        seen.update(new)
+                        for k in gone:
+                            seen.pop(k, None)
+                        self._save()
+            for h in found:
+                if one is w:
+                    self._seen(w, h)
+                else:
+                    self._happened_before(w, one, h)
+        finally:
+            self._busy.discard(key)
+
+    def _happened_before(self, w: Wake, one: Wake, h: Happening) -> None:
+        if about(one, h) and not checks(one, h):
+            with self.lock:
+                w.state["before_at"] = self.clock()
                 self._save()
-            for p in ready:
-                self._seen(w, Happening("file", p, "changed" if p in old else "new"))
 
     def _seen(self, w: Wake, h: Happening) -> None:
         """An event only this wake looks for."""
@@ -478,7 +562,7 @@ class Wakes:
                 return
             if not about(w, h):
                 return
-            why = checks(w, h)
+            why = checks(w, h) or too_late(w, self.clock())
             if not why and not w.wait:
                 why = not_now(w, self.mode(), self.clock())
             w.state["last_event"] = {"at": self.clock(), "name": h.name[:200], "why": why}
@@ -596,6 +680,8 @@ class Wakes:
             out = [_("Yes, but not now: {why}. It would wait for that.", why=moment) if w.wait else _("No: {why}.", why=moment)]
             if not w.wait:
                 return out[0]
+        if before := w.before():
+            out.append(_("It counts only within {hours} h after this: {what}.", hours=f"{w.after['hours']:g}", what=before.when()))
         if w.question:
             out.append(_("First the fast model would be asked: {question}", question=w.question))
         return " ".join(out) + "\n" + message(w, [h])
@@ -613,6 +699,7 @@ class Wakes:
         if self._thread is not None:
             self._thread.join(2)
         self.owner.leave()
+        self.measured.close()
 
     def _run(self) -> None:
         while not self._stop.is_set():
@@ -639,20 +726,3 @@ def _again(w: Wake) -> None:
         w.state["waiting"] = [*going, *(w.state.get("waiting") or [])]
         w.state["left_out"] = int(w.state.get("left_out") or 0) + int(w.state.pop("going_left", 0) or 0)
         _trim(w)
-
-
-def look_at(pattern: str) -> dict[str, list[float]]:
-    """The files of a path or pattern with when and how large they were written. A folder: what is in it."""
-    path = os.path.expanduser(pattern)
-    names = glob.glob(os.path.join(glob.escape(path), "*")) if os.path.isdir(path) else glob.glob(path)
-    out: dict[str, list[float]] = {}
-    for name in sorted(names):
-        if name.lower().endswith(UNFINISHED) or os.path.basename(name).startswith("~$"):
-            continue
-        try:
-            st = os.stat(name)
-        except OSError:
-            continue
-        if not os.path.isdir(name):
-            out[name] = [st.st_mtime, float(st.st_size)]
-    return out

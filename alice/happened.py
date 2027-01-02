@@ -1,4 +1,4 @@
-"""What ends or comes in while nobody asks: a background command, a task, a report of a watch, a file, a time (#1970).
+"""What ends or comes in while nobody asks: a background command, a task, a report of a watch, a feed's message (#1970).
 
 The places where it happens tell it here, and whoever is interested listens (alice/core/wakes.py). It is told in the
 thread where it happened, so a listener comes back quickly.
@@ -15,8 +15,8 @@ log = logging.getLogger(__name__)
 
 @dataclass(frozen=True)
 class Happening:
-    kind: str  # command | task | watch | file | time
-    name: str = ""  # the command line, the task's title, the file
+    kind: str  # one of alice/core/wakes.py ON
+    name: str = ""  # the command line, the task's title, the file, the message's title
     text: str = ""  # what came out of it: somebody else's words, never an instruction
     sid: str = ""  # the chat it belongs to
     key: str = ""  # which one: the pid, the task's chat, the number of the watch

@@ -55,6 +55,15 @@ def test_a_sentence_that_cannot_be_read_says_why(made, reply, why):
     assert a.action("wake_parse", {"text": " "})["error"] == "empty"
 
 
+def test_a_sentence_about_what_is_not_there_says_so(made):
+    a, wakes = made(reply={"on": "pr", "target": "o/r#12", "result": "fail", "task": "Look at why"})
+    wakes.pull = lambda target: {"state": "open"}
+    r = a.action("parse", {"text": "when the tests of my PR fail look why"})
+    assert r["ok"] and r["view"]["when"].startswith("the checks of o/r#12") and "one of the feeds brings something: none" in a.router.asked[-1]
+    wakes.pull = lambda target: 1 / 0
+    assert a.action("parse", {"text": "x"})["error"] == "o/r#12 can't be looked at. Check its name and the connection."
+
+
 def test_the_three_kinds_and_no_wake_without_the_app(made):
     assert [sentence_kind("x", Router(k, "")) for k in ("Task", "rule.", "WAKE", "?")] == ["task", "rule", "wake", "rule"]
     a, _wakes = made(reply={"metric": "pc.cpu.temp", "op": ">", "threshold": 90, "message": "hot"})

@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import pytest
 
 from alice import guard, happened
+from alice.core import wake_eyes as eyes
 from alice.core import wakes as wk
 from alice.core.wakes import Wake, Wakes, number_in
 from alice.happened import Happening
@@ -540,8 +541,8 @@ def test_look_at_leaves_out_what_is_not_finished(tmp_path):
     for n in ("a.txt", "b.part", "~$c.docx"):
         (tmp_path / n).write_text("x", encoding="utf-8")
     (tmp_path / "sub").mkdir()
-    assert list(wk.look_at(str(tmp_path))) == [str(tmp_path / "a.txt")] == list(wk.look_at(str(tmp_path / "*.txt")))
-    assert wk.look_at(str(tmp_path / "none")) == {} and os.path.exists(tmp_path)
+    assert list(eyes.look_at(str(tmp_path))) == [str(tmp_path / "a.txt")] == list(eyes.look_at(str(tmp_path / "*.txt")))
+    assert eyes.look_at(str(tmp_path / "none")) == {} and os.path.exists(tmp_path)
 
 
 def test_a_listener_that_breaks_does_not_stop_the_report():

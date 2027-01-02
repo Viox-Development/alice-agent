@@ -145,12 +145,12 @@ Watches a log, a process or a command until the job ends, and reports silence, s
 
 ### When this happens, do that
 
-Wakes ALICE when a command, a task or a watch ends, a file arrives or a time comes, if your condition holds.
+Wakes ALICE when a command ends, a file or a message arrives, a program starts or the checks of a pull request fail, if your condition holds.
 
 | | |
 |---|---|
 | Docs | [guide/coding.md#when-this-happens-do-that](guide/coding.md#when-this-happens-do-that) |
-| Code | [`alice/core/wakes.py`](../alice/core/wakes.py), [`alice/happened.py`](../alice/happened.py), [`alice/app/wake_host.py`](../alice/app/wake_host.py), [`alice/tools/wake.py`](../alice/tools/wake.py) |
+| Code | [`alice/core/wakes.py`](../alice/core/wakes.py), [`alice/core/wake_eyes.py`](../alice/core/wake_eyes.py), [`alice/owner.py`](../alice/owner.py), [`alice/happened.py`](../alice/happened.py), [`alice/app/wake_host.py`](../alice/app/wake_host.py), [`alice/tools/wake.py`](../alice/tools/wake.py) |
 
 ### Evals
 
