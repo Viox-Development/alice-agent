@@ -56,7 +56,7 @@ from typing import Any, Callable
 
 import tomllib
 
-from alice import happened
+from alice import happened, state_file
 from alice.i18n import _
 from alice.config import alice_home
 from alice.core.conditions import Condition, check, haystack, parse_condition
@@ -183,8 +183,10 @@ def load_feeds(path: Path | None = None) -> tuple[list[Feed], list[str]]:
     p = path or feeds_path()
     try:
         data = tomllib.loads(p.read_text(encoding="utf-8-sig"))
-    except OSError:
+    except FileNotFoundError:
         return [], []
+    except OSError:
+        return [], [str(state_file.Closed(p))]
     except (tomllib.TOMLDecodeError, UnicodeDecodeError) as e:
         return [], [_("{name}: could not read it: {error}", name=p.name, error=e)]
     out: list[Feed] = []
@@ -245,9 +247,8 @@ def set_feed_enabled(name: str, on: bool, path: Path | None = None) -> None:
         raise ValueError(_("could not change {name}: {error}", name=p.name, error=e)) from e
     if [bool(r.get("enabled", True)) for r in raws if isinstance(r, dict) and r.get("name") == name] != [on]:
         raise ValueError(_("could not change {name}: {error}", name=p.name, error=_("no such feed")))
-    tmp = p.with_suffix(".toml.tmp")
-    tmp.write_bytes(new.encode("utf-8"))
-    tmp.replace(p)
+    with state_file.alone(p):
+        state_file.put_bytes(p, new.encode("utf-8"))
 
 
 def _read_state() -> dict[str, Any]:

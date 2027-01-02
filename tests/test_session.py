@@ -1,10 +1,11 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 import pytest
 
-from alice import session, work
+from alice import session, state_file, work
 
 
 def temp_files(directory: Path) -> list[Path]:
@@ -103,18 +104,22 @@ def _busy(monkeypatch, name: str, times: int, op: str = "read_text") -> None:
     """The first `times` uses of the file `name` fail as they do on Windows while something else has it open."""
     monkeypatch.setattr(session, "_WINDOWS", True)
     monkeypatch.setattr(session, "SHARING_PAUSE", 0)
-    real, left = getattr(Path, op), [times]
+    monkeypatch.setattr(state_file, "_WINDOWS", True)
+    monkeypatch.setattr(state_file, "PATIENCE", 0.3)
+    owner = os if op.startswith("os.") else Path
+    op = op.removeprefix("os.")
+    real, left = getattr(owner, op), [times]
 
     def busy(self, *a, **k):
-        if left[0] and name in (self.name, *(Path(x).name for x in a if isinstance(x, Path))):
+        if left[0] and name in (Path(self).name, *(Path(x).name for x in a if isinstance(x, Path))):
             left[0] -= 1
             raise PermissionError(5, "Access is denied")
         return real(self, *a, **k)
 
-    monkeypatch.setattr(Path, op, busy)
+    monkeypatch.setattr(owner, op, busy)
 
 
-@pytest.mark.parametrize("op", ["read_text", "replace"])
+@pytest.mark.parametrize("op", ["read_bytes", "os.replace"])
 def test_a_chat_is_named_while_the_details_file_is_busy(isolated_home, monkeypatch, op):
     session.set_meta("a", title="First")
     _busy(monkeypatch, "session_meta.json", 2, op)
@@ -126,9 +131,9 @@ def test_details_that_cannot_be_read_are_not_written_over(isolated_home, monkeyp
     """Naming one chat then dropped the name and pin of every other."""
     session.set_meta("a", title="First", pinned=True)
     with monkeypatch.context() as m:
-        _busy(m, "session_meta.json", 10_000)
+        _busy(m, "session_meta.json", 10_000, "read_bytes")
         assert session.load_meta() == {}  # a list still opens
-        with pytest.raises(PermissionError):
+        with pytest.raises(OSError, match="can't be opened"):
             session.set_meta("b", title="Second")
     assert session.load_meta() == {"a": {"title": "First", "pinned": True}}
 

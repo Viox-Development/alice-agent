@@ -381,16 +381,22 @@ def delete_copies(session_id: str) -> None:
     stands in the file now."""
     path = sessions_dir() / f"{session_id}.json"
     with _save_lock, state_file.alone(path):  # not in the middle of a mend
-        for f in path.parent.glob(f"{glob.escape(path.name)}.damaged-*"):
-            f.unlink(missing_ok=True)
+        for name in (path.name, checkpoints_path(session_id).name):
+            for f in path.parent.glob(f"{glob.escape(name)}.damaged-*"):
+                f.unlink(missing_ok=True)
         _left[str(path)] = _file_sig(path)
         _rescued.pop(session_id, None)
+        _points_unread.discard(session_id)
+    row = load_meta().get(session_id) or {}
+    state_file.forget(_meta_path(), [str(row.get(k) or "") for k in ("title", "auto_title")])
 
 
 def damaged_now() -> list[Path]:
-    """The chats whose file is cut short or empty now, for a look that changes nothing. Only the ends are read."""
+    """The chats whose file (or the one with their undo records) is cut short or empty now, for a look that changes nothing.
+    Only the ends are read."""
     out = []
-    for f in (alice_home() / state_file.CHATS).glob("*.json"):
+    folder = alice_home() / state_file.CHATS
+    for f in (*folder.glob("*.json"), *folder.glob("*.checkpoints")):
         try:
             with f.open("rb") as h:
                 head = h.read(16)
@@ -682,6 +688,7 @@ def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | No
             if not session_id and not _readable(f):
                 continue  # nobody asked for this one: the latest chat with something in it
             data = _chat_file(f)
+            _points_open(f.stem)
         except FileNotFoundError:
             continue
         except ChatClosed:
@@ -783,8 +790,11 @@ def delete_pictures(session_id: str) -> None:
 
 
 def save_checkpoints(session_id: str, checkpoints: dict[int, dict[str, bytes | None]]) -> None:
+    """Raises Closed when the earlier ones couldn't be read: they are still in the file, and not in checkpoints."""
     import base64
 
+    if session_id in _points_unread:
+        raise state_file.Closed(checkpoints_path(session_id))
     out: dict[str, dict[str, str | None]] = {}
     total = 0
     for idx in sorted(list(checkpoints)):  # sub-agents may write at the same time: iterate over copies
@@ -803,21 +813,41 @@ def save_checkpoints(session_id: str, checkpoints: dict[int, dict[str, bytes | N
 def load_checkpoints(session_id: str) -> dict[int, dict[str, bytes | None]]:
     import base64
 
-    try:
-        raw = json.loads(checkpoints_path(session_id).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
+    rows = state_file.load(checkpoints_path(session_id), _point, form=state_file.FLAT, home=alice_home())
+    if rows is None:
+        _points_unread.add(session_id)
         return {}
-    if not isinstance(raw, dict):
-        return {}
+    _points_unread.discard(session_id)
     out: dict[int, dict[str, bytes | None]] = {}
-    for k, row in raw.items():
-        if not isinstance(row, dict):
-            continue
+    for k, row in rows:
         try:
             out[int(k)] = {p: (None if v is None else base64.b64decode(v)) for p, v in row.items()}
         except (ValueError, TypeError):
             continue
     return out
+
+
+_points_unread: set[str] = set()  # the chats whose undo records couldn't be opened when the chat was
+
+
+def _point(entry: Any) -> tuple[str, dict[str, str | None]]:
+    k, row = entry
+    int(k)
+    if not isinstance(row, dict) or not all(v is None or isinstance(v, str) for v in row.values()):
+        raise ValueError("not a rewind point")
+    return k, row
+
+
+def _points_open(session_id: str) -> None:
+    """Raises ChatClosed when the chat's undo records are there and can't be opened: it would go on without them."""
+    path = checkpoints_path(session_id)
+    try:
+        if path.exists():
+            _sharing_retry(lambda: path.open("rb")).close()
+    except FileNotFoundError:
+        pass  # deleted just now
+    except OSError as e:
+        raise ChatClosed from e
 
 
 def load_cwd(session_id: str) -> str:
@@ -863,11 +893,17 @@ def load_meta() -> dict[str, dict[str, Any]]:
 def _read_meta() -> dict[str, dict[str, Any]]:
     """Raises OSError when the file is there but can't be read: a change written on top of {} would drop the name and
     pin of every other chat."""
-    try:
-        data = json.loads(_read_text(_meta_path()))
-    except (FileNotFoundError, json.JSONDecodeError):
-        return {}
-    return data if isinstance(data, dict) else {}
+    rows = state_file.load(_meta_path(), meta_entry, form=state_file.DICT)
+    if rows is None:
+        raise state_file.Closed(_meta_path())
+    return dict(rows)
+
+
+def meta_entry(row: Any) -> tuple[str, dict[str, Any]]:
+    session_id, fields = row
+    if not isinstance(fields, dict):
+        raise ValueError("not a chat's row")
+    return session_id, fields
 
 
 _meta_lock = threading.Lock()
@@ -935,19 +971,23 @@ def ensure_title(router: Any, session_id: str, messages: list[dict[str, Any]]) -
 
 
 def _set_meta(session_id: str, **fields: Any) -> dict[str, Any]:
-    meta = _read_meta()
-    row = dict(meta.get(session_id) or {})
-    for k, v in fields.items():
-        if v in ("", None, False):
-            row.pop(k, None)
+    row: dict[str, Any] = {}
+
+    def to(rows: list[tuple[str, dict[str, Any]]]) -> list[Any]:
+        meta = dict(rows)
+        row.update(meta.get(session_id) or {})
+        for k, v in fields.items():
+            if v in ("", None, False):
+                row.pop(k, None)
+            else:
+                row[k] = v
+        if row:
+            meta[session_id] = row
         else:
-            row[k] = v
-    if row:
-        meta[session_id] = row
-    else:
-        meta.pop(session_id, None)
-    _meta_path().parent.mkdir(parents=True, exist_ok=True)
-    _atomic_write(_meta_path(), json.dumps(meta, ensure_ascii=False, indent=1))
+            meta.pop(session_id, None)
+        return list(meta.items())
+
+    state_file.change(_meta_path(), meta_entry, to, form=state_file.DICT)
     return row
 
 

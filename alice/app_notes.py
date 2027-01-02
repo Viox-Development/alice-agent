@@ -7,19 +7,16 @@ has to be asked first is still asked. Kept in ~/.alice/app-notes.json, written w
 
 from __future__ import annotations
 
-import json
-import os
 import re
-import threading
 from pathlib import Path
 from typing import Any
 
+from alice import state_file
 from alice.reflex.target import norm
 
 APPS, NOTES, LENGTH = 20, 5, 200
 STEPS = frozenset({"windows", "app", "reflex", "hands", "computer", "ui_act", "ui_elements", "look", "clipboard"})
 TOLD = "app_notes_told"
-_lock = threading.Lock()
 
 
 def path() -> Path:
@@ -28,23 +25,19 @@ def path() -> Path:
     return alice_home() / "app-notes.json"
 
 
+def entry(row: Any) -> tuple[str, list[str]]:
+    app, notes = row
+    if not isinstance(notes, list):
+        raise ValueError("not a list of notes")
+    return app, [" ".join(str(n).split()) for n in notes if str(n).strip()]
+
+
 def load() -> dict[str, list[str]]:
-    try:
-        raw = json.loads(path().read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError):
-        return {}
-    if not isinstance(raw, dict):
-        return {}
-    return {str(app): [" ".join(str(n).split())[:LENGTH] for n in notes if str(n).strip()][:NOTES]
-            for app, notes in list(raw.items())[:APPS] if isinstance(notes, list)}
-
-
-def _save(rows: dict[str, list[str]]) -> None:
-    p = path()
-    p.parent.mkdir(parents=True, exist_ok=True)
-    part = p.with_suffix(".part")
-    part.write_text(json.dumps(rows, ensure_ascii=False, indent=1), encoding="utf-8")
-    os.replace(part, p)
+    """Raises state_file.Closed when the file can't be opened now."""
+    rows = state_file.load(path(), entry, form=state_file.DICT)
+    if rows is None:
+        raise state_file.Closed(path())
+    return {app: [n[:LENGTH] for n in notes][:NOTES] for app, notes in rows[:APPS]}
 
 
 def add(app: str, note: str) -> str:
@@ -53,8 +46,10 @@ def add(app: str, note: str) -> str:
         raise ValueError("a note needs the app's name and what to do there")
     if len(note) > LENGTH:
         raise ValueError(f"a note has at most {LENGTH} characters")
-    with _lock:
-        rows = load()
+
+    def to(entries: list[tuple[str, list[str]]]) -> list[Any]:
+        nonlocal key
+        rows = dict(entries)
         key = next((k for k in rows if norm(k) == norm(app)), app)
         notes = [n for n in rows.get(key, []) if norm(n) != norm(note)]
         if len(notes) >= NOTES:
@@ -62,26 +57,31 @@ def add(app: str, note: str) -> str:
         if key not in rows and len(rows) >= APPS:
             raise ValueError(f"notes are kept for at most {APPS} apps")
         rows[key] = [*notes, note]
-        _save(rows)
+        return list(rows.items())
+
+    key = app
+    state_file.change(path(), entry, to, form=state_file.DICT)
     return key
 
 
 def remove(app: str, note: str = "") -> int:
     """Take one note away, or with no note all of that app's. How many went."""
-    with _lock:
-        rows = load()
+    gone: list[str] = []
+
+    def to(entries: list[tuple[str, list[str]]]) -> list[Any] | None:
+        rows = dict(entries)
         key = next((k for k in rows if norm(k) == norm(app)), "")
-        if not key:
-            return 0
-        keep = [n for n in rows[key] if note and norm(note) not in norm(n)]
-        gone = len(rows[key]) - len(keep)
+        keep = [n for n in rows.get(key, []) if note and norm(note) not in norm(n)]
+        gone.extend(n for n in rows.get(key, []) if n not in keep)
         if keep:
             rows[key] = keep
         else:
-            del rows[key]
-        if gone:
-            _save(rows)
-    return gone
+            rows.pop(key, None)
+        return list(rows.items()) if gone else None
+
+    state_file.change(path(), entry, to, form=state_file.DICT)
+    state_file.forget(path(), gone)
+    return len(gone)
 
 
 def of(title: str, process: str) -> dict[str, list[str]]:
@@ -89,7 +89,10 @@ def of(title: str, process: str) -> dict[str, list[str]]:
     the word Outlook in its subject is not Outlook."""
     from alice.reflex.observers import app_name
 
-    rows = load()
+    try:
+        rows = load()
+    except OSError:  # a step on the screen doesn't fail for it
+        rows = {}
     if not rows:
         return {}
     own = [_plain(app_name(title)), _plain(process.removesuffix(".exe"))]

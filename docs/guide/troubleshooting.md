@@ -67,8 +67,8 @@ Restart it in Settings → System → Core.
 
 ## ALICE says a file is damaged
 
-After a power cut or a full disk the file with your scheduled tasks, rules, wake-ups, watches or kneeboard notes can be
-damaged. ALICE then:
+After a power cut or a full disk a file that ALICE keeps for you can be damaged: scheduled tasks, rules, wake-ups, watches,
+notes, chat names and pins, notes for apps, feeds, kneeboard notes, or what Undo needs in a chat. ALICE then:
 
 - copies it first, next to the original in `~/.alice`, for example `tasks.damaged-20270102-093000.json`. She never deletes
   that copy;
@@ -81,6 +81,16 @@ Look at the list, and add what is missing. Delete the copy when you don't need i
 A chat is kept in the same way. It goes on with the messages before the damage, and a line in the chat says so and where the
 copy is (`sessions/….json.damaged-…` in `~/.alice`). If its permission mode was lost too, ALICE asks before she acts there until you pick one. When you
 delete the chat or empty it, its copies go too.
+
+Two files guard something. When one of them is damaged, what is missing counts as no:
+
+- **The limits of the tools ALICE wrote** (`selftools.json`): a tool whose limits are lost asks before every use, and one that
+  was switched off is there again, asking. To give it limits again, let ALICE remove the tool and write it anew.
+- **What may go to the cloud** (`sync/logins-prefs.json`): no key goes there that isn't switched on by name, a key that is there
+  already stays as it is, and a new sign-in stays on your own devices. Choose again in Settings → Connections → **Cloud and
+  phone**.
+
+What you delete, such as a note or a chat, goes from the damaged copies too.
 
 If a file only can't be opened at the moment, because another program holds it, ALICE changes nothing and tries again.
 

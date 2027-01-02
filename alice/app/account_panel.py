@@ -22,6 +22,7 @@ from collections.abc import Callable
 from pathlib import Path
 from typing import Any
 
+from alice import state_file
 from alice.account import client as cl
 from alice.account import device
 from alice.i18n import _
@@ -201,6 +202,8 @@ class AccountPanel:
             return out
         except device.DeviceKeyError as e:
             return {"ok": False, "error": _("This PC's keys can't be read: {error}", error=e)}
+        except state_file.Closed as e:
+            return {"ok": False, "error": str(e)}
         finally:
             if not free:
                 self._h.doing.release()
@@ -368,8 +371,12 @@ class AccountPanel:
             for name in lg.AuthDir(cliproxy.home() / "auths").list():
                 lg.set_where(home, name, "cloud" if name in ticked else "devices")
             keys = {str(x) for x in d.get("keys") or []}
-            for name in keys | set(lg.marked(lg.read_prefs(home), read_env(), every)):  # on, and not ticked now: goes off
+            prefs = lg.read_prefs(home)
+            # on, and not ticked now: goes off. When choices were lost, each one that isn't ticked: nobody knows which were off
+            shown = {n for n in read_env() if lg.env_name_ok(n)} if prefs.get("lost") else set()
+            for name in keys | shown | set(lg.marked(prefs, read_env(), every)):
                 lg.set_env(home, name, name in keys)
+            lg.chosen(home)
         except ValueError as e:
             raise cl.AccountClientError(str(e)) from None
         # after a yes to every key, taking some back leaves the word for later ones; taking all back ends it
@@ -627,13 +634,18 @@ class AccountPanel:
                 from alice.config import read_env
                 from alice.sync import logins as lg
 
-                for name in lg.marked(lg.read_prefs(home), read_env(), True):
-                    lg.set_env(home, name, True)
+                try:
+                    for name in lg.marked(lg.read_prefs(home), read_env(), True):
+                        lg.set_env(home, name, True)
+                except state_file.Closed:
+                    pass  # stopping matters more than what the list shows
             migration.stop(home, c.account)
         out: dict[str, Any] = {"state": migration.state(home, c.account)}
         if out["state"] == "on":
             out.update(migration.choices(home, c.account))
-            if migration.all_keys(home, c.account):
+            from alice.sync import logins as lg
+
+            if migration.all_keys(home, c.account) and not lg.read_prefs(home).get("lost"):
                 out["all_keys"] = True
         if action == "upload" and d.get("preview") is True:
             from alice.sync import items

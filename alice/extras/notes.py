@@ -8,10 +8,13 @@ from __future__ import annotations
 import json
 import time
 import unicodedata
+from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
+from typing import Any
 
+from alice import state_file
 from alice.config import alice_home
 
 
@@ -30,25 +33,37 @@ def path() -> Path:
 
 def add(text: str, ts: float | None = None) -> Note:
     n = Note(time.time() if ts is None else ts, text.strip())
-    path().parent.mkdir(parents=True, exist_ok=True)
-    with open(path(), "a", encoding="utf-8") as f:
-        f.write(json.dumps({"ts": n.ts, "text": n.text}, ensure_ascii=False) + "\n")
+    with state_file.alone(path()), open(path(), "a+b") as f:
+        # After a line that was cut short (crash, power cut) this one would be lost with it.
+        f.seek(max(0, f.seek(0, 2) - 1))
+        cut = f.read(1) not in (b"", b"\n")
+        f.write((b"\n" if cut else b"") + json.dumps(_row(n), ensure_ascii=False).encode() + b"\n")
     return n
 
 
+def _row(n: Note) -> dict[str, Any]:
+    return {"ts": n.ts, "text": n.text}
+
+
+def entry(d: Any) -> Note:
+    return Note(float(d["ts"]), str(d["text"]))
+
+
 def all_notes() -> list[Note]:
-    if not path().exists():
-        return []
-    out = []
-    # errors="replace": one corrupt byte in a half-written line (crash, power cut) used to make every note
-    # unreadable with UnicodeDecodeError. A line that is JSON but not a note object is skipped like a broken one.
-    for line in path().read_text(encoding="utf-8", errors="replace").splitlines():
-        try:
-            d = json.loads(line)
-            out.append(Note(float(d["ts"]), str(d["text"])))
-        except (ValueError, KeyError, TypeError):
-            continue
-    return out
+    """A line that can't be read costs no other note, and the file is set aside before it goes (alice/state_file.py). Raises
+    state_file.Closed when the file can't be opened now."""
+    notes = state_file.load(path(), entry, form=state_file.LINES)
+    if notes is None:
+        raise state_file.Closed(path())
+    return notes
+
+
+def _change(to: Callable[[list[Note]], list[Note] | None]) -> None:
+    def rows(notes: list[Note]) -> list[Any] | None:
+        new = to(notes)
+        return None if new is None else [_row(n) for n in new]
+
+    state_file.change(path(), entry, rows, form=state_file.LINES)
 
 
 def _fold(s: str) -> str:
@@ -64,35 +79,38 @@ def search(query: str = "", since: float | None = None, until: float | None = No
 
 
 def remove_last() -> Note | None:
-    notes = all_notes()
-    if not notes:
-        return None
-    last = notes.pop()
-    path().write_text("".join(json.dumps({"ts": n.ts, "text": n.text}, ensure_ascii=False) + "\n" for n in notes),
-                      encoding="utf-8")
-    return last
+    return _remove(lambda notes: notes[-1] if notes else None)
 
 
 def remove(ts: float) -> Note | None:
     """Delete a single note by timestamp (Delete in the app)."""
-    notes = all_notes()
-    hit = next((n for n in notes if abs(n.ts - ts) < 1e-6), None)
-    if hit is None:
-        return None
-    notes.remove(hit)
-    path().write_text("".join(json.dumps({"ts": n.ts, "text": n.text}, ensure_ascii=False) + "\n" for n in notes),
-                      encoding="utf-8")
-    return hit
+    return _remove(lambda notes: next((n for n in notes if abs(n.ts - ts) < 1e-6), None))
+
+
+def _remove(which: Callable[[list[Note]], Note | None]) -> Note | None:
+    gone: list[Note] = []
+
+    def to(notes: list[Note]) -> list[Note] | None:
+        hit = which(notes)
+        if hit is None:
+            return None
+        gone.append(hit)
+        return [n for n in notes if n is not hit]
+
+    _change(to)
+    state_file.forget(path(), [n.text for n in gone])
+    return gone[0] if gone else None
 
 
 def restore(ts: float, text: str) -> Note:
     """Put a deleted note back with its own time, among the others in time order (Undo in the app, #1151), so the
     last note stays the newest one."""
     n = Note(float(ts), text.strip())
-    notes = [x for x in all_notes() if abs(x.ts - n.ts) >= 1e-6]
-    i = next((i for i, x in enumerate(notes) if x.ts > n.ts), len(notes))
-    notes.insert(i, n)
-    path().parent.mkdir(parents=True, exist_ok=True)
-    path().write_text("".join(json.dumps({"ts": x.ts, "text": x.text}, ensure_ascii=False) + "\n" for x in notes),
-                      encoding="utf-8")
+
+    def to(rows: list[Note]) -> list[Note]:
+        notes = [x for x in rows if abs(x.ts - n.ts) >= 1e-6]
+        i = next((i for i, x in enumerate(notes) if x.ts > n.ts), len(notes))
+        return [*notes[:i], n, *notes[i:]]
+
+    _change(to)
     return n
