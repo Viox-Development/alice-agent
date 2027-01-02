@@ -137,27 +137,23 @@ On Windows hooks run in `cmd.exe`, and ALICE makes sure that no value runs as a 
   instead: `bash check.sh "$ALICE_TOOL_PATH"`.
 - A batch file must not write `%ALICE_TOOL_PATH%` itself. Pass the path to it and use `"%~1"`.
 
-A `PreToolUse` hook that decides what is allowed should read the event from standard input: that is the exact value, whatever
-it holds.
+A program's name in the command means the one installed on your computer, also on Windows: a `ruff.bat` in a project you
+downloaded doesn't run in place of `ruff`. So write a script of your own project with its folder, as you would on macOS and
+Linux. Use single quotes around the command, since `\` has a meaning of its own in double ones:
 
-A command can use `$ALICE_TOOL_PATH` (the tool's path, command or address), `$ALICE_TOOL`, `$ALICE_EVENT` and
-`$ALICE_CWD` (the working folder), written the same way on Windows, macOS and Linux. Put them in double quotes, since a
-path can hold spaces. On Windows `%ALICE_TOOL_PATH%` works too.
+```toml
+[[hooks.PostToolUse]]
+matcher = "edit_file|write_file"
+command = '.\lint.cmd "$ALICE_TOOL_PATH"'
+```
 
-Write each name as an argument of its own, as in the example. Don't put it inside code, as in
-`python -c "open('$ALICE_TOOL_PATH')"`: there a file name can become part of the code. A script can read the variable from
-the environment or the event from standard input; both hold the exact value.
+With `lint.cmd` alone the hook doesn't run and its error says what to write instead; a `PreToolUse` hook then stops the
+tool. `.\lint.cmd` runs code of whatever project is open. For a script that should be yours in every project, write its full
+path.
 
-On Windows hooks run in `cmd.exe`, and ALICE makes sure that no value runs as a command there:
-
-- A `"` in the value arrives as `'` and a line break as a space. No Windows file name holds them, but a command can.
-- When a value can't be passed safely, the hook doesn't run. That happens when it names a variable that exists, such as
-  `%PATH%`, when it is longer than about 7000 characters, or when it holds characters like `&` and the name stands inside a
-  longer text or after `cmd /c`, `start`, `for` or `set`. A `PreToolUse` hook then stops the tool, since it could not
-  check it.
-- Inside `bash -c`, `wsl`, `ssh` and `powershell -Command` the `$` names are left to that shell. Give it a script file
-  instead: `bash check.sh "$ALICE_TOOL_PATH"`.
-- A batch file must not write `%ALICE_TOOL_PATH%` itself. Pass the path to it and use `"%~1"`.
+What a program does after it has started is up to that program. `npx` and `python -m` load things from the project, and so
+can a script of yours, or code after `bash -c` or `python -c`, that uses `start`, `Start-Process` or Python's
+`shutil.which`: write full paths there.
 
 A `PreToolUse` hook that decides what is allowed should read the event from standard input: that is the exact value, whatever
 it holds.

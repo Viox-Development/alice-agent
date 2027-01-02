@@ -138,28 +138,23 @@ Windows'ta hook'lar `cmd.exe` ile çalışır ve ALICE orada hiçbir değerin ko
   dosyası ver: `bash check.sh "$ALICE_TOOL_PATH"`.
 - Batch dosyası `%ALICE_TOOL_PATH%` yazmamalı. Yolu ona argüman olarak ver, içinde `"%~1"` kullan.
 
-Neye izin verileceğine karar veren bir `PreToolUse` hook'u olayı standart girdiden okumalı: içinde ne olursa olsun, değer
-orada olduğu gibidir.
+Komuttaki bir program adı, Windows'ta da bilgisayarında kurulu olan programdır: indirdiğin bir projedeki `ruff.bat`,
+`ruff` yerine çalışmaz. Bu yüzden kendi projendeki bir betiği, macOS ve Linux'taki gibi klasörüyle yaz. Komutu tek tırnak
+içine al, çünkü çift tırnakta `\` işaretinin ayrı bir anlamı vardır:
 
-Komutta `$ALICE_TOOL_PATH` (aracın yolu, komutu ya da adresi), `$ALICE_TOOL`, `$ALICE_EVENT` ve `$ALICE_CWD` (çalışma
-klasörü) kullanabilirsin; Windows, macOS ve Linux'ta aynı yazılır. Yolda boşluk olabileceği için çift tırnak içine al.
-Windows'ta `%ALICE_TOOL_PATH%` da çalışır.
+```toml
+[[hooks.PostToolUse]]
+matcher = "edit_file|write_file"
+command = '.\lint.cmd "$ALICE_TOOL_PATH"'
+```
 
-Her adı örnekteki gibi tek başına bir argüman olarak yaz. `python -c "open('$ALICE_TOOL_PATH')"` gibi kodun içine koyma:
-orada dosya adı kodun parçası olabilir. Bir betik değişkeni ortamdan ya da olayı standart girdiden okuyabilir; ikisinde de
-değer olduğu gibidir.
+Yalnızca `lint.cmd` yazarsan hook çalışmaz ve hatasında ne yazman gerektiğini söyler; `PreToolUse` hook'u bu durumda aracı
+durdurur. `.\lint.cmd`, açık olan proje hangisiyse onun kodunu çalıştırır. Her projede kendi betiğinin çalışmasını
+istiyorsan tam yolunu yaz.
 
-Windows'ta hook'lar `cmd.exe` ile çalışır ve ALICE orada hiçbir değerin komut olarak çalışmamasını sağlar:
-
-- Değerdeki `"` işareti `'` olarak, satır sonu boşluk olarak gelir. Windows'ta dosya adında bunlar olamaz, ama bir
-  komutta olabilir.
-- Değer güvenle verilemiyorsa hook çalışmaz. Bu, değerde `%PATH%` gibi var olan bir değişkenin adı geçtiğinde, değer
-  yaklaşık 7000 karakterden uzun olduğunda ya da değerde `&` gibi işaretler varken ad daha uzun bir metnin içinde veya
-  `cmd /c`, `start`, `for`, `set` sonrasında durduğunda olur. `PreToolUse` hook'u bu durumda aracı durdurur, çünkü onu
-  denetleyememiştir.
-- `bash -c`, `wsl`, `ssh` ve `powershell -Command` içinde `$` ile yazılan adlar o kabuğa bırakılır. Onun yerine betik
-  dosyası ver: `bash check.sh "$ALICE_TOOL_PATH"`.
-- Batch dosyası `%ALICE_TOOL_PATH%` yazmamalı. Yolu ona argüman olarak ver, içinde `"%~1"` kullan.
+Bir programın başladıktan sonra ne yaptığı o programa bağlıdır. `npx` ve `python -m` projeden bir şeyler yükler. İçinde
+`start`, `Start-Process` ya da Python'un `shutil.which` işlevi geçen bir betiğin, ya da `bash -c` veya `python -c`
+sonrasındaki böyle bir kod da bunu yapabilir: orada tam yol yaz.
 
 Neye izin verileceğine karar veren bir `PreToolUse` hook'u olayı standart girdiden okumalı: içinde ne olursa olsun, değer
 orada olduğu gibidir.

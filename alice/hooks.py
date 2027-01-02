@@ -39,12 +39,15 @@ sent to the model with it (e.g. hiding secrets).
 If the hook itself breaks (timeout, could not be run, exit code other than 0 or 2), it is ignored by default.
 For a checking hook, set `on_failure = "block"`: when it breaks, it counts as a block,
 so the tool does not pass unchecked.
-A PreToolUse hook also blocks when the values of the call can't be put in its command line safely (Windows).
+A PreToolUse hook also blocks when the values of the call can't be put in its command line safely, or when its program is
+only found in the working folder (both Windows).
 
 The command runs in the shell; event info comes on stdin as JSON ({"event", "tool", "args", "result", "prompt",
 "cwd"}); the environment has ALICE_EVENT, ALICE_TOOL, ALICE_TOOL_PATH (the tool's path/command/url
 argument) and ALICE_CWD. Write them as "$ALICE_TOOL_PATH" on every system, in double quotes: on Windows
 alice/hook_shell.py writes them for cmd.exe, so that no file name can run as a command.
+A program's name means the one on PATH, also on Windows (alice/hook_programs.py); a script in the working folder is
+`.\\lint.cmd`.
 Security: hooks are read only from your own config; a file in a cloned repo cannot run commands.
 """
 
@@ -62,7 +65,7 @@ from pathlib import Path
 from time import monotonic
 from typing import Any
 
-from alice import hook_http, hook_runs
+from alice import hook_http, hook_programs, hook_runs
 from alice.hook_shell import for_cmd
 from alice.i18n import _
 
@@ -121,7 +124,8 @@ class HookResult:
     code: int
     stdout: str
     stderr: str
-    # The values of this call can't be put in the command line safely (alice/hook_shell.py), so it never ran.
+    # The values of this call can't be put in the command line safely (alice/hook_shell.py), or
+    # its program is only a file of the project (alice/hook_programs.py), so it never ran.
     refused: bool = False
 
     @property
@@ -394,8 +398,11 @@ class Hooks:
                "PYTHONIOENCODING": os.environ.get("PYTHONIOENCODING", "utf-8")}
         data = json.dumps({"event": h.event, "tool": tool, "cwd": str(self.cwd or ""), **payload},
                           ensure_ascii=False, default=str)
-        command = h.command
+        command, folder = h.command, self.cwd or Path.cwd()
         if sys.platform == "win32":  # cmd.exe doesn't know $NAME, and pastes %NAME% in before it reads the line
+            if why := hook_programs.blocked(command, folder, env):
+                return HookResult(h, 1, "", f"hook could not be run: {why}", refused=True)
+            env.update(hook_programs.environment(env))
             try:
                 command, extra = for_cmd(command, env)
             except ValueError as e:
@@ -412,7 +419,10 @@ class Hooks:
             return HookResult(h, 1, "", f"hook could not be run: {e}")
         try:
             out, err = p.communicate(data, timeout=h.timeout)
-            return HookResult(h, p.returncode, (out or "").strip()[:4000], (err or "").strip()[:4000])
+            out, err = (out or "").strip()[:4000], (err or "").strip()[:4000]
+            if p.returncode and sys.platform == "win32" and (why := hook_programs.not_found(f"{err}\n{out}", folder, env)):
+                err = f"{err}\n{why}".strip()
+            return HookResult(h, p.returncode, out, err)
         except subprocess.TimeoutExpired:
             # On timeout, subprocess.run killed only the shell and waited forever for the pipes to close:
             # if the program the shell started (cmd /c python ...) held the pipes, the hook agent locked up forever.
