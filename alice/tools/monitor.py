@@ -105,6 +105,7 @@ class Watcher:
     kept: float = 0.0
     paused: bool = False  # ALICE closes: the next start goes on with it
     thread: threading.Thread | None = None
+    disk: Any = field(default_factory=threading.Lock)  # a save that is under way must not bring a stopped watch back
     last_line: str = ""  # for the card in the chat
     last_at: float = 0.0
     trouble: Event | None = None  # its last report was this problem
@@ -603,7 +604,8 @@ def stop_watch(w: Watcher) -> None:
     w.stop.set()
     w.state = "stopped"
     if w.saved:
-        _forget(w.id)  # at once: its thread may be in a long read
+        with w.disk:
+            _forget(w.id)  # at once: its thread may be in a long read
 
 
 def _forget(wid: int) -> None:
@@ -631,7 +633,9 @@ def _keep(w: Watcher, now: bool = False, first: bool = False) -> None:
         row["guard"] = w.guard.state()
     w.kept, w.trying = time.time(), w.trying and first
     try:
-        watch_store.put(row)
+        with w.disk:
+            if not w.stop.is_set() or w.paused:
+                watch_store.put(row)
     except OSError:
         log.warning("watch #%s could not be saved", w.id, exc_info=True)
 

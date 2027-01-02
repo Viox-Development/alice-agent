@@ -30,7 +30,6 @@ def quick(monkeypatch):
     real = threading.Event.wait
     monkeypatch.setattr(threading.Event, "wait", lambda self, t=None: real(self, 0.005 if t == 1.0 else t))
     monkeypatch.setattr(mon, "KEEP_EVERY", 0.0)
-    monkeypatch.setattr(mon, "_chats", {})
     yield
     mon.pause_all(5)
 
@@ -372,6 +371,27 @@ def test_stop_and_a_deleted_chat_take_the_watch_off_the_disk(workdir):
     assert watch_store.load() == [] and mon.running(SID) == []
 
 
+def test_a_save_that_is_under_way_does_not_bring_a_stopped_watch_back(workdir, monkeypatch):
+    chat = Chat(workdir)
+    w = chat.start(kind="file", target="a.log", pattern="x")
+    saving, go = threading.Event(), threading.Event()
+    real = watch_store.me
+
+    def me():
+        if threading.current_thread() is w.thread:
+            saving.set()
+            go.wait(10)
+        return real()
+
+    monkeypatch.setattr(watch_store, "me", me)
+    assert saving.wait(10)
+    monkeypatch.setattr(mon, "_forget", lambda wid, real=mon._forget: real(wid) if threading.current_thread() is not w.thread else None)
+    Monitor().run(chat.ctx, "stop", id=w.id)
+    go.set()
+    w.thread.join(10)
+    assert watch_store.load() == []
+
+
 def test_the_store_is_plain_json_and_only_for_the_app(workdir):
     chat = Chat(workdir)
     chat.start(kind="file", target="a.log", pattern="x")
@@ -389,6 +409,7 @@ def test_a_problem_becomes_a_notification_and_progress_does_not(workdir):
                             reply_notify=SimpleNamespace(problem=lambda **kw: sent.append(kw)))
     watches = Watches(state)
     watches.start()
+    watches.start()  # twice is still one listener
     try:
         chat.start(kind="file", target="train.log", problem="Error", progress="epoch", until="EXIT")
         add(workdir / "train.log", "epoch 1\n")
