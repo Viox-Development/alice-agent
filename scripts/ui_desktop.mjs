@@ -25,6 +25,10 @@ export const HISTORY = [{ type: "user", text: "test_dates.py fails, can you fix 
   { type: "tool", name: "edit_file", summary: "dates.py", text: "ok" }, { type: "tool", name: "run_command", summary: "pytest -q test_dates.py", text: "2 passed" },
   { type: "assistant", text: "Fixed. `days_between` counted only the days in between, now it counts both ends.\n\n| | Before | After |\n|---|---|---|\n| Same day | 0 | 1 |\n| Jan 1 to Jan 7 | 6 | 7 |\n\n```python\nreturn (end - start).days + 1\n```\n\nBoth tests pass." },
   { type: "user", text: "great, now fit the site to a phone too" }];
+const WATCHED = [{ id: 1, name: "train.log", target: "logs/train.log", state: "ok", said: "", last: 'step 1200 {"tok_s": 158.2, "loss": 1.84}', last_at: now - 20, ends: now + 90000 },
+  { id: 2, name: "nightly-build-with-quite-a-long-name.log", target: "build.log", state: "silent", said: "", last: "Linking portfolio.exe", last_at: now - 840, ends: now + 7000 }];
+// the card of watched jobs; its own clock would ask the server, which watches nothing
+export const watched = (page, on) => page.evaluate((rows) => { clearTimeout(WT.timer); WT.rows = rows; wtDraw(); }, on ? WATCHED : []);
 const TEXT = { "Cold start.md": "# Cold start\n\n1. Battery: ON\n2. APU: ON, wait for the green light\n3. Right engine: CRANK\n4. At 10% throttle: IDLE", "December expenses.csv": "Groceries,6420\nPower,1180\nInternet,649\nTravel,1350",
   "portfolio.html": "<body style='margin:0;font:18px/1.5 sans-serif;color:#222'><header style='padding:48px 40px;background:#fff3ea'><h1 style='margin:0 0 8px;font-size:44px'>Hi, I'm Ada.</h1><p>I build games and small tools. My latest work is below, all of it open.</p></header><main style='padding:32px 40px'><h2>Latest work</h2><p>A cockpit panel, a date library and a cat that types.</p></main></body>",
   "Test times.html": "<body style='margin:0;padding:36px;font:18px sans-serif'><h1>Test times, seconds</h1><div style='display:flex;align-items:end;gap:18px;height:330px'>" + [92, 80, 84, 55, 41, 34].map((h) => `<i style='flex:1;height:${h}%;background:#9a7cff;border-radius:8px 8px 0 0'></i>`).join("") + "</div></body>" };
@@ -95,6 +99,7 @@ export async function desktopShots(browser, url, out, errors, setTheme) {
     ["pane-task", async () => { await click('#tpList .lu-job-b >> nth=1'); }],
     ["pane-chat", async () => { await main(); await click("#panelBtn"); await click('#paneTabs [data-pt="chat"]'); }],
     ["busy", async () => { await main(); await page.evaluate(() => { showWorking(_("Running a command")); }); }],
+    ["watches", async () => { await main(); await watched(page, true); }, () => watched(page, false)],
     ["model", async () => { await main(); await click("#modelBtn"); }, close],
     ["account", async () => { await click("#accountBtn"); }, close],
     ["search", async () => { await page.keyboard.press("Control+k"); await page.fill("#findDlg input", "te"); }, close],
