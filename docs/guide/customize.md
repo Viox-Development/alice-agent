@@ -157,14 +157,15 @@ fields = ["name", "ok"]
 format = "discord"
 ```
 
-- `url` is the address, or a name from `~/.alice/.env`. A webhook address is a secret, so the second is better. It must be
-  `https`; `http` works only inside your own network.
+- `url` is the address, or a name from `~/.alice/.env`. A webhook address is a secret, so the second is better; Settings
+  puts an address you type there by itself. It must be `https`; `http` works only inside your own network.
 - Only the name of the event and the `fields` you list are sent. `args.path` sends one argument. Long values are cut, and
   keys and the values in your `.env` file are masked.
 - `format` is `json` (the default), `text` for ntfy, or `discord`.
 
 ALICE never waits for such a hook, doesn't read the answer and doesn't follow a redirect to another address. So it can't
-block anything. Only you can add one: she can't do it from the chat.
+block anything. Her own hooks tool can't add one, and when she tries to change the file or the switch in another way, you
+are asked.
 
 ### When a hook fails
 

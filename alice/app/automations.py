@@ -128,12 +128,16 @@ class Automations:
                 "hooks_path": str(hk.hooks_path())}
 
     def _hook_add(self, d: dict[str, Any]) -> dict[str, Any]:
+        from alice import hook_http
         from alice import hooks as hk
 
+        url, fields, form = str(d.get("url") or "").strip(), _fields(d.get("fields")), str(d.get("format") or "json")
+        if url:
+            hook_http.check(url, fields, form)
+            url = hook_http.keep(url)
         hk.add_hook(str(d.get("event", "")), str(d.get("command", "")), str(d.get("matcher", "")),
                     float(d.get("timeout") or 30), str(d.get("on_failure") or "ignore"), _at(d),
-                    d.get("background") is True, str(d.get("url") or ""), _fields(d.get("fields")),
-                    str(d.get("format") or "json"))
+                    d.get("background") is True, url, fields, form)
         return {"ok": True}
 
     def _hook_rm(self, d: dict[str, Any]) -> dict[str, Any]:

@@ -185,7 +185,8 @@ def _parse(data: Any) -> list[Hook]:
                     timeout = 30.0
                 fields = h.get("fields")
                 how = {"url": str(h["url"]).strip(), "format": str(h.get("format") or "json"),
-                       "fields": tuple(map(str, fields)) if isinstance(fields, list) else ()} if http else {}
+                       "fields": tuple(map(str, fields if isinstance(fields, list) else [fields] if fields else []))
+                       } if http else {}
                 hooks.append(Hook(event, "" if http else str(h["command"]), str(h.get("matcher", "") or ""), timeout, on_failure,
                                   h.get("background") is True and event not in CAN_BLOCK, **how))
     return hooks
@@ -261,7 +262,7 @@ def remove_hook(index: int) -> Hook:
 
 class Hooks:
     def __init__(self, hooks: list[Hook], cwd: Path | None = None, cfg: Any = None):
-        self.cfg = cfg  # [agent] http_hooks is read from it at each event: switching it off works at once
+        self.cfg = cfg  # [agent] http_hooks is read from it at each event and again before sending
         self.hooks = hooks
         self.cwd = cwd
         self._cfg_hooks: list[Hook] | None = None  # Set up via from_config: refreshed when hooks.toml changes

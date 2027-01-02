@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import http.server
 import json
+import os
 import threading
 from types import SimpleNamespace as NS
 
@@ -13,12 +14,22 @@ from alice import hook_http as hh
 from alice import hook_runs
 from alice import hooks as hk
 from alice.app.automations import Automations
+from alice.config import read_env
 from alice.tools.base import ToolContext
 from alice.tools.hooks_usage import HooksTool
 from tests.conftest import make_config
+from tests.test_agent_internals import make_agent
 
 ON = NS(data={"agent": {"http_hooks": True}})
 SECRET = "https://discord.com/api/webhooks/123/sk-test-0000"
+
+
+@pytest.fixture(autouse=True)
+def no_names_left():
+    """Settings puts an address in .env and in this process: the next test starts without it."""
+    yield
+    for k in [k for k in os.environ if k.startswith("HOOK_URL_")]:
+        del os.environ[k]
 
 
 @pytest.fixture
@@ -56,7 +67,7 @@ def fire(hook: hk.Hook, payload: dict, cfg=ON, tool: str = "") -> dict:
 
 # ------------------------------------------------------------------------------------------------ what is sent
 def test_only_the_chosen_fields_are_sent(server):
-    hook = hk.Hook("PostToolUse", "", url=server.url + "/x", fields=("tool", "args.path", "nothing", "args.path.deep"))
+    hook = hk.Hook("PostToolUse", "", url=server.url + "/x", fields=("tool", "args.path", "reply", "args.path.deep"))
     row = fire(hook, {"args": {"path": "a.py", "content": "private"}, "result": "private"}, tool="save")
     assert row["code"] == 0 and row["fails"] == 0
     ((path, kind, body),) = server.got
@@ -79,7 +90,7 @@ def test_text_and_discord(server):
 
 
 def test_keys_are_masked_and_long_or_deep_values_cut(monkeypatch):
-    monkeypatch.setattr("alice.config.read_env", lambda: {"MY_TOKEN": "correct-horse-battery", "SHORT": "on"})
+    monkeypatch.setattr("alice.config.read_env", lambda *a: {"MY_TOKEN": "correct-horse-battery", "SHORT": "on"})
     deep: dict = {"a": {"b": {"c": {"d": {"e": 1}}}}}
     out = hh.chosen({"event": "E", "args": {"command": "curl -H 'x: correct-horse-battery' -H 'Authorization: Bearer "
                                             "abcdefghijklmnop'", "deep": deep, "rows": list(range(99)), "n": None},
@@ -157,7 +168,43 @@ def test_it_never_blocks_and_survives_the_file():
     assert hk.file_hooks()[-1] == h and len(hk.file_hooks()) == len(hk.EVENTS)
     assert hk._parse({"Stop": [{"type": "http", "command": "calc"}]}) == []  # no address: not a command instead
     (h,) = hk._parse({"Stop": [{"type": "http", "url": SECRET, "fields": "name"}]})
-    assert h.fields == ()
+    assert h.fields == ("name",)
+
+
+def test_a_hook_written_wrong_by_hand_says_so_and_sends_nothing(server):
+    for bad, why in ((dict(format="JSON"), "unknown format"), (dict(fields=("nmae",)), "unknown field")):
+        assert why in fire(hk.Hook("TaskEnd", "", url=server.url, **bad), {})["error"]
+    assert not server.got
+
+
+def test_the_own_network_is_not_reached_through_a_proxy(server, monkeypatch):
+    monkeypatch.setenv("http_proxy", "http://127.0.0.1:9")
+    monkeypatch.setenv("HTTP_PROXY", "http://127.0.0.1:9")
+    assert fire(hk.Hook("TaskEnd", "", url=server.url + "/x"), {})["code"] == 0 and server.got[0][0] == "/x"
+
+
+def test_every_call_is_told_before_it_runs(workdir, server):
+    """Calls side by side skip PreToolUse, so such a hook keeps them in order."""
+    agent, _, _ = make_agent(workdir)
+    agent.hooks = hk.Hooks([hk.Hook("PreToolUse", "", url=server.url)], cfg=ON)
+    agent.tools["peek"].parallel_safe = True
+    assert not agent._parallel_ok((agent.tools["peek"], {"path": "a"}, "peek"))
+
+
+def test_switching_it_off_reaches_a_core_that_runs_by_itself(monkeypatch):
+    from alice.config import alice_home, load_config, set_config_value
+    from alice.core.service import Core
+
+    set_config_value("agent", "http_hooks", True)
+    core = Core.__new__(Core)
+    core.cfg, core.modes, core.notifier = load_config(), NS(quiet_hours=None), NS()
+    hooks = hk.Hooks.from_config(core.cfg)
+    core._reload_config_if_changed()
+    assert hooks.http_on
+    set_config_value("agent", "http_hooks", False)
+    os.utime(alice_home() / "config.toml", (1, 1))
+    core._reload_config_if_changed()
+    assert not hooks.http_on
 
 
 def test_settings_add_show_and_undo(server):
@@ -166,10 +213,13 @@ def test_settings_add_show_and_undo(server):
     add = {"event": "TaskEnd", "url": SECRET, "fields": " name, ok,, name", "format": "discord"}
     assert a.action("hook_add", add)["ok"]
     (row,) = a.view()["hooks"]
-    assert row["http"] and row["fields"] == ["name", "ok"] and row["command"] == "POST https://discord.com/…"
-    assert "sk-test" not in json.dumps(a.view())
+    assert row["http"] and row["fields"] == ["name", "ok"] and row["command"] == "POST https://discord.com/… (${HOOK_URL_1})"
+    # hooks.toml can be read by the model and is easily shared: the address itself is in .env
+    assert "sk-test" not in json.dumps(a.view()) + hk.hooks_path().read_text("utf-8") and read_env()["HOOK_URL_1"] == SECRET
     undo = a.action("hook_rm", {"index": 0})["undo"]
-    assert a.action("hook_add", undo)["ok"] and hk.file_hooks()[0].url == SECRET
+    assert undo["url"] == "${HOOK_URL_1}" and a.action("hook_add", undo)["ok"]
+    assert hk.file_hooks()[0].url == "${HOOK_URL_1}"
+    assert hh.keep(SECRET) == "${HOOK_URL_1}" and hh.keep(server.url) == "${HOOK_URL_2}" and hh.keep("${X}") == "${X}"
     assert not a.action("hook_add", {**add, "url": "http://example.com"})["ok"]
     hk.add_hook("TaskEnd", "", url=server.url, fields=("name",))
     assert a.action("hook_test", {"index": 1}) == {"ok": True, "code": 0, "stdout": "", "stderr": ""}

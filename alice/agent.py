@@ -2627,8 +2627,9 @@ class Agent:
 
     def _parallel_ok(self, prep: tuple[Tool, dict[str, Any], str]) -> bool:
         tool, args, _summary = prep
-        if self.hooks.waits("PreToolUse") or self.hooks.waits("PostToolUse"):
-            return False  # hooks must run in order for every call (the parallel path skips _execute)
+        # Hooks must run in order for every call: the parallel path skips _execute, and _prepare leaves PreToolUse out.
+        if self.hooks.has("PreToolUse") or self.hooks.waits("PostToolUse"):
+            return False
         try:
             return bool(tool.parallel_for(self.ctx, args)) and self.permissions.decide(tool, args, self.ctx) == "allow"
         except Exception:  # noqa: BLE001 - bad argument: the sequential path reports it to the model as an error

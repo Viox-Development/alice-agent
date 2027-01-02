@@ -158,14 +158,15 @@ fields = ["name", "ok"]
 format = "discord"
 ```
 
-- `url` adresin kendisi ya da `~/.alice/.env` içindeki bir addır. Webhook adresi gizli olduğu için ikincisi daha iyidir.
-  Adres `https` olmalı; `http` yalnızca kendi ağının içinde çalışır.
+- `url` adresin kendisi ya da `~/.alice/.env` içindeki bir addır. Webhook adresi gizli olduğu için ikincisi daha iyidir;
+  Ayarlar'a yazdığın adresi ALICE oraya kendisi koyar. Adres `https` olmalı; `http` yalnızca kendi ağının içinde çalışır.
 - Yalnızca olayın adı ve yazdığın `fields` alanları gönderilir. `args.path` tek bir argümanı gönderir. Uzun değerler
   kısaltılır, anahtarlar ve `.env` dosyandaki değerler gizlenir.
 - `format` şunlardan biridir: `json` (varsayılan), ntfy için `text` ya da `discord`.
 
 ALICE böyle bir hook'u beklemez, gelen cevabı okumaz ve başka adrese yönlendirmeyi izlemez. Bu yüzden hiçbir şeyi
-durduramaz. Onu yalnızca sen ekleyebilirsin: ALICE sohbetten ekleyemez.
+durduramaz. ALICE'in kendi hook aracı böyle bir hook ekleyemez; dosyayı ya da bu ayarı başka yoldan değiştirmek isterse
+sana sorulur.
 
 ### Hook bozulunca
 

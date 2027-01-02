@@ -647,6 +647,7 @@ def _changes(tool: Any, args: dict[str, Any]) -> bool:
 
 # What decides what ALICE may do: her settings and keys, her hooks, a project's rules.
 _SAFETY_FILES = frozenset({"config.toml", ".env", "hooks.json", "hooks.toml", "permissions.toml", "trusted.json"})
+_SETS_IN_CODE = re.compile(r"\b(?:set_config_value|set_env_value|http_hooks)\b|\bhooks?\b[^\n]*\badd_hook\b|\badd_hook\s*\(")
 _SETS_SETTING = re.compile(r"(?i)\bconfig\s+(?:set|unset|reset)\s+[\"']?([\w.-]+)")
 
 
@@ -656,13 +657,20 @@ def _own_safety(tool: Any, args: dict[str, Any], ctx: ToolContext) -> bool:
     from alice.config import alice_home
     from alice.config_scope import HOST, scope
 
-    command = args.get("command")
-    if isinstance(command, str) and command:
-        text = command.replace("\\", "/")
+    # run_command takes a shell command or Python code, and both can write such a file.
+    code = "\n".join(v for v in (args.get("command"), args.get("python"), args.get("stdin")) if isinstance(v, str) and v)
+    if code:
+        text = code.replace("\\", "/")
         if m := _SETS_SETTING.search(text):
             return "alice" in text.lower() and scope(m.group(1)) == HOST
         names = "|".join(re.escape(n) for n in _SAFETY_FILES)
-        return bool(re.search(rf"(?i)\.alice/({names})\b", text)) and not _read_only_run({"command": command}, ctx)
+        named = re.search(rf"(?i)(?<![\w.-])({names})(?![\w-])", text)
+        if named and not re.search(r"(?i)\.alice\b|\balice_home\b", text):
+            try:  # `echo x >> hooks.toml` in the folder itself (a worktree below it is a project like any other)
+                named = Path(ctx.resolve(str(args.get("cwd") or "."))).resolve() == alice_home().resolve()
+            except (OSError, ValueError):
+                named = None
+        return bool(named or _SETS_IN_CODE.search(text)) and not _read_only_run(args, ctx)
     try:
         own = alice_home().resolve()
         return any(Path(ctx.resolve(p)).name.lower() in _SAFETY_FILES and (

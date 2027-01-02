@@ -8,7 +8,8 @@
 
 An event can hold private things (arguments, file contents, answers), so this is strict:
 - Off until the user turns it on ([agent] http_hooks), and only with addresses from the user's own config or Settings.
-  The model can't add one.
+  The hooks tool can't add one; a change to the files or the switch in another way asks first (_own_safety in
+  alice/permissions.py, which reads the command and so can't catch every trick).
 - Only the chosen fields are sent, shortened, and with keys in them masked.
 - https, or http inside the own network. A redirect is not followed: it would take the event to an address nobody chose.
 - The answer is not read. The address never appears in an error, in the history or in what the model sees, only its host.
@@ -18,6 +19,7 @@ from __future__ import annotations
 
 import http.client
 import ipaddress
+import itertools
 import json
 import os
 import re
@@ -42,6 +44,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 _opener = urllib.request.build_opener(_NoRedirect)
+# http is only for the own network: a proxy outside it would get the address and the event in plain text.
+_direct = urllib.request.build_opener(_NoRedirect, urllib.request.ProxyHandler({}))
 
 
 def _own_network(host: str) -> bool:
@@ -69,9 +73,11 @@ def _check(url: str) -> None:
 
 
 def _filled(url: str) -> str:
-    """The address with ${NAME} filled in from the environment (~/.alice/.env)."""
+    """The address with ${NAME} filled in from the environment, or from ~/.alice/.env when it was added after the start."""
+    from alice.config import read_env
+
     def fill(m: re.Match[str]) -> str:
-        value = os.environ.get(m[1], "").strip()
+        value = os.environ.get(m[1], "").strip() or read_env().get(m[1], "").strip()
         if not value:
             raise ValueError(f"{m[1]} is not set in ~/.alice/.env")
         return value
@@ -95,15 +101,30 @@ def check(url: str, fields: Iterable[str], form: str) -> None:
             raise ValueError(f"unknown field: {f} (fields: {', '.join(FIELDS)}; args.path for one argument)")
 
 
-def label(url: str) -> str:
-    """The address as it may be shown: a webhook's path is its key."""
+def keep(url: str) -> str:
+    """Put an address typed in Settings into ~/.alice/.env and give back the ${NAME} to save: hooks.toml can be read by
+    the model and is easily shared, .env is neither."""
+    from alice.config import read_env, set_env_value
+
+    url = url.strip()
     if _NAME.search(url):
-        return f"POST {' '.join(m[0] for m in _NAME.finditer(url))}"
+        return url
+    saved = read_env()
+    name = next((k for k, v in saved.items() if k.startswith("HOOK_URL_") and v == url), "")
+    if not name:
+        name = next(f"HOOK_URL_{n}" for n in itertools.count(1) if f"HOOK_URL_{n}" not in saved | dict(os.environ))
+        set_env_value(name, url)
+    return f"${{{name}}}"
+
+
+def label(url: str) -> str:
+    """The address as it may be shown: a webhook's path is its key, so only the host, and the name it is kept under."""
+    names = " ".join(m[0] for m in _NAME.finditer(url))
     try:
-        u = urlsplit(url)
-        return f"POST {u.scheme}://{u.hostname}/…"
+        u = urlsplit(_filled(url))
+        return f"POST {u.scheme}://{u.hostname}/…" + (f" ({names})" if names else "")
     except ValueError:
-        return "POST (the address is not valid)"
+        return f"POST {names}" if names else "POST (the address is not valid)"
 
 
 def _clean(value: Any, secrets: list[str], depth: int = 0) -> Any:
@@ -153,6 +174,8 @@ def _body(sent: dict[str, Any], form: str) -> tuple[bytes, str]:
 def send(url: str, fields: Iterable[str], form: str, data: dict[str, Any], timeout: float) -> str:
     """Send one event. "": it arrived; else why not, without the address."""
     try:
+        fields = tuple(fields)
+        check(url, fields, form)  # a hook written by hand hasn't been checked
         address = _filled(url)
     except ValueError as e:
         return str(e)
@@ -160,7 +183,7 @@ def send(url: str, fields: Iterable[str], form: str, data: dict[str, Any], timeo
     request = urllib.request.Request(address, data=body, method="POST",
                                      headers={"Content-Type": kind, "User-Agent": "ALICE-hook"})
     try:
-        with _opener.open(request, timeout=timeout) as answer:
+        with (_opener if address.startswith("https:") else _direct).open(request, timeout=timeout) as answer:
             code = answer.status
     except urllib.error.HTTPError as e:
         code = e.code
