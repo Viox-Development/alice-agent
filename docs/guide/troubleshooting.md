@@ -78,6 +78,10 @@ damaged. ALICE then:
 
 Look at the list, and add what is missing. Delete the copy when you don't need it any more.
 
+A chat is kept in the same way. It goes on with the messages before the damage, and a line in the chat says so and where the
+copy is (`sessions/….json.damaged-…` in `~/.alice`). If its permission mode was lost too, ALICE asks before she acts there until you pick one. When you
+delete the chat or empty it, its copies go too.
+
 If a file only can't be opened at the moment, because another program holds it, ALICE changes nothing and tries again.
 
 ## Logs

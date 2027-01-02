@@ -290,22 +290,23 @@ def check_rules(cfg, cwd=None) -> Check:
 
 
 def check_state_files() -> Check:
-    """Tasks, rules, wake-ups and watches: is one damaged, or was one (alice/state_file.py)? Only looks, changes nothing."""
-    from alice import state_file, watch_store
+    """Tasks, rules, wake-ups, watches and chats: is one damaged, or was one (alice/state_file.py)? Only looks, changes nothing."""
+    from alice import session, state_file, watch_store
     from alice.config import alice_home
     from alice.core.rules import RuleSet
     from alice.core.schedule import ScheduledTask
     from alice.core.wakes import Wake
     from alice.sims import kneeboard
 
-    name, home = _("Saved lists"), alice_home()
+    name, home = _("Saved lists and chats"), alice_home()
     files = {"tasks.json": ScheduledTask.from_dict, "rules.json": RuleSet.entry, "rules-removed.json": str, "wakes.json": Wake.from_dict,
              "watches.json": watch_store.entry, "kneeboard-notes.json": kneeboard.entry}
     now = [text for file, make in files.items() if (text := state_file.problem(home / file, make))]
+    now += [_("{file} is damaged. ALICE keeps a copy of it when she opens it next.", file=f.name) for f in session.damaged_now()[:10]]
     if kept := state_file.notes(home):
         return Check(name, "warn", "\n".join(now + [state_file.text(n, home) for n in kept]),
                      _("Delete the copy when you don't need it any more."))
-    return Check(name, "warn", "\n".join(now), str(home)) if now else Check(name, "ok", _("scheduled tasks, rules, wake-ups and watches can be read"))
+    return Check(name, "warn", "\n".join(now), str(home)) if now else Check(name, "ok", _("scheduled tasks, rules, wake-ups, watches and chats can be read"))
 
 
 def check_update_health(cfg) -> Check:
@@ -374,7 +375,7 @@ def run_all(cfg, cwd=None, network: bool = True) -> list[Check]:
         (True, _("Command sandbox"), lambda: check_sandbox(cfg)),
         (pc, _("Welcome back"), lambda: check_greeting(cfg)),
         (True, _("Rules, hooks, skills"), lambda: check_rules(cfg, cwd)),
-        (True, _("Saved lists"), check_state_files),
+        (True, _("Saved lists and chats"), check_state_files),
         (pc, _("Screen reading (OCR)"), lambda: check_ocr(cfg)),
         (pc, _("Computer use"), lambda: check_computer_use(cfg)),
         (pc, _("Update health"), lambda: check_update_health(cfg)),

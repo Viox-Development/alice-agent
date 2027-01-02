@@ -151,7 +151,7 @@ class Automations:
         return {"rules": [rule_view(r) for r in rules.rules],
                 "tasks": [task_view(t) for t in tasks.tasks],
                 "file_problems": [str(state_file.Closed(p)) for p in closed] + [
-                    state_file.text(n, alice_home()) for n in state_file.notes(alice_home())],
+                    state_file.text(n, alice_home()) for n in state_file.notes(alice_home()) if not state_file.is_chat(n)],
                 "feeds": [{"name": f.name, "describe": f.describe(), "enabled": f.enabled, "agent": f.agent}
                           for f in feeds],
                 "feed_errors": errors, "feeds_path": str(feeds_path()), "feeds_file": feeds_path().exists(),

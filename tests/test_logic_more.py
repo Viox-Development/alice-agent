@@ -41,7 +41,7 @@ def test_session_save_strips_system_and_images_and_lists(tmp_path):
     session.save("20260101-000000", [{"role": "system"}, {"role": "assistant", "content": "x"}], tmp_path)
     (session.sessions_dir() / "20251231-000000.json").write_text("{bozuk", encoding="utf-8")
     rows = session.list_sessions()
-    assert [r[0] for r in rows] == ["20260102-030405", "20260101-000000"]  # corrupt file is skipped
+    assert [r[0] for r in rows] == ["20260102-030405", "20260101-000000", "20251231-000000"]  # a damaged one can still be opened
     assert rows[0][2].startswith("ilk soru ikinci satır") and len(rows[0][2]) == 70
     assert rows[1][2] == ""  # no user message
     assert len(session.list_sessions(limit=1)) == 1
@@ -103,8 +103,8 @@ def test_session_files_with_valid_but_wrong_shaped_json_do_not_crash():
     (d / "20260103-000000.json").write_text("[1, 2]", encoding="utf-8")
     (d / "20260102-000000.json").write_text('{"messages": 5}', encoding="utf-8")
     assert session.load() == ("20260101-000000", [{"role": "user", "content": "a"}])
-    assert session.load("20260103-000000") is None
-    assert [r[0] for r in session.list_sessions()] == ["20260101-000000"]
+    assert [r[0] for r in session.list_sessions()] == ["20260103-000000", "20260102-000000", "20260101-000000"]
+    assert all(m["_damaged"] for m in session.load("20260103-000000")[1])
     assert session.load_extra("20260103-000000") == {} and session.saved_cwd("20260103-000000") is None
     session.checkpoints_path("x").write_text("[1]", encoding="utf-8")
     assert session.load_checkpoints("x") == {}

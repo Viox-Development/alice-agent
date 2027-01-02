@@ -1,7 +1,11 @@
 from __future__ import annotations
 
+import copy
+import glob
 import json
+import logging
 import os
+import re
 import shutil
 import secrets
 import threading
@@ -10,16 +14,19 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
+from alice import state_file
 from alice.config import alice_home
+from alice.i18n import _
 from alice.providers.router import NO_VISION_IMAGE, SAVED_IMAGE, strip_images
 
 
 def sessions_dir() -> Path:
-    d = alice_home() / "sessions"
+    d = alice_home() / state_file.CHATS
     d.mkdir(parents=True, exist_ok=True)
     return d
 
 
+log = logging.getLogger(__name__)
 _issued: set[str] = set()
 _issued_lock = threading.Lock()
 
@@ -41,7 +48,7 @@ def new_session_id() -> str:
     base = datetime.now().strftime("%Y%m%d-%H%M%S")
     with _issued_lock:
         while True:
-            sid = f"{base}-" + "".join(secrets.choice(_SUFFIX) for _ in range(4))
+            sid = f"{base}-" + "".join(secrets.choice(_SUFFIX) for _n in range(4))
             if sid not in _issued and not (sessions_dir() / f"{sid}.json").exists():
                 break
         _issued.add(sid)
@@ -59,6 +66,7 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
 
     place = {"host": hosts.this_host(), "account": hosts.check_account(account or "") or hosts.account_id()}
     path = sessions_dir() / f"{session_id}.json"
+    damaged = not at_rest(session_id)
     # The agent thread saves the session at every step, and UI requests (stop, switch chat, summarize) save it from
     # their own threads. Writing to a shared .json.tmp at once mixed the file (a corrupted session is skipped on
     # startup, so the chat disappears) or the second replace raised FileNotFoundError/PermissionError. Saves are queued;
@@ -70,7 +78,14 @@ def save(session_id: str, messages: list[dict[str, Any]], cwd: Path, extra: dict
         if extra:
             body["extra"] = extra
         # Write to a temp file first, so a write interrupted mid-save doesn't corrupt the session.
-        _atomic_write(path, json.dumps(body, ensure_ascii=False, indent=1))
+        if damaged and not path.exists():
+            return path  # deleted while this waited: it must not come back
+        if _in_order(path):
+            _left[str(path)] = _atomic_write(path, json.dumps(body, ensure_ascii=False, indent=1))
+        else:
+            _replace_on_save(path, body)
+        with _list_lock:
+            _rest.pop(str(path), None)  # two saves within one tick of the clock can have the same _file_sig
     return path
 
 
@@ -101,17 +116,290 @@ def _read_text(path: Path) -> str:
     return _sharing_retry(lambda: path.read_text(encoding="utf-8"))
 
 
-def _atomic_write(path: Path, text: str) -> None:
+def _atomic_write(path: Path, text: str) -> tuple[int, int]:
+    """Gives the _file_sig of what was written."""
     tmp = path.with_name(f"{path.name}.{os.getpid()}-{threading.get_ident()}.tmp")
     try:
         tmp.write_text(text, encoding="utf-8")
+        sig = _file_sig(tmp)
         _sharing_retry(lambda: tmp.replace(path))
+        return sig
     except BaseException:
         try:
             tmp.unlink()
         except OSError:
             pass  # a leftover temp file is harmless; the error is raised below
         raise
+
+
+# ------------------------------------------------------------------------------------------------ a damaged chat
+# A chat whose file couldn't be read used to open empty, and the next message wrote that over all of it. Now a file that is
+# damaged is copied beside it (alice/state_file.py), and the chat goes on with the messages before the damage and a line that
+# says so. One that only can't be opened now raises ChatClosed, so that nobody takes it for an empty or a new one.
+# Healthy files cost nothing more: a save looks at the file's time and size, and reads it only when somebody else wrote it.
+class ChatClosed(state_file.Closed):
+    def __init__(self) -> None:
+        OSError.__init__(self, _("This chat can't be opened right now, so nothing in it was changed. Close what is using its file, or try "
+                                 "again in a moment."))
+
+
+LOST_RESULT = "[The result is lost: the file of this chat was damaged here.]"
+DAMAGE_NOTE = "[The file of this chat was damaged.]"
+_left: dict[str, tuple[int, int]] = {}  # by path: the _file_sig of the chat as this process wrote or read it last
+_rescued: dict[str, str] = {}  # by chat: what rescued() has to say
+_JSON = json.JSONDecoder()
+_GAP = re.compile(r"[ \n\r\t,]*")
+_LOST_BYTES = re.compile("[\udc80-\udcff]")
+
+
+def _is_chat(data: Any) -> bool:
+    return isinstance(data, dict) and isinstance(data.get("messages"), list)
+
+
+def _in_order(path: Path) -> bool:
+    """May a save write over it? Yes when this process left it so, or it isn't there, or it isn't damaged. Raises ChatClosed."""
+    now = _file_sig(path)
+    if now == (0, 0) or now == _left.get(str(path)):
+        return True
+    if whole := _looks_whole(path):
+        _left[str(path)] = now
+    return whole
+
+
+def at_rest(session_id: str) -> bool:
+    """False: the chat's file is damaged. Then this has waited until nobody writes it any more; a save does that before it
+    takes _save_lock, for which the other chats wait."""
+    path = sessions_dir() / f"{session_id}.json"
+    if _in_order(path):
+        return True
+    state_file.settle(path)
+    return False
+
+
+def _looks_whole(path: Path) -> bool:
+    """For a save: no parsing, as a chat can be many megabytes and this process holds all of it anyway. Raises ChatClosed."""
+    try:
+        raw = _sharing_retry(path.read_bytes)
+    except FileNotFoundError:
+        return True
+    except OSError as e:
+        raise ChatClosed from e
+    if b"\0" in raw or not raw[:16].lstrip().startswith(b"{"):
+        return False
+    return raw.endswith(b"\n}") or _parsed(raw) is not None  # only the last bracket of a chat stands at the start of a line
+
+
+def _parsed(raw: bytes) -> dict[str, Any] | None:
+    try:
+        data = json.loads(raw.decode("utf-8-sig"))
+    except (ValueError, RecursionError):
+        return None
+    return data if _is_chat(data) else None
+
+
+def _salvage(raw: bytes) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """(what stands beside the messages, the messages before the damage). Not those after a gap: an answer without what it
+    answers misleads, and the rewind points count the messages."""
+    text = raw.decode("utf-8-sig", "surrogateescape")
+    rest: dict[str, Any] = {}
+    messages: list[dict[str, Any]] = []
+    start = re.match(r"[\s\0]*\{", text)
+    at = start.end() if start else len(text)
+
+    def value(at: int) -> tuple[Any, int]:
+        v, end = _JSON.raw_decode(text, at)
+        if _LOST_BYTES.search(text, at, end):
+            raise ValueError("a word in it is lost")
+        return v, end
+
+    def gap(at: int) -> int:
+        return _GAP.match(text, at).end()  # type: ignore[union-attr]  # it matches nothing too
+
+    try:
+        while True:
+            key, at = value(gap(at))
+            at = gap(at)
+            if not isinstance(key, str) or text[at:at + 1] != ":":
+                break
+            at = gap(at + 1)
+            if key == "extra":  # the chat must not go on with more rights than it had, also when the rest of this is lost
+                # Its own line, two spaces in: the helpers' modes stand in there too.
+                mode = re.compile(r'\n  "permission_mode": "(plan|ask|auto|yolo)"').search(text, at)
+                rest["extra"] = {"permission_mode": mode[1]} if mode else {}
+            if key != "messages" or text[at:at + 1] != "[":
+                rest[key], at = value(at)
+                continue
+            at = gap(at + 1)
+            while text[at:at + 1] != "]":
+                m, end = value(at)
+                if not _usable(m):
+                    return rest, messages
+                messages.append(m)
+                at = gap(end)
+            at += 1
+    except (ValueError, RecursionError):
+        pass  # here the damage begins
+    return rest, messages
+
+
+def _usable(m: Any) -> bool:
+    if not isinstance(m, dict) or m.get("role") not in ("user", "assistant", "tool", "system"):
+        return False
+    calls = m.get("tool_calls") or []
+    return isinstance(calls, list) and all(isinstance(c, dict) and isinstance(c.get("id"), str) and isinstance(c.get("function"), dict)
+                                           and isinstance(c["function"].get("name"), str) for c in calls)
+
+
+def close_calls(messages: list[dict[str, Any]], text: str) -> None:
+    """Give the tool calls that were not answered text as their result; a provider refuses a request with one that isn't."""
+    for i in range(len(messages) - 1, -1, -1):
+        m = messages[i]
+        if m["role"] == "assistant" and m.get("tool_calls"):
+            answered = {x.get("tool_call_id") for x in messages[i + 1:] if x["role"] == "tool"}
+            # Results must go into the tool block right after the call: if a partial text or image message got in
+            # between, the appended result is orphaned and the provider rejected the whole conversation.
+            at = i + 1
+            while at < len(messages) and messages[at]["role"] == "tool":
+                at += 1
+            messages[at:at] = [{"role": "tool", "tool_call_id": tc["id"], "name": tc["function"]["name"], "content": text}
+                               for tc in m["tool_calls"] if tc["id"] not in answered]
+            break
+
+
+def _chat_file(path: Path) -> dict[str, Any]:
+    """The chat as it is saved; a damaged one is set aside first. Raises ChatClosed and FileNotFoundError."""
+    sig = _file_sig(path)
+    try:
+        data = json.loads(_read_text(path))
+    except FileNotFoundError:
+        raise
+    except OSError as e:
+        raise ChatClosed from e
+    except (ValueError, RecursionError):
+        data = None
+    if not _is_chat(data):
+        state_file.settle(path)
+        try:
+            with _save_lock:
+                data = state_file.when_calm(path, lambda: _mend(path))
+            sig = _file_sig(path)
+        except FileNotFoundError:
+            raise
+        except OSError as e:
+            raise ChatClosed from e
+    _left[str(path)] = sig
+    _keep_rest(path, sig, data)
+    return data
+
+
+def _mend(path: Path) -> dict[str, Any]:
+    from alice import hosts
+
+    raw = state_file.read(path)
+    if whole := _parsed(raw):
+        return whole  # another process was faster
+    rest, messages = _salvage(raw)
+    close_calls(messages, LOST_RESULT)
+    n = len(messages)
+    data: dict[str, Any] = {}
+    # How freely it may act is lost: it asks, as a new chat may be allowed more than this one was. Live and the cloud's chats
+    # don't take their mode from the file.
+    asks = bool(n) and not (isinstance(rest.get("extra"), dict) and rest["extra"].get("permission_mode")) \
+        and path.stem != LIVE_SID and not hosts.is_cloud(hosts.this_host())
+    if asks:
+        rest["extra"] = {**(rest["extra"] if isinstance(rest.get("extra"), dict) else {}), "permission_mode": "ask"}
+
+    def write(copied: str) -> None:
+        data.update({**rest, "messages": [*messages, *_damage_told(n, copied, asks)]})
+        state_file.put(path, data, over=raw, indent=1)
+
+    state_file.replace_damaged(path, raw, write, n, alice_home(), told=True)
+    _move_checkpoints(path.stem, n + 1)
+    return data
+
+
+def _damage_told(n: int, copied: str, asks: bool) -> list[dict[str, Any]]:
+    """For the model, and what the user reads in the chat."""
+    note = (f"{DAMAGE_NOTE} " + ("Only the messages above could be read; what came after them is lost to you." if n else
+                                 "None of its messages could be read.")
+            + " Work done then may still stand in the files. Look there or ask the user; don't guess what was said.")
+    said = _("The file of this chat was damaged. The messages above could still be read; later ones may be missing. The damaged file is "
+             "kept in ALICE's folder: {copy}", copy=f"{state_file.CHATS}/{copied}") if n else _(
+             "The file of this chat was damaged and no message in it could be read. You can go on writing here. The damaged file is kept in "
+             "ALICE's folder: {copy}", copy=f"{state_file.CHATS}/{copied}")
+    if asks:
+        said += "\n\n" + _("The permission mode of this chat was lost too, so ALICE asks before she acts here until you pick one.")
+    return [{"role": "user", "content": note, "_kind": SYSTEM_NOTE, "_damaged": True}, {"role": "assistant", "content": said, "_damaged": True, **({"_asks": True} if asks else {})}]
+
+
+def _move_checkpoints(session_id: str, at: int) -> None:
+    """The rewind points of lost messages go to the first lost one: the next messages get the same numbers, and a rewind past
+    here must still put back what the lost turns changed."""
+    points = load_checkpoints(session_id)
+    first: dict[str, bytes | None] = {}
+    for i in sorted(i for i in points if i >= at):
+        for name, data in points.pop(i).items():
+            first.setdefault(name, data)
+    if first:
+        points[at] = first
+        try:
+            save_checkpoints(session_id, points)
+        except OSError:
+            log.warning("the rewind points of %s could not be moved", session_id, exc_info=True)
+
+
+def _replace_on_save(path: Path, body: dict[str, Any]) -> None:
+    """The file was damaged after this process read or wrote it, and this process still has the chat."""
+    def write(_copied: str) -> None:
+        state_file.put(path, body, over=raw, indent=1)
+
+    def again() -> None:
+        nonlocal raw
+        raw = state_file.read(path)
+        if _parsed(raw) is None:
+            state_file.replace_damaged(path, raw, write, len(body["messages"]), alice_home(), told=True)
+            _rescued[path.stem] = _("The file of this chat was damaged on the disk. ALICE has written it anew with what she had open. The damaged "
+                                    "file is kept in her folder.")
+        else:
+            write("")
+
+    raw = b""
+    try:
+        state_file.when_calm(path, again)
+    except FileNotFoundError:
+        return  # deleted meanwhile
+    _left[str(path)] = _file_sig(path)
+
+
+def rescued(session_id: str) -> str:
+    """What to tell the user, once, after a save that found the file damaged; else ""."""
+    return _rescued.pop(session_id, "")
+
+
+def delete_copies(session_id: str) -> None:
+    """The user deletes or empties the chat: its words go from the damaged copies too, and the next save makes none of what
+    stands in the file now."""
+    path = sessions_dir() / f"{session_id}.json"
+    with _save_lock, state_file.alone(path):  # not in the middle of a mend
+        for f in path.parent.glob(f"{glob.escape(path.name)}.damaged-*"):
+            f.unlink(missing_ok=True)
+        _left[str(path)] = _file_sig(path)
+        _rescued.pop(session_id, None)
+
+
+def damaged_now() -> list[Path]:
+    """The chats whose file is cut short or empty now, for a look that changes nothing. Only the ends are read."""
+    out = []
+    for f in (alice_home() / state_file.CHATS).glob("*.json"):
+        try:
+            with f.open("rb") as h:
+                head = h.read(16)
+                h.seek(max(0, h.seek(0, 2) - 16))
+                if not head.lstrip(b"\xef\xbb\xbf \r\n\t").startswith(b"{") or not h.read().rstrip().endswith(b"}"):
+                    out.append(f)
+        except OSError:
+            continue  # in use, or gone
+    return out
 
 
 ARCHIVE_TOOL_CHARS = 4000  # the archive keeps tool output this many chars (only for showing on screen)
@@ -288,7 +576,7 @@ def _first_archived(session_id: str) -> str:
     try:
         with open(archive_path(session_id), encoding="utf-8") as f:
             head = []
-            for _ in range(40):
+            for _n in range(40):
                 line = f.readline()
                 if not line:
                     break
@@ -352,10 +640,20 @@ def _listed(files: list[Path]) -> list[tuple[str, str, str]]:
         else:
             try:
                 data = json.loads(_read_text(p))
-            except (OSError, json.JSONDecodeError):
+            except FileNotFoundError:
                 continue
+            except OSError:  # can't be opened now: it stays in the list, by what is known of it
+                cwd, first = hit[1] if hit is not None else ("", _first_archived(p.stem))
+                out.append((p.stem, cwd, first[:70].replace("\n", " ")))
+                continue
+            except (ValueError, RecursionError):
+                data = None
             if not isinstance(data, dict) or not isinstance(data.get("messages", []), list):
-                continue
+                try:  # damaged: the user finds it here, and opening it mends it
+                    rest, messages = _salvage(p.read_bytes())
+                except OSError:
+                    continue
+                data = {**rest, "messages": messages}
             cwd, first = str(data.get("cwd", "")), session_prompt(p.stem, data.get("messages", []))
             with _list_lock:
                 _list_cache[str(p)] = (sig, (cwd, first))
@@ -372,33 +670,77 @@ def _saved_note(m: dict[str, Any]) -> dict[str, Any]:
 
 
 def load(session_id: str | None = None) -> tuple[str, list[dict[str, Any]]] | None:
+    """(id, messages) of that chat, or of the latest one; None when there is none. Of a damaged one the messages that could
+    be read, and a line that says so. Raises ChatClosed when that chat's file can't be opened now."""
     files = _newest_first(sessions_dir().glob("*.json"))
     if session_id:
         files = [f for f in files if f.stem == session_id]
     else:  # "the latest chat" is never Live's (its id sorts above every dated one)
         files = [f for f in files if f.stem != LIVE_SID]
-    # A corrupt or half-written file (also skipped by list_sessions) must not break resuming: go to the next one.
     for f in files:
         try:
-            data = json.loads(_read_text(f))
-        except (OSError, json.JSONDecodeError):
+            if not session_id and not _readable(f):
+                continue  # nobody asked for this one: the latest chat with something in it
+            data = _chat_file(f)
+        except FileNotFoundError:
             continue
-        messages = data.get("messages") if isinstance(data, dict) else None
-        if not isinstance(messages, list):
-            continue  # valid JSON but not in session format (e.g. a list or number): skip it like a corrupt file
-        return f.stem, [_saved_note(m) for m in messages if isinstance(m, dict)]
+        except ChatClosed:
+            if session_id:
+                raise
+            continue
+        return f.stem, [_saved_note(m) for m in data["messages"] if isinstance(m, dict)]
     return None
 
 
-def load_extra(session_id: str) -> dict[str, Any]:
+def _readable(path: Path) -> bool:
     try:
-        data = json.loads(_read_text(sessions_dir() / f"{session_id}.json"))
-    except (OSError, json.JSONDecodeError):
+        raw = _sharing_retry(path.read_bytes)
+    except OSError:
+        return False
+    return raw.endswith(b"\n}") or _parsed(raw) is not None or bool(_salvage(raw)[1])
+
+
+# What stands beside the messages of the chats read last: opening one asks for it three times, and a file that was read
+# a moment ago may be closed for the next look.
+_rest: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
+
+
+def _keep_rest(path: Path, sig: tuple[int, int], data: dict[str, Any]) -> dict[str, Any]:
+    rest = {k: v for k, v in data.items() if k != "messages"}
+    if abs(time.time_ns() - sig[0]) < 100_000_000:
+        return rest  # written just now: another write in the same tick of the clock would look the same
+    with _list_lock:
+        _rest.pop(str(path), None)
+        _rest[str(path)] = (sig, rest)
+        for old in list(_rest)[:-4]:
+            del _rest[old]
+    return rest
+
+
+def _beside(session_id: str) -> dict[str, Any]:
+    """The saved chat without its messages; {} without one. Raises OSError when it can't be opened now."""
+    path = sessions_dir() / f"{session_id}.json"
+    sig = _file_sig(path)
+    with _list_lock:
+        hit = _rest.get(str(path))
+    if hit is not None and hit[0] == sig != (0, 0):
+        return hit[1]
+    try:
+        data = json.loads(_read_text(path))
+    except (FileNotFoundError, ValueError, RecursionError):
         return {}
-    if not isinstance(data, dict):
+    return _keep_rest(path, sig, data) if isinstance(data, dict) else {}
+
+
+def load_extra(session_id: str, to_change: bool = False) -> dict[str, Any]:
+    """to_change: it is about to be saved again, so a file that can't be opened now raises OSError."""
+    try:
+        extra = _beside(session_id).get("extra")
+    except OSError:
+        if to_change:
+            raise
         return {}
-    extra = data.get("extra")
-    return extra if isinstance(extra, dict) else {}
+    return copy.deepcopy(extra) if isinstance(extra, dict) else {}
 
 
 def load_place(session_id: str) -> tuple[str, str]:
@@ -407,10 +749,8 @@ def load_place(session_id: str) -> tuple[str, str]:
     from alice import hosts
 
     try:
-        data = json.loads(_read_text(sessions_dir() / f"{session_id}.json"))
-    except (OSError, json.JSONDecodeError):
-        data = {}
-    if not isinstance(data, dict):
+        data = _beside(session_id)
+    except OSError:
         data = {}
     try:
         host = hosts.check_host(data.get("host", ""))
@@ -483,10 +823,9 @@ def load_checkpoints(session_id: str) -> dict[int, dict[str, bytes | None]]:
 def load_cwd(session_id: str) -> str:
     """The working folder as the session's file has it, also when it isn't there any more; "" without one."""
     try:
-        data = json.loads(_read_text(sessions_dir() / f"{session_id}.json"))
-    except (OSError, json.JSONDecodeError):
+        raw = _beside(session_id).get("cwd")
+    except OSError:
         return ""
-    raw = data.get("cwd") if isinstance(data, dict) else None
     return raw if isinstance(raw, str) else ""  # a number or list here used to raise TypeError in Path()
 
 
@@ -565,8 +904,6 @@ TITLE_PROMPT = (
 
 def make_title(router: Any, prompt: str) -> str:
     """Short title from the first request (fast model). On failure return "": the list shows the request's start."""
-    import re
-
     text = " ".join(prompt.split())[:1500]
     if len(text) < 4:
         return ""

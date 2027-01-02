@@ -29,7 +29,7 @@ from alice.limitwait import RESUME_TEXT
 from alice.prompts import COMPACT_PROMPT, build_system_prompt
 from alice.providers import explain, thinking
 from alice.providers.openai_compat import ChatResult, StreamCancelled
-from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT, injected_kind,
+from alice.session import (ACK_SUMMARY, NUDGE_PREFIX, OWN_STEP, PLAN_NOTE, SHOT_REMOVED, STOPPED, SUMMARY_HEAD, TASK_RESULT, close_calls, injected_kind,
                            is_summary, strip_plan_note, summary_body)
 from alice.providers.router import (COOLING_RX, AllProvidersFailed, Router, cache_write_tokens, cached_tokens,  # noqa: F401
                                     estimate_tokens, strip_images)
@@ -3513,20 +3513,7 @@ class Agent:
 
     def _repair_after_interrupt(self) -> None:
         """Add placeholder results for unfinished tool_calls, otherwise the next request gets a 400."""
-        for i in range(len(self.messages) - 1, 0, -1):
-            m = self.messages[i]
-            if m["role"] == "assistant" and m.get("tool_calls"):
-                answered = {x.get("tool_call_id") for x in self.messages[i + 1:] if x["role"] == "tool"}
-                # Results must go into the tool block right after the call: if a partial text or image message got in
-                # between, the appended result is orphaned and the provider rejected the whole conversation.
-                at = i + 1
-                while at < len(self.messages) and self.messages[at]["role"] == "tool":
-                    at += 1
-                missing = [{"role": "tool", "tool_call_id": tc["id"], "name": tc["function"]["name"],
-                            "content": STOPPED}
-                           for tc in m["tool_calls"] if tc["id"] not in answered]
-                self.messages[at:at] = missing
-                break
+        close_calls(self.messages, STOPPED)
 
     def reset(self) -> None:
         self.messages = self.messages[:1]

@@ -284,7 +284,11 @@ def _all_words(state: dict[str, Any]) -> list[list[tuple[str, float]]]:
     else:
         from alice import session
 
-        if saved := session.load(parent):
+        try:
+            saved = session.load(parent)
+        except OSError:  # can't be opened now: as if there were none, so only what stands here counts
+            saved = None
+        if saved:
             above = [w for m in saved[1] for w in _said(m)]
     unread = _unread(agent)
     own = _task_said(list(agent.messages), alone=above is None) + unread
